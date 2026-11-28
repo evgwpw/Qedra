@@ -2039,12 +2039,26 @@
              (equal? (car u) 'hypergeometric-2f1) (equal? (car u) 'appell-f1))
          (rubi-freeq u x))
         (else (every? (lambda (a) (rubi-inverse-function-free-q a x)) (cdr u)))))
-; RUBI.UTIL.2: AlgebraicFunctionQ[u, x, flag_:False] (IUF.m): третий аргумент разрешает нечисловые показатели.
-; Проверка порта структурная (головы log/exp/тригонометрия), флаг ответ не меняет, но правила
-; 3.1.5 #30 и 3.3 #32/#61 зовут с True — раньше такой вызов падал с ошибкой арности.
+; RUBI.FF.2: AlgebraicFunctionQ[u, x, flag_:False] — исходник Rubi, IntegrationUtilityFunctions.m:1681-1694:
+; атом или свободное от x → True; степень с рациональным показателем (при flag — с показателем, свободным
+; от x) → рекурсия по основанию; произведение/сумма (и список) → все части; иначе (atanh, log, exp, sin, …) → False.
+; Запись порта: Times/Plus исходника — это также головы / , - (a/b и a-b в языке — отдельные головы),
+; а Power[u, 1/2] — голова sqrt; смысл проверки от этого не меняется.
+; До шага стояла заглушка «не log/exp/тригонометрия»: atanh(…), sinh(…), erf, Γ и прочие головы считались
+; алгебраическими, поэтому правило 9.3 #53 (условие «u не алгебраическая») не срабатывало, а правила
+; 1.4.1 #33 и 3.2.3 #19/#20, наоборот, принимали неалгебраические u. Третий аргумент — флаг исходника
+; (правила 3.1.5 #30, 3.3 #32/#61 зовут с True): раньше такой вызов падал с ошибкой арности.
 (define (rubi-algebraic-function-q u x &rest flag)
-  (not (and (pair? u)
-            (member? (car u) (cons 'log (cons 'exp (rubi-trig-heads)))))))
+  (let ((fl (if (null? flag) #f (car flag))))
+    (cond ((or (rubi-atom-q u) (rubi-freeq u x)) #t)
+          ((or (and (rubi-powerq u) (= (length u) 3)
+                    (or (rubi-rationalq (nth u 2)) (and fl (rubi-freeq (nth u 2) x))))
+               (and (equal? (car u) 'sqrt) (= (length u) 2)))
+           (rubi-algebraic-function-q (nth u 1) x fl))
+          ; ProductQ || SumQ исходника; ветка ListQ — та же рекурсия по элементам
+          ((or (rubi-productq u) (rubi-sumq u) (member? (car u) '(/ - list)))
+           (every? (lambda (a) (rubi-algebraic-function-q a x fl)) (cdr u)))
+          (else #f))))
 (define (rubi-complex-free-q u) (not (contains-sym? u '%i)))
 
 ; DerivativeDivides[y,u,x] — IUF.m:7450-7462: ЧАСТНОЕ u / D[y,x], если оно свободно от x, иначе #f.
