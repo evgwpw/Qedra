@@ -25,3 +25,17 @@
 
 (deftest "checkzero: нулевая f — F = 0 по-прежнему верна (zero-test доказывает f ≡ 0)"
   (assert-true (int-check 0 '(+ (* x (^ 10 -12)) (* -1 x (^ 10 -12))) 'x)))
+
+; CHECK.BRANCH: верный ответ с Li₂ и log(отношение) (правило Rubi 3.3 #6) на первом наборе пробных
+; параметров даёт чисто мнимый остаток 2πi·k/(d+e₁x) — это ветвь логарифма при отрицательном e₁f − dg,
+; а не расхождение производных; вторая таблица параметров сверяет в вещественной области и принимает.
+(define cz-branch-f (math-read "log(c*(d + e1*x)^n)/(f + g*x)"))
+(define cz-branch-F (math-read "n/g*polylog(2, -g*(d + e1*x)/(e1*f - d*g)) + log(c*(d + e1*x)^n)*log(e1*(f + g*x)/(e1*f - d*g))/g"))
+
+(deftest "checkzero: Li₂-ответ с log(отношением) принимается (вторая таблица параметров)"
+  (assert-true (not (equal? (int-check-how cz-branch-F cz-branch-f 'x) 'bad)))
+  (assert-true (int-check-rubi cz-branch-F cz-branch-f 'x)))
+
+(deftest "checkzero: испорченный Li₂-ответ (множитель 2) отвергается"
+  (assert-true (not (equal? (int-check-how (list '* 2 cz-branch-F) cz-branch-f 'x) 'numeric)))
+  (assert-true (not (int-check-rubi (list '* 2 cz-branch-F) cz-branch-f 'x))))

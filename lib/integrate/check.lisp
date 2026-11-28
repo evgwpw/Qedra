@@ -9,7 +9,10 @@
 ; точки и параметры — рациональные числа (Шаг 21h): суммы по корням (root-sum) в производной eval-num считает ТОЧНО в ℚ[t]/(Q),
 ; небольшие знаменатели (3/10, а не двоичная дробь 0.3) удерживают размер чисел в этой арифметике
 (define int-test-points '(3/10 47/100 71/100 137/100 11/5))
-(define int-test-params '(17/10 23/10 19/10 31/10 13/10 29/10 11/10 27/10))
+; CHECK.BRANCH: значений 12 — у ответов 9.3 (a, b, c, d, e₁, f, g, h, i) параметров девять, и остаток
+; с не подставленными символами не вычислялся ('skip). Первые восемь значений — прежние (поведение
+; выражений с ≤ 8 параметрами не меняется).
+(define int-test-params '(17/10 23/10 19/10 31/10 13/10 29/10 11/10 27/10 37/10 41/10 43/10 47/10))
 
 ; символы-параметры выражения (не головы функций, не x, не константы pi и %i)
 (define (int-symbols e x)
@@ -44,11 +47,36 @@
                 (else (cons h args)))))
       e))
 
+; значения polylog при числовых аргументах: eval-num знает лишь Li₂ (комплексный), а ответы главы 3 —
+; Li₂/Li₃ от отношений; без этого остаток не вычисляется ('skip), и верный ответ отвергается
+(define (int-pl-subst e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'polylog) (= (length e) 3))
+         (let ((v (try (polylog-num (int-pl-subst (cadr e)) (int-pl-subst (caddr e)))
+                       (lambda (err) #f))))
+           (or v e)))
+        (else (cons (car e) (map int-pl-subst (cdr e))))))
 ; |значение| выражения в точке (x = p, параметры — фиксированные числа) или #f
-(define (int-abs-at d x p vals)
-  (try (num-abs (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                          (replace-expr d x p) vals))))
+(define (int-val-at d x p vals)
+  (try (eval-num (int-pl-subst (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
+                                               (replace-expr d x p) vals))))
        (lambda (err) #f)))
+(define (int-abs-at d x p vals)
+  (let ((v (int-val-at d x p vals)))
+    (and v (try (num-abs v) (lambda (err) #f)))))
+
+; числовое значение как пара (re . im) | #f: вещественное, (* c %i), (+ re (* im %i)) — формы eval-num
+(define (int-cx-parts v)
+  (cond ((real-numeric? v) (cons v 0))
+        ((and (op-expr? v) (equal? (car v) '*) (= (length v) 3)
+              (real-numeric? (nth v 1)) (equal? (nth v 2) '%i))
+         (cons 0 (nth v 1)))
+        ((and (op-expr? v) (equal? (car v) '+) (= (length v) 3) (real-numeric? (nth v 1))
+              (op-expr? (nth v 2)) (equal? (car (nth v 2)) '*) (= (length (nth v 2)) 3)
+              (real-numeric? (nth (nth v 2) 1)) (equal? (nth (nth v 2) 2) '%i))
+         (cons (nth v 1) (nth (nth v 2) 1)))
+        (else #f)))
+
 
 ; tol — допуск невязки относительно 1 + |e|; pts — точки.
 ; Состояние: 'ok (невязка мала во всех вычислимых точках, их не меньше двух), 'bad (где-то велика),
@@ -64,31 +92,63 @@
 ; int-numeric-status-at (остальные вызывающие) по-прежнему отдаёт 'ok.
 (define int-weak-f 0.0001)
 (define (int-weak-evidence? bs) (and (pair? bs) (every? (lambda (b) (< b int-weak-f)) bs)))
+; CHECK.BRANCH: точки пробных параметров — числа, и у ответов с log(отношение) (Li₂-ответы главы 3:
+; «3.3 #6» и родня) знак отношения e·f − d·g, а с ним ветвь логарифма, зависит от приписанных значений:
+; на одной таблице невязка выходит 2πi·k/(d+e·x) (чисто мнимая), на другой — 0. Вторая таблица значений
+; проверяет те же точки в области, где значения вещественны, и принимает только полное совпадение ('ok).
+(define int-test-params-2 '(31/10 11/10 19/10 13/10 23/10 29/10 17/10 7/10 41/10 43/10 37/10 47/10))
+; точка «выбор ветви»: невязка чисто мнимая (|Re| ≈ 0, |Im| > 0) или нулевая
+(define (int-branch-flag pr)
+  (let ((a (int-cx-parts (car pr))) (b (int-cx-parts (cdr pr))))
+    (and a b
+         (let* ((re (car a)) (im (cdr a))
+                (bm (sqrt (+ (* (car b) (car b)) (* (cdr b) (cdr b))))))
+           (cond ((and (< (abs re) 0.000000001) (> (abs im) 0)) 'imag)
+                 ((and (< (abs im) 0.000000001) (< (abs re) (* 0.000001 (+ 1 bm)))) 'small)
+                 (else #f))))))
+; невязка чисто мнимая (log(a) − log(b) при a, b < 0 отличается на 2πi) в части точек и нулевая в остальных
+; — выбор ветви, а не расхождение производных (подынтегральное там само комплексное, сверять нечего)
+(define (int-branch-signature? vs)
+  (and (>= (length vs) 2)
+       (let ((fl (map int-branch-flag vs)))
+         (and (not (member? #f fl)) (member? 'imag fl)))))
+; один проход по точкам: список (статус значения-в-точках); real-only — точки с комплексным значением
+; любой из сторон не судят (сверка только там, где обе стороны вещественны)
+(define (int-numeric-scan dfe e x tol pts tbl real-only)
+  (let* ((ps (int-symbols (list '+ dfe e) x))
+         (vals (map2 list ps tbl))
+         (bs '()) (rs '()) (vs '()))
+    (for-each
+     (lambda (p)
+       (let* ((av (int-val-at dfe x p vals)) (bv (int-val-at e x p vals))
+              (a (and av (try (num-abs av) (lambda (err) #f))))
+              (b (and bv (try (num-abs bv) (lambda (err) #f)))))
+         (if (and a b (or (not real-only) (and (real-numeric? av) (real-numeric? bv))))
+             (begin (set! bs (cons b bs))
+                    (set! vs (cons (cons av bv) vs))
+                    (set! rs (cons (< a (* tol (+ 1 b))) rs))))))
+     pts)
+    (list (cond ((< (length rs) 2) 'skip)
+                ((not (every? (lambda (r) r) rs)) 'bad)
+                ((and (pair? bs) (every? (lambda (b) (> b int-far-big)) bs)
+                      (any? (lambda (p)
+                              ; переполнение double (∞, NaN) — точка не судит: f^(c(a+bx)²) при x = −10 даёт e⁹⁷⁵
+                              (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
+                                (and a b (< a 1e300) (< b 1e300) (not (< a (* tol (+ 1 b)))))))
+                            int-far-points))
+                 'bad)
+                ((int-weak-evidence? bs) 'weak)
+                (else 'ok))
+          vs)))
 (define (int-numeric-status-at dfe e x tol pts)
   (let ((s (int-numeric-status-w dfe e x tol pts)))
     (if (equal? s 'weak) 'ok s)))
 (define (int-numeric-status-w dfe e x tol pts)
-  (let* ((ps (int-symbols (list '+ dfe e) x))
-         (vals (map2 list ps int-test-params))
-         (bs '())
-         ; по каждой точке: 'skip (не вычислилось), #t (невязка мала) или #f
-         (rs (filter (lambda (r) (not (equal? r 'skip)))
-                     (map (lambda (p)
-                            (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
-                              (when b (set! bs (cons b bs)))
-                              (if (and a b) (< a (* tol (+ 1 b))) 'skip)))
-                          pts))))
-    (cond ((< (length rs) 2) 'skip)
-          ((not (every? (lambda (r) r) rs)) 'bad)
-          ((and (pair? bs) (every? (lambda (b) (> b int-far-big)) bs)
-                (any? (lambda (p)
-                         ; переполнение double (∞, NaN) — точка не судит: f^(c(a+bx)²) при x = −10 даёт e⁹⁷⁵
-                         (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
-                           (and a b (< a 1e300) (< b 1e300) (not (< a (* tol (+ 1 b)))))))
-                       int-far-points))
-           'bad)
-          ((int-weak-evidence? bs) 'weak)
-          (else 'ok))))
+  (let* ((r (int-numeric-scan dfe e x tol pts int-test-params #f))
+         (s (car r)))
+    (if (and (equal? s 'bad) (int-branch-signature? (cadr r)))
+        (if (equal? (car (int-numeric-scan dfe e x tol pts int-test-params-2 #t)) 'ok) 'ok s)
+        s)))
 
 ; Шаг INT.BR: вещественное ли значение (допускается мнимый шум дробных степеней)
 (define (int-real-val? v)
@@ -216,62 +276,10 @@
          (let ((q (int-cx-parts (nth v 2))))
            (and q (cons (+ (nth v 1) (car q)) (cdr q)))))
         (else #f)))
-; ELL.3: Π с комплексными аргументами eval-num не считает — возвращает саму форму (крючок define-numeric
-; для elliptic-* не зовётся: голова перехвачена встроенной ветвью F#). Подставляем Π числом, посчитанным
-; на Lisp (elliptic-pi-num — Карлсон R_F/R_J), и считаем остальное eval-num; аргументы Π
-; вычисляются тем же int-cx-at.
-;
-; ELL.3.5: один и тот же Π считается по многу раз — обычные точки (5) входят и в эллиптический набор,
-; повторяются узлы внутри ответа. Держим кэш по числовой тройке (n, φ, k), округлённой до 1e-12; живёт
-; одну проверку (сброс в int-check-rubi-formal и int-check-how), поэтому «свежих» значений не портит.
-(define *int-ell-cache* (make-hash))
-(define (int-ell-cache-reset) (set! *int-ell-cache* (make-hash)))
-(define (int-ell-ckey z)
-  (string-append (to-string (round (* 1000000000000.0 (car z)))) ","
-                 (to-string (round (* 1000000000000.0 (cdr z))))))
-(define (int-ell-pi-cached n ph k)
-  (let* ((key (string-append (int-ell-ckey n) "|" (int-ell-ckey ph) "|" (int-ell-ckey k)))
-         (hit (hash-ref *int-ell-cache* key 'miss)))
-    (if (equal? hit 'miss)
-        (let ((v (try (elliptic-pi-num n ph k) (lambda (err) #f))))
-          (hash-set! *int-ell-cache* key v)
-          v)
-        hit)))
-(define (int-ell-num-subst e x p vals)
-  (cond ((not (pair? e)) e)
-        ((and (equal? (car e) 'elliptic-pi) (= (length e) 4))
-         (let ((n (int-cx-at (cadr e) x p vals))
-               (ph (int-cx-at (caddr e) x p vals))
-               (k (int-cx-at (nth e 3) x p vals)))
-           (if (and n ph k)
-               (let ((v (int-ell-pi-cached n ph k)))
-                 (if v (elliptic-num-expr v) e))
-               e)))
-        ; ELL.3.1: atan2 с комплексным аргументом встроенная ветвь не считает; в ответах главы 6 он
-        ; постоянная по x внутри амплитуды E — подставляем главную ветвь (см. elliptic-atan2-num).
-        ((and (equal? (car e) 'atan2) (= (length e) 3))
-         (let ((y (int-cx-at (cadr e) x p vals))
-               (z (int-cx-at (caddr e) x p vals)))
-           (if (and y z)
-               (let ((v (try (elliptic-atan2-num y z) (lambda (err) #f))))
-                 (if v (elliptic-num-expr v) e))
-               e)))
-        (else (cons (car e) (map (lambda (u) (int-ell-num-subst u x p vals)) (cdr e))))))
-(define (int-ell-num-needs? e)
-  (cond ((not (pair? e)) #f)
-        ((or (equal? (car e) 'elliptic-pi) (equal? (car e) 'atan2)) #t)
-        (else (any? int-ell-num-needs? (cdr e)))))
 (define (int-cx-at e x p vals)
-  ; ELL.3: Π считаем на Lisp ДО eval-num: у встроенной ветви при комплексном аргументе возвращается форма,
-  ; а на части вещественных квадратура Симпсона не завершается (прогон 881 висел), поэтому заменяем Π
-  ; числом заранее; если аргументы Π не числа — точка не вычисляется (#f), а не «догадка». Так же atan2.
-  (let* ((e2 (if (int-ell-num-needs? e) (int-ell-num-subst e x p vals) e))
-         (v (cond ((equal? e2 '%i) (cons 0.0 1.0))   ; ELL.3: модуль Π у Rubi бывает ровно %i
-                  ((int-ell-num-needs? e2) #f)
-                  (else (try (int-cx-parts (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                                                     (replace-expr e2 x p) vals))))
-                             (lambda (err) #f))))))
-    v))
+  (try (int-cx-parts (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
+                                              (replace-expr e x p) vals))))
+       (lambda (err) #f)))
 
 
 ; вердикт по точке: 'skip (не вычислилось, скачок F или ветви), 'ok, 'bad (невязка), 'gross (невязка велика).
@@ -384,57 +392,6 @@
          (or (member? (car e) '(elliptic-f elliptic-e elliptic-pi elliptic-k))
              (any? int-ell-answer? (cdr e))))
         (else #f)))
-
-; ELL.2: численная проверка ответа с эллиптическими функциями.
-; eval-num считает F/E/Π главным значением (|φ| ≤ π/2), а формулы Rubi используют продолжение по периодам
-; и комплексный модуль; поэтому в произвольной точке F′ и f расходятся знаком мнимой части (ветвь √) или
-; на период — это не ошибка ответа (4.7.5 #70: в x = 3/10 F′ = −f, а в 137/100 и 8/5 совпадает до 1e-14).
-; Судим только по точкам, где И f, И F′ вещественны: там ветви совпадают, верный ответ даёт
-; |F′−f| ≤ 1e-7·(1+|f|). Принимаем при ≥ 3 совпадениях (как strong в оракуле стенда); расхождения
-; в остальных точках не засчитываются — у 67 эталонов корпуса dF = −f лишь в части точек (ветвь
-; главного значения). Ничего не подтвердили — 'skip (нечем проверить), а не 'bad.
-(define (int-ell-real-part? c) (< (abs (cdr c)) (* 0.000000001 (+ 1 (abs (car c))))))
-; точки: пять пробных и девять узлов сетки двух знаков (|x| ≤ 2,67). Полный int-numchk-grid (22 узла)
-; давал 27 точек и на Π-ответах стоил квадратуры в каждой; для вердикта хватает ≥ 3 совпадений, а
-; разброс по величине и знаку сохранён (девять точек: 41/100 … 2,67 и те же с минусом).
-(define int-ell-points (append int-test-points '(41/100 137/100 8/5 267/100
-                                                 -41/100 -137/100 -8/5 -267/100)))
-; ELL.3.1: точка засчитывается, если |F′−f| мал по модулю (пара (re . im) → sqrt(re²+im²)). Требование
-; вещественности снято: у части эталонов главы 6 (%i, atan2, sinh/cosh) вещественных точек вообще нет, а
-; невязка при этом ровно ноль; невязка «ветви» (|F′−f| ~ |f|) по-прежнему не засчитывается и не судится.
-(define (int-ell-mag c) (sqrt (+ (* (car c) (car c)) (* (cdr c) (cdr c)))))
-; dfe передаётся готовым: int-check-how и int-check-rubi-formal уже его посчитали, второй int-diff
-; удваивал стоимость проверки (профиль 881: diff 17 %, проверка 83 %, из неё половина — этот повтор).
-(define (int-ell-status-1 dfe F f x)
-  (let* ((ps (int-symbols (list '+ dfe f) x))
-         (ok 0))
-    (for-each
-     (lambda (pset)
-       (when (< ok 3)
-         (let ((vals (map2 list ps pset)))
-           (for-each
-            (lambda (p)
-              (when (< ok 3)
-                (let ((a (int-cx-at dfe x p vals)) (b (int-cx-at f x p vals)))
-                  (when (and a b (> (int-ell-mag b) 0.000001))
-                    (let ((re-ok (and (int-ell-real-part? a) (int-ell-real-part? b)
-                                      (<= (abs (car a)) (* 0.0000001 (+ 1 (abs (car b)))))))
-                          ; ELL.3.1: сравнение по модулю — только для «машинного нуля» (1e-10): у главы 6
-                          ; вещественных точек нет, а невязка ровно 0. С допуском 1e-7 подделка r + x
-                          ; проходила в точках, где |f| ~ 1e8 (остаток 1 < 1e-7·|f|), поэтому строже.
-                          (mag-ok (<= (int-ell-mag a) (* 0.0000000001 (+ 1 (int-ell-mag b))))))
-                      (when (or re-ok mag-ok) (set! ok (+ ok 1))))))))
-            int-ell-points))))
-     (list int-test-params (car int-numchk-params-neg)))
-    (if (>= ok 3) 'ok 'skip)))
-
-; ELL.2c: ответ Rubi записан с параметром m = k², а eval-num понимает модуль k; поиск движка теперь
-; переводит кандидата m → k до этой проверки (rubi-int-check-search-1), как и финальная приёмка, — обе
-; записи одного ответа судятся одинаково (иначе поиск принимал ответ в m, а приёмка отвергала его же в k:
-; потери контроля r161, 285 задач). Проверять обе записи здесь нельзя: подделка модуля в одной записи
-; оказывается верным ответом в другой.
-(define (int-ell-status dfe F f x)
-  (int-ell-status-1 dfe F f x))
 
 ; ветвящиеся головы: дробные степени, log, atan, эллиптические, %i, root-sum, abs
 (define (int-branch-risky? e)
@@ -729,7 +686,6 @@
 ; (int-check-how F e x) → чем доказано d/dx F = e: 'simplify | 'together (точно), 'numeric (в пробных точках),
 ; иначе 'bad (численно не сходится) или 'skip (численно проверить нечем). Шаг 22.6: сертификат derivative
 (define (int-check-how F e0 x)
-  (int-ell-cache-reset)
   (let* ((diffed (int-diff x F)) (e (simplify e0)))
     (let ((dfe (list '- diffed e)))
       (cond ((equal? (simplify dfe) 0) 'simplify)
@@ -745,21 +701,12 @@
                                                                       (int-trig-retry-points dfe F e x))
                                                'ok)
                                        (not (int-trig-wide-bad? F e x))))
-                         ; ELL.2b: эллиптический ответ, не подтверждённый ни обычными точками, ни перепроверкой
-                         ; в области, проверяем по точкам, где F′ и f вещественны. Стоит ПОСЛЕ retried: иначе
-                         ; 'bad от обычных точек превращался в 'skip и перепроверка в области не запускалась
-                         ; (потери контроля r161: t_4_1_0, t_4_2_0 с cos^(-1/2)).
-                         (ellst (if (and (not retried) (int-ell-answer? F) (not (equal? st0 'ok)))
-                                   (int-ell-status dfe F e x)
-                                   #f))
-                         (ellok (equal? ellst 'ok))
-                         (st (if retried 'ok (if ellok 'ok st0))))
+                         (st (if retried 'ok st0)))
                     ; Шаг INT.BR: точки только x > 0 пропускали ответы, неверные при x < 0 (√(1−x²) = |x|·√(x⁻²−1));
                     ; где подынтегральное вещественно и при x < 0 — проверяем и там (после перепроверки в области
-                    ; отрицательная точка уже есть). ELL.2b: подтверждённый эллиптический ответ этой ветвью не
-                    ; судится — она сравнивает главные значения и отвергала верный ответ (t_4_1_0/234).
+                    ; отрицательная точка уже есть)
                     (cond ((equal? st 'ok)
-                           (if (and (not retried) (not (int-ell-answer? F)) (int-real-on-neg-all? (list e F) x int-neg-near-points)
+                           (if (and (not retried) (int-real-on-neg-all? (list e F) x int-neg-near-points)
                                     (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
                                'bad
                                'numeric))
@@ -833,7 +780,6 @@
         how)))
 
 (define (int-check-rubi-formal F e0 x)
-  (int-ell-cache-reset)
   (let ((diffed (int-diff x F)) (e (simplify e0)))
     (let ((dfe (list '- diffed e)))
       (cond ((equal? (simplify dfe) 0) 'simplify)
@@ -848,20 +794,13 @@
                                        (equal? (int-numeric-status-at dfe e x 0.0000001 (int-trig-retry-points dfe F e x))
                                                'ok)
                                        (not (int-trig-wide-bad? F e x))))
-                         ; ELL.2b: эллиптический ответ, не подтверждённый ни обычными точками, ни перепроверкой
-                         ; в области, проверяем по точкам, где F′ и f вещественны. Стоит ПОСЛЕ retried по той же
-                         ; причине, что в int-check-how (потери контроля r161).
-                         (ellst (if (and (not retried) (int-ell-answer? F) (not (equal? st 'ok)))
-                                   (int-ell-status dfe F e x)
-                                   #f))
-                         (ellok (equal? ellst 'ok))
-                         (st (if retried 'ok (if ellok 'ok st))))
+                         (st (if retried 'ok st)))
                     (cond ((equal? st 'ok)
                            ; Шаг INT.BR (та же логика, что в int-check-how): точки только x > 0 пропускали ответы,
                            ; неверные при x < 0; где подынтегральное вещественно и при x < 0 — проверяем и там.
                            ; RUBI.TRIG: после перепроверки на точках из области (retried) отрицательная точка в ней уже
                            ; есть, а фиксированные -3/10, -47/100 могут лежать вне области (знак ветви cos^(5/2)·√cos)
-                           (if (and (not retried) (not (int-ell-answer? F)) (int-real-on-neg-all? (list e F) x int-neg-near-points)
+                           (if (and (not retried) (int-real-on-neg-all? (list e F) x int-neg-near-points)
                                     (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
                                'bad
                                'numeric))
