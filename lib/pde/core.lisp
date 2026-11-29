@@ -36,6 +36,9 @@
 
 (define (pde-quiet thunk) (if (step-log-enabled?) (call-quietly thunk) (thunk)))
 
+; методы решения регистрируют себя в таблице (sep.lisp: separation, separation-certify, series-check)
+(define pde-hooks (make-table))
+
 (define (pde-pos x l)
   (let loop ((l l) (i 0))
     (cond ((null? l) #f)
@@ -668,13 +671,19 @@
                     ((equal? nv 'zero) 'numeric)
                     (else 'unknown)))))))
 
+; определённый интеграл с совпавшими пределами (integrate f s a a) → 0 (после подстановки точки условия)
+(define (pde-zero-limits e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'integrate) (= (length e) 5) (pde-zero? (simplify (list '- (nth e 3) (nth e 4))))) 0)
+        (else (map pde-zero-limits e))))
+
 ; подставить значения в точке: (v val) по очереди; значение ±inf — предел
 (define (pde-at e bs)
   (foldl (lambda (acc b)
            (let ((s (pde-inf-sign (cadr b))))
              (if s
                  (limit acc (car b) (if (> s 0) 'inf '-inf))
-                 (simplify (subst (list (list (car b) (cadr b))) acc)))))
+                 (simplify (pde-zero-limits (subst (list (list (car b) (cadr b))) acc))))))
          e bs))
 
 (define (pde-check-condition c sol uv heads dom)
@@ -727,6 +736,12 @@
         ((pde-eqn? sol) #f)
         (else sol)))
 
+; неявный ответ → соотношение L − R (= 0), иначе #f: (= (u x t) R) с (u x t) в R, либо (= L R) с неизвестной в L
+(define (pde-implicit-rel sol uv)
+  (cond ((and (pde-eqn? sol) (equal? (cadr sol) uv) (pde-has? (caddr sol) uv)) (list '- uv (caddr sol)))
+        ((and (pde-eqn? sol) (not (equal? (cadr sol) uv)) (pde-has? sol uv)) (list '- (cadr sol) (caddr sol)))
+        (else #f)))
+
 (define (pde-check-comment r)
   (cond ((equal? r #t) "ответ подставлен в уравнение и условия: остаток 0 точно")
         ((equal? r 'numeric) "ответ подставлен в уравнение и условия: остаток 0 численно")
@@ -743,21 +758,34 @@
              (dom (cadr sp))
              (conds (map (lambda (c) (pde-diff-form c u vars)) (car sp)))
              (pc (pde-parse-conds conds uv))
-             (rhs (pde-solution-rhs (pde-diff-form sol u vars) uv)))
+             (sol1 (pde-bare-u (pde-diff-form sol u vars) u vars))
+             (rhs (pde-solution-rhs sol1 uv))
+             (rel (pde-implicit-rel sol1 uv))
+             (hook (lambda (key) (pde-hooks 'get key))))
         (cond ((any? (lambda (c) (not c)) pc)
                (error "pdsolve-check: не распознано условие (ожидается u(x, 0) = f(x), (at …) или (bounded …))"))
+              ; неявный ответ: неизвестная в правой части — неявное дифференцирование (char.lisp)
+              (rel (let ((h (hook 'implicit-check)))
+                     (if (null? h) (list 'unknown #f '()) (h eq rel uv pc dom conds))))
               ((not rhs) (list 'unknown #f '()))
+              ; кусочный ответ (Даламбер на полупрямой): куски, условия и стыковка (char.lisp)
+              ((and (pair? rhs) (equal? (car rhs) 'piecewise))
+               (let ((h (hook 'piecewise-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               ((pde-has? rhs 'sum)
-               (begin (record-condition '(pde-series) "pdsolve-check: ответ-ряд (sum …) проверяется в PDE.2")
-                      (list 'unknown #f '())))
+               (let ((h (pde-hooks 'get 'series-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               (else
                (pde-quiet
                 (lambda ()
                   (let* ((neq (pde-normalize (pde-prep eq uv)))
                          (heads (foldl (lambda (a z) (pde-heads z a uv)) '() (list neq rhs)))
                          (r0 (pde-verdict (lambda (repl) (pde-subst (repl neq) uv (repl rhs))) heads vars dom))
-                         ; условия: данные f(x) — не пробные функции, сравнение только точное или числовое без голов
-                         (rs (map (lambda (c) (pde-check-condition c rhs uv '() dom)) pc))
+                         ; пробные функции — только головы данных условия (одна и та же функция в данных и в ответе), прочие F, G остаются символами
+                         (dheads (let ((sh (pde-heads rhs '() uv)))
+                                   (filter (lambda (h) (member? h sh))
+                                           (foldl (lambda (a c) (if (and c (equal? (car c) 'eq)) (pde-heads (cadddr c) a uv) a)) '() pc))))
+                         (rs (map (lambda (c) (pde-check-condition c rhs uv (if (and c (equal? (car c) 'eq)) dheads '()) dom)) pc))
                          (z (try (simplify (together (pde-subst neq uv rhs))) (lambda (er) #f))))
                     (list (pde-combine (cons r0 rs)) z (map2 list conds rs))))))))))
 
@@ -810,12 +838,23 @@
 
 (define (pde-refusal-comment cls cands)
   (string-append
-   "в PDE.0 методов решения нет; "
+   "реализованный метод не применим; "
    (if (null? cands)
        "подходящего метода среди PDE.1–PDE.7 не видно (нелинейное или нестандартное уравнение): доступна проверка ответа pdsolve-check"
        (string-append "подошли бы: "
                       (foldl (lambda (acc m) (if (equal? acc "") (pde-method-name m) (string-append acc ", " (pde-method-name m))))
                              "" cands)))))
+
+; результат метода из таблицы pde-hooks: готовое решение со статусом ok?
+(define (pde-ok? r)
+  (and r (pair? r) (equal? (car r) 'pde-solution) (equal? (pde-status r) 'ok)))
+
+; причина отказа метода: (ch-fail текст) или решение со статусом unknown и :comment; иначе #f
+(define (pde-fail-comment r)
+  (cond ((not (and r (pair? r))) #f)
+        ((equal? (car r) 'ch-fail) (cadr r))
+        ((equal? (car r) 'pde-solution) (pde-field r :comment))
+        (else #f)))
 
 (define (pde-opt opts key default)
   (let ((p (pde-pos key opts))) (if p (nth opts (+ p 1)) default)))
@@ -843,7 +882,29 @@
                      (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
                                    :class cls :comment "уравнение не содержит производных неизвестной"))
                     (else
-                     (let ((cands (pde-candidates cls dom)))
-                       (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
-                                     :class cls :hint cands :requested (pde-opt opts :method #f)
-                                     :comment (pde-refusal-comment cls cands))))))))))
+                     (let* ((cands (pde-candidates cls dom))
+                            (want (pde-opt opts :method #f))
+                            (run (pde-hooks 'get 'separation))
+                            ; характеристики и Даламбер (char.lisp): готовый, уже проверенный ответ или (ch-fail причина)
+                            (hook-run (lambda (m)
+                                        (let ((h (pde-hooks 'get m)))
+                                          (if (and (member? m cands) (or (not want) (equal? want m)) (not (null? h)))
+                                              (h eq uv cls pc dom opts conds)
+                                              #f))))
+                            (r1 (hook-run 'characteristics))
+                            (r2 (if (pde-ok? r1) #f (hook-run 'dalembert)))
+                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2))
+                                          (member? 'separation cands) (or (not want) (equal? want 'separation)) (not (null? run)))
+                                     (run eq uv cls pc dom opts)
+                                     #f)))
+                       (cond ((pde-ok? r1) r1)
+                             ((pde-ok? r2) r2)
+                             ((and sep (equal? (pde-status sep) 'ok))
+                              ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
+                             (else
+                              (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
+                                            :class cls :hint cands :requested want
+                                            :comment (cond (sep (string-append "разделение переменных: " (pde-field sep :comment)))
+                                                           ((pde-fail-comment r2) (pde-fail-comment r2))
+                                                           ((pde-fail-comment r1) (pde-fail-comment r1))
+                                                           (else (pde-refusal-comment cls cands))))))))))))))

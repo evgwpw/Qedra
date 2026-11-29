@@ -103,9 +103,9 @@
 (define (fo-linear-solve eq y x f lr)
   (let* ((a (car lr)) (b (cdr lr))
          (P (list '- 0 a))
-         (Ip (ode-quiet (lambda () (integrate P x))))
+         (Ip (ode-generic-branch (ode-quiet (lambda () (integrate P x)))))
          (mu (simplify (list 'exp Ip)))
-         (Iq (ode-quiet (lambda () (integrate (list '* mu b) x))))
+         (Iq (ode-generic-branch (ode-quiet (lambda () (integrate (list '* mu b) x)))))
          (rhs (simplify (list '/ (list '+ Iq 'C1) mu))))
     (with-step ('ode-fo-linear "Линейное уравнение 1-го порядка" f
                 :comment (string-append "y′ + P·y = Q; P = " (ode-mp (simplify P))

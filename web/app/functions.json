@@ -1656,10 +1656,58 @@
   "example": null
  },
  {
+  "name": "pde_canonical",
+  "signature": "pde_canonical(уравнение, u(x,y))",
+  "template": "pde_canonical(▢, u(x,y))",
+  "summary": "канонический вид уравнения 2-го порядка с постоянными коэффициентами: тип, замена, уравнение",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
   "name": "pde_check",
   "signature": "pde_check(уравнение, u(x,t) = ответ, u(x,t), условия…, область…)",
   "template": "pde_check(▢, u(x,t) = ответ, u(x,t), условия…, область…)",
   "summary": "сертификат чужого ответа: true (остаток после подстановки точно 0, условия выполнены)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville",
+  "signature": "sturm_liouville(уравнение, X(x), условия…, [x, a, b])",
+  "template": "sturm_liouville(▢, X(x), условия…, [x, a, b])",
+  "summary": "задача Штурма–Лиувилля: собственные значения, функции и нормы",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville_check",
+  "signature": "sturm_liouville_check(уравнение, X(x), φ, λ, условия…, [x, a, b])",
+  "template": "sturm_liouville_check(▢, X(x), φ, λ, условия…, [x, a, b])",
+  "summary": "сертификат подстановкой собственной функции в уравнение и условия: true (точно)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "bessel_zero",
+  "signature": "bessel_zero(ν, k)",
+  "template": "bessel_zero(▢, k)",
+  "summary": "k-й положительный нуль функции Бесселя J_ν; от дробного ν (0.0) — число",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "eigen_root",
+  "signature": "eigen_root(уравнение, k)",
+  "template": "eigen_root(▢, k)",
+  "summary": "k-й положительный корень уравнения по mu — символьная голова",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "eigen_root_num",
+  "signature": "eigen_root_num(уравнение, k)",
+  "template": "eigen_root_num(▢, k)",
+  "summary": "число: k-й положительный корень уравнения по mu (сканирование и бисекция, полюса tan отбрасываются)",
   "topic": "ОДУ",
   "example": null
  },

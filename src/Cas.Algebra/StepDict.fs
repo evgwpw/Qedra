@@ -941,6 +941,71 @@ let private table : (string * Entry) list =
                          "остаток не равен 0: ответ не проходит проверку", "the residual is not 0: the answer fails the check"
                          "проверить ответ не удалось", "the answer could not be verified" ]
 
+      // --- PDE.1: задача Штурма–Лиувилля (собственные значения и функции) ---
+      "pde-eigen", e (t "Собственные значения и функции" "Eigenvalues and eigenfunctions")
+                       [ "тип условий: ", "type of conditions: "
+                         "Дирихле", "Dirichlet"
+                         "Нейман", "Neumann"
+                         "смешанные", "mixed"
+                         "периодические", "periodic"
+                         "Робен", "Robin"
+                         "; собственные значения: ", "; eigenvalues: "
+                         "; собственные функции: ", "; eigenfunctions: "
+                         "; квадрат нормы: ", "; squared norm: "
+                         "; трансцендентное уравнение: ", "; transcendental equation: "
+                         "не решено: ", "not solved: "
+                         "не задана область [x, a, b]", "the domain [x, a, b] is not given"
+                         "не заданы краевые условия", "no boundary conditions are given"
+                         "уравнение не содержит неизвестной функции", "the equation does not contain the unknown function"
+                         "уравнение нелинейно по X", "the equation is nonlinear in X"
+                         "уравнение неоднородно по X", "the equation is inhomogeneous in X"
+                         "порядок выше второго не поддержан", "orders above two are not supported"
+                         "в уравнении нет второй производной X″", "the equation has no second derivative X″"
+                         "член с X′ не поддержан (нужна форма a·X″ + (w·λ + c)·X = 0)",
+                         "a term with X′ is not supported (the form a·X″ + (w·λ + c)·X = 0 is required)"
+                         "не найден спектральный параметр (ожидается lambda, λ или :lambda имя)",
+                         "no spectral parameter found (lambda, λ or :lambda name is expected)"
+                         "уравнение нелинейно по λ", "the equation is nonlinear in λ"
+                         "переменные коэффициенты не поддержаны", "variable coefficients are not supported"
+                         "краевое условие не распознано (ожидается однородная линейная комбинация X, X′ в точке: X(0) = 0, X′(L) = 0, X′(L) + h*X(L) = 0)",
+                         "boundary condition not recognised (a homogeneous linear combination of X, X′ at a point is expected: X(0) = 0, X′(L) = 0, X′(L) + h*X(L) = 0)"
+                         "краевое условие не содержит ни X, ни X′", "the boundary condition contains neither X nor X′"
+                         "область должна быть конечным отрезком", "the domain must be a finite interval"
+                         "условия не сводятся к двум разделённым условиям на концах отрезка или к периодическим",
+                         "the conditions do not reduce to two separated end conditions or to periodic ones"
+                         "знак коэффициента Робена допускает собственные значения λ ≤ 0 (не поддержано): нужны X′ + ρX = 0 при ρ ≤ 0 слева и X′ + hX = 0 при h ≥ 0 справа",
+                         "the sign of the Robin coefficient admits eigenvalues λ ≤ 0 (not supported): X′ + ρX = 0 with ρ ≤ 0 on the left and X′ + hX = 0 with h ≥ 0 on the right are required" ]
+
+      // --- PDE.2: разделение переменных ---
+      "pde-separate", e (t "Разделение переменных" "Separation of variables")
+                          [ "X″ + λX = 0 с краевыми условиями; ", "X″ + λX = 0 with the boundary conditions; "
+                            "; стационарная часть v(", "; stationary part v("
+                            "суперпозиция задач с одной неоднородной стороной; ", "superposition of problems with one inhomogeneous side; "
+                            "X″ + λX = 0 с однородными условиями, Y″ − λY = 0 — через sinh",
+                            "X″ + λX = 0 with homogeneous conditions, Y″ − λY = 0 — through sinh" ]
+      "pde-fourier-coeffs", e (t "Коэффициенты Фурье" "Fourier coefficients")
+                                [ "c_n = (∫ φ(x)·φ_n(x) dx)/‖φ_n‖² — разложение начальных данных по собственным функциям",
+                                  "c_n = (∫ φ(x)·φ_n(x) dx)/‖φ_n‖² — expansion of the initial data in the eigenfunctions" ]
+
+      // --- PDE.3: характеристики, канонический вид, Даламбер ---
+      "pde-characteristics", e (t "Метод характеристик" "Method of characteristics")
+                                 [ "система характеристик dx/a = dy/b = du/c; первые интегралы ",
+                                   "characteristic system dx/a = dy/b = du/c; first integrals "
+                                   "; данные Коши на кривой, параметр исключён",
+                                   "; Cauchy data on the curve, parameter eliminated" ]
+      "pde-canonical", e (t "Канонический вид" "Canonical form")
+                         [ "характеристическое уравнение A(dy)² − B(dx)(dy) + C(dx)² = 0; замена ξ = ",
+                           "characteristic equation A(dy)² − B(dx)(dy) + C(dx)² = 0; substitution ξ = " ]
+      "pde-dalembert", e (t "Формула Даламбера" "D'Alembert formula")
+                         [ "формула Даламбера u = (φ(x − ct) + φ(x + ct))/2 + (1/2c)∫ψ",
+                           "d'Alembert formula u = (φ(x − ct) + φ(x + ct))/2 + (1/2c)∫ψ"
+                           "; отражение от границы x = 0: нечётное продолжение",
+                           "; reflection at the boundary x = 0: odd extension"
+                           "; отражение от границы x = 0: чётное продолжение",
+                           "; reflection at the boundary x = 0: even extension"
+                           "; неоднородность: интеграл Дюамеля по треугольнику зависимости",
+                           "; source term: Duhamel integral over the triangle of dependence" ]
+
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []
       "sum-empty", e (t "Пустой диапазон" "Empty range") []

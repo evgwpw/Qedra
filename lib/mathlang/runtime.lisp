@@ -480,6 +480,11 @@
                       (ode_check m-ode-check) (dsolve math-dsolve)
                       ; PDE.0: проверка чужого ответа УрЧП; u_t, u_xx, u(x, 0) = f(x) разбирает сам pdsolve/pdsolve-check
                       (pde_check pdsolve-check) (pde_classify pde-classify)
+                      ; PDE.3: канонический вид уравнения 2-го порядка (характеристики и Даламбер — внутри pdsolve)
+                      (pde_canonical pde-canonical)
+                      ; PDE.1: Штурм–Лиувилль, нули Бесселя, корни трансцендентных уравнений
+                      (sturm_liouville sturm-liouville) (sturm_liouville_check sturm-liouville-check)
+                      (bessel_zero bessel-zero) (eigen_root eigen-root) (eigen_root_num eigen-root-num)
                       ; WEB.PLOT: численное решение задачи Коши, график решения ОДУ, поле направлений
                       (ode_numeric ode-numeric) (plot_ode plot-ode) (plot_direction_field plot-direction-field)
                        ; A3.1: плоские алгебраические кривые — особые точки и род
@@ -489,7 +494,13 @@
 ; (штрихи y′ по t уже поставлены читателем). Если x встречается в аргументах — без замены.
 (define (m-tree-has? s e)
   (cond ((equal? e s) #t) ((pair? e) (or (m-tree-has? s (car e)) (m-tree-has? s (cdr e)))) (else #f)))
-(define (math-dsolve eq yx &rest args)
+; ODE.NAMES: y'(x) при переменной x читается как (at D (= x x)), а (= x x) вычисляется в #t: (at D #t) → D
+(define (m-strip-at-true e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'at) (= (length e) 3) (equal? (caddr e) #t)) (m-strip-at-true (cadr e)))
+        (else (map m-strip-at-true e))))
+(define (math-dsolve eq0 yx &rest args0)
+  (let ((eq (m-strip-at-true eq0)) (args (map m-strip-at-true args0)))
   (if (and (pair? yx) (pair? (cdr yx)) (null? (cddr yx)) (symbol? (cadr yx)) (not (equal? (cadr yx) 'x))
            (not (m-tree-has? 'x (cons eq (cons yx args)))))
       (let* ((v (cadr yx))
@@ -497,7 +508,7 @@
                                     (cons (subst (list v 'x) yx)
                                           (map (lambda (a) (subst (list v 'x) a)) args))))))
         (subst (list 'x v) r))
-      (apply dsolve (cons eq (cons yx args)))))
+      (apply dsolve (cons eq (cons yx args))))))
 
 (define (m-lisp-name h)
   (let ((r (get h 'm-rename))) (if (null? r) h r)))
@@ -597,8 +608,8 @@
         (else e)))
 
 ; ode_check(уравнение, решение, y(x)) — уравнение и решение приводятся к (y x)
-(define (m-ode-check eq sol yx)
-  (let ((y (and (pair? yx) (car yx))))
+(define (m-ode-check eq0 sol0 yx)
+  (let ((y (and (pair? yx) (car yx))) (eq (m-strip-at-true eq0)) (sol (m-strip-at-true sol0)))
     (if (and (symbol? y) (symbol? (cadr yx)))
         (dsolve-check (m-y-fun eq y yx) (m-y-fun sol y yx) yx)
         (dsolve-check eq sol yx))))

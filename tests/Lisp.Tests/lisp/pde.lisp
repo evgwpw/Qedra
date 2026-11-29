@@ -158,7 +158,8 @@
     (assert-equal (pde-class-ref (pde-field r :class) :pattern) 'heat))
   (let ((r (pdsolve '(= u_tt u_xx) '(u x t) :domain '((x -inf inf) (t 0 inf)))))
     (assert-true (member? 'dalembert (pde-field r :hint))))
-  (assert-equal (pde-field (pdsolve '(= (+ u_t (* c u_x)) 0) '(u x t)) :hint) '(characteristics))
+  ; не квазилинейное 1-го порядка (Гамильтон–Якоби): метод характеристик не применим — unknown с подсказкой
+  (assert-equal (pde-field (pdsolve '(= (+ (^ u_x 2) u_t) 0) '(u x t)) :hint) '(characteristics))
   ; нелинейное: методов нет, но ответ — unknown, не «нет решения»
   (let ((r (pdsolve '(= u_t (+ u_xx (^ u 3))) '(u x t))))
     (assert-equal (pde-status r) 'unknown)
@@ -199,6 +200,15 @@
                                                  (pdsolve-check *pdt-heat* '(= (u x t) (* (exp (* -1 t)) (sin x))) '(u x t)))))))))
     (assert-true (member? 'pde-classify rs))
     (assert-true (member? 'pde-check rs))))
+
+; префикс pde- ключевой: шаг УрЧП, вложенный в другой главный шаг, виден и в brief
+(deftest "PDE.0: шаг pde-classify виден в brief (ключевой префикс pde-)"
+  (let* ((r (capture-step-log (lambda () (with-step ('pdt-outer "Внешний шаг" '(= a b) :comment "внешний")
+                                           (pde-classify '(= u_t u_xx) '(u x t))))
+                              'brief 'ru))
+         (s (steps-text (cadr r) (caddr r) 'ru)))
+    (assert-true (string-contains? s "Внешний шаг"))
+    (assert-true (string-contains? s "Классификация уравнения"))))
 
 (deftest "PDE.0: ошибки аргументов"
   (assert-error (pdsolve '(= u_t u_xx) '(u x)))

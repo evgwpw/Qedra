@@ -72,12 +72,29 @@ let private slowCases : Set<string * string> =
           "limit.lisp", "пределы: Грунц берёт то, что старый каскад не брал (x → +∞)"
           "limit.lisp", "пределы: перекрёстная проверка classic и gruntz — где отвечают оба, ответы совпадают"
           "groebner.lisp", "fglm: katsura-5 (5 переменных) и cyclic-5 — инварианты lex-базиса"
-          "wrong1.lisp", "loss-r145/3: blake-ответ с root-sum возвращается, а не «unknown»" ]
+          "wrong1.lisp", "loss-r145/3: blake-ответ с root-sum возвращается, а не «unknown»"
+          // PDE.2: каждый pdsolve со своим сертификатом ряда — секунды
+          "pde-sep.lisp", "PDE.2: стержень u(x,0) = x(L−x), Дирихле — ряд с коэффициентами 4L²(1−(−1)^n)/(n³π³), сертификат partial"
+          "pde-sep.lisp", "PDE.2: подделки ряда стержня → #f"
+          "pde-sep.lisp", "PDE.2: струна с «щипком» — ряд по sin с cos по времени, 8h sin(nπ/2)/(n²π²)"
+          "pde-sep.lisp", "PDE.2: струна с начальной скоростью — sin по времени, 1/ω"
+          "pde-sep.lisp", "PDE.2: Лаплас в прямоугольнике, одна ненулевая сторона u(x,b) = f(x) — sinh(nπy/a)/sinh(nπb/a)"
+          "pde-sep.lisp", "PDE.2: Лаплас — две стороны с данными (суперпозиция)"
+          "pde-sep.lisp", "PDE.2: тепло с Нейманом (теплоизолированный стержень) — член n = 0 это среднее, partial"
+          "pde-sep.lisp", "PDE.2: неоднородные краевые u(0,t) = T0, u(L,t) = T1 — стационарная часть T0 + (T1−T0)x/L и ряд"
+          "pde-sep.lisp", "PDE.2: смешанные условия, особый n (piecewise) и частичная сумма :terms"
+          "pde-sep.lisp", "PDE.2: источник — стационарная часть при f(x), Дюамель при f(x,t)"
+          "pde-sep.lisp", "PDE.2: периодические условия на [−π, π]: x² → π²/3 + Σ 4(−1)^n/n² cos(nx) e^{−n²t}"
+          "pde-sep.lisp", "PDE.2: Робен — ряд по корням трансцендентного уравнения, сертификат numeric"
+          "pde-sep.lisp", "PDE.2: входной язык — pdsolve со стержнем и pde_check ряда"
+          "pde-sep.lisp", "PDE.2: шаги pde-separate, pde-fourier-coeffs — ru и en"
+          // PDE.3: полупрямая с конкретными данными — интегралы и сертификат кусков (≈ 4 с)
+          "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
+    Map [ "pde-sep.lisp", 55.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
           "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
           "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
           "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0
@@ -90,7 +107,7 @@ let private fileWeights : Map<string, float> =
           "sf-real.lisp", 6.0; "rubi-c.lisp", 5.0; "stats.lisp", 5.0; "ode-kovacic.lisp", 5.0; "rubi.lisp", 5.0
           "integrate-refusal-steps.lisp", 5.0; "rubi-ch2.lisp", 4.0; "rubi-det.lisp", 4.0; "solve.lisp", 4.0
           "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
-          "variational.lisp", 4.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
+          "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
           "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
           "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
 

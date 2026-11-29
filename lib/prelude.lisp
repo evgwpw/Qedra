@@ -306,6 +306,8 @@
 (load (string-append lib-dir "integrate/hurwitz.lisp"))
 (load (string-append lib-dir "integrate/api.lisp"))
 
+; RUBI.ATAN2: двухаргументный atan (ArcTan[a,b]) — нужен правым частям правил 4.1.5–4.1.7
+(load (string-append lib-dir "atan2.lisp"))
 ; RUBI.1: правила Rubi как данные (утилиты и движок; сами правила грузятся лениво)
 ; RUBI.NF: одна нормальная форма выражения (автовычисление языка правил Rubi) — до утилит и движка
 (load (string-append lib-dir "rubi/nf.lisp"))
@@ -429,6 +431,12 @@
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)
 (load (string-append lib-dir "specfun.lisp"))
+; Шаг PDE.1: задача Штурма–Лиувилля, нули Бесселя, собственные функции (после fourier и specfun)
+(load (string-append lib-dir "pde/sl.lisp"))
+; Шаг PDE.2: разделение переменных (декарт): тепло, волна, Лаплас на прямоугольнике, сертификат ряда
+(load (string-append lib-dir "pde/sep.lisp"))
+; Шаг PDE.3: характеристики (1-й порядок, Бюргерс), канонический вид 2-го порядка, Даламбер
+(load (string-append lib-dir "pde/char.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

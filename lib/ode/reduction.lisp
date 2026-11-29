@@ -143,7 +143,8 @@
             #f
             (let* ((peq (rd-to-p e y x x 'p))
                    (r (ode-quiet (lambda () (try (dsolve (list '= peq 0) (list 'p x)) (lambda (err) #f))))))
-              (if (not (and r (equal? (ode-status r) 'ok) (pair? (ode-solutions r))))
+              (if (not (and r (equal? (ode-status r) 'ok) (pair? (ode-solutions r))
+                            (rd-explicit-p? r (list 'p x))))
                   #f
                   (let* ((prhs (caddr (car (ode-solutions r))))
                          (yrhs (simplify (list '+ (ode-quiet
@@ -222,6 +223,11 @@
          (pp (list '* (list pv xv) dp)))
     (ode-replace (ode-replace (ode-replace e d2 pp) d1 (list pv xv)) (list y x) xv)))
 
+; ODE.NAMES: ответ p-уравнения годится, только если он явный (= (p v) rhs): неявный F = C1 здесь не подставить
+(define (rd-explicit-p? r pv)
+  (let ((s (car (ode-solutions r))))
+    (and (pair? s) (equal? (car s) '=) (equal? (cadr s) pv))))
+
 ; перебор кандидатов деления на p^m: первый успешно решённый p(y)
 (define (rd-try-p eq y x peq0)
   (let loop ((cs (rd-p-cands peq0 'p y)) (acc #f))
@@ -231,7 +237,8 @@
            (let ((r (ode-quiet (lambda () (try (dsolve (car cs) (list 'p y)) (lambda (err) #f))))))
              (loop (cdr cs)
                    (if (and r (equal? (ode-status r) 'ok)
-                            (equal? (length (ode-solutions r)) 1))
+                            (equal? (length (ode-solutions r)) 1)
+                            (rd-explicit-p? r (list 'p y)))
                        r
                        #f)))))))
 

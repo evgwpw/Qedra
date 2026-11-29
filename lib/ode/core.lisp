@@ -470,7 +470,49 @@
 ; (dsolve eq yx [условия]): без условий — общее решение; с условиями — задача Коши.
 ; (dsolve eq yx :method 'laplace [условия]) — метод Лапласа (lib/laplace.lisp, laplace-dsolve); без ключа Лаплас —
 ; первый путь, если в уравнении есть heaviside/dirac (TR.2, замечание ревью).
+; Интеграл с параметром даёт (piecewise ((q ≠ 0) A) ((q = 0) B)): общий ответ ODE берём по ветке q ≠ 0
+; (особая q = 0 — отдельная задача), условие записываем в канал условий.
+(define (ode-generic-branch e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'piecewise) (pair? (cdr e)) (pair? (cadr e)) (pair? (car (cadr e)))
+              (pair? (car (car (cadr e)))) (equal? (car (car (car (cadr e)))) '!=)
+              (= (length (car (car (cadr e)))) 3))
+         (let ((c (car (car (cadr e)))))
+           (record-condition (list '/= (cadr c) (caddr c))
+                             "ветвь интеграла при параметре, не равном нулю")
+           (ode-generic-branch (cadr (car (cadr e))))))
+        (else (map ode-generic-branch e))))
+
+;
+; ODE.NAMES: решатели работают с каноническими именами y и x. Любое другое имя неизвестной/переменной
+; (u(r), M(t), x(t)) переименовывается на входе и возвращается в ответе; параметры, названные x или y,
+; прячутся под служебными именами. Одним проходом по дереву (одновременная замена, в том числе голов).
+(define (ode-rename-tree al e)
+  (cond ((symbol? e) (let ((r (assoc e al))) (if r (cdr r) e)))
+        ((pair? e) (map (lambda (z) (ode-rename-tree al z)) e))
+        (else e)))
+
+(define (ode-canon-alist yx)
+  (let* ((yo (car yx)) (vo (cadr yx))
+         (al (list (cons yo 'y) (cons vo 'x))))
+    (append al
+            (if (assoc 'y al) '() (list (cons 'y 'ode-par-y)))
+            (if (assoc 'x al) '() (list (cons 'x 'ode-par-x))))))
+
 (define (dsolve eq yx &rest args)
+  (if (and (pair? yx) (= (length yx) 2) (symbol? (car yx)) (symbol? (cadr yx))
+           (not (equal? (car yx) (cadr yx)))
+           (not (and (equal? (car yx) 'y) (equal? (cadr yx) 'x))))
+      (let* ((al (ode-canon-alist yx))
+             (back (map (lambda (p) (cons (cdr p) (car p))) al))
+             (r (apply dsolve-canon
+                       (cons (ode-rename-tree al eq)
+                             (cons (ode-rename-tree al yx)
+                                   (map (lambda (a) (ode-rename-tree al a)) args))))))
+        (ode-rename-tree back r))
+      (apply dsolve-canon (cons eq (cons yx args)))))
+
+(define (dsolve-canon eq yx &rest args)
   (let* ((laplace? (and (pair? args) (equal? (car args) :method) (pair? (cdr args))
                         (member? (cadr args) '(laplace (quote laplace)))))
          (conds (if (and (pair? args) (equal? (car args) :method)) (if (pair? (cdr args)) (cddr args) '()) args))
