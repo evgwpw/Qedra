@@ -6,7 +6,7 @@
 ;
 ;   ?x       обычная (обязательная) переменная: ровно один аргумент (под + и *) или любое подвыражение (в других местах);
 ;            отсутствующую часть не заменяет
-;   ?x.      необязательная переменная (RUBI.MATCH, как Optional в Mathematica): если части нет — значение по умолчанию
+;   ?x.      необязательная переменная (RUBI.MATCH, как Optional в исходнике Rubi): если части нет — значение по умолчанию
 ;            головы (0 в +, 1 в *, 1 в показателе степени). Связанное имя — без точки (?x), поэтому условия и правые
 ;            части правил пишут ?x. В образцах без точек (написаны вручную, шаг AC.2) поведение прежнее: при
 ;            :identities отсутствие части заменяет нейтральный элемент у любой переменной
@@ -37,7 +37,7 @@
 (define ac-default-limit 10000)
 
 ; RUBI.NF: переписывать ли csc/cot/sec в степени sin/tan/cos при структурной нормализации.
-; Под единой формой (rubi::*rubi-nf*, автовычисление Mathematica) — НЕТ: tan/cot/sec/csc остаются
+; Под единой формой (rubi::*rubi-nf*, автовычисление языка правил Rubi) — НЕТ: tan/cot/sec/csc остаются
 ; своими головами и в образце, и в выражении. Движок выставляет флаг на входе (rubi-int-body).
 (define *ac-trig-recip* #t)
 
@@ -121,7 +121,7 @@
 (define (ac-pattern-var? s) (and (symbol? s) (pair? (match-bindings s 0))))
 (define (ac-segment-var? s) (and (ac-pattern-var? s) (string-contains? (to-string s) "...")))
 
-; RUBI.MATCH: ?x. — необязательная переменная (Mathematica `x_.` — Optional с Default головы);
+; RUBI.MATCH: ?x. — необязательная переменная (в исходнике Rubi `x_.` — Optional с Default головы);
 ; сегментная ?r... тоже кончается точкой, поэтому исключается явно
 (define (ac-opt-var? s)
   (and (ac-pattern-var? s)
@@ -180,7 +180,7 @@
                    (ac-norm (list '^ (cadr e) -1))
                    (ac-norm (cons '* (cons (cadr e) (map (lambda (x) (list '^ x -1)) (cddr e)))))))
               ; (csc v) -> (^ (sin v) -1) и т.п.; (^ (csc v) n) сворачивается через ac-norm-collapse-pow.
-              ; Под единой формой RUBI.NF (*ac-trig-recip* = #f) — не переписываем: у Mathematica tan/cot/sec/csc
+              ; Под единой формой RUBI.NF (*ac-trig-recip* = #f) — не переписываем: у исходника Rubi tan/cot/sec/csc
               ; остаются своими головами, и правило, записанное через Sec[v], не узнаёт cos^-1.
               ((and *ac-trig-recip* (symbol? h) (ac-trig-reciprocal-of h) (pair? (cdr e)) (null? (cddr e)))
                (ac-norm (list '^ (list (ac-trig-reciprocal-of h) (cadr e)) -1)))
@@ -212,10 +212,14 @@
   (and (equal? op '*)
        (= (length items) 2)
        (any? (lambda (f) (equal? (car f) 'V)) items)
-       (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
-                              (pair? (caddr f)) (equal? (car (caddr f)) 'A)
-                              (equal? (cadr (caddr f)) '+)))
-             items)))
+       (or (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
+                                  (pair? (caddr f)) (equal? (car (caddr f)) 'A)
+                                  (equal? (cadr (caddr f)) '+)))
+                 items)
+           ; RUBI.CASE.3.1: образец Times[c_, (d_+e_.*x_)] — в исходнике Rubi Times плоский, и c_ берёт
+           ; ВСЕ оставшиеся множители. Без этого Log[d*(...)^(-1)*(a+b*x)] не совпадал с
+           ; Log[c_.*(d_+e_.*x_)]: правила 3.3 #5/#6 не срабатывали, и t_3_3/289 крутился в #6.
+           (any? (lambda (f) (and (equal? (car f) 'A) (equal? (cadr f) '+))) items))))
 (define (ac-compile-node p)
   (let ((segs (filter ac-segment-var? (cdr p))))
     (if (> (length segs) 1) (error "ac-match: две сегментные переменные в одном узле:" p))
@@ -246,7 +250,7 @@
 (define (ac-identities? ctx) (vref ctx 3))
 (define (ac-explicit? ctx) (vref ctx 4))
 
-; может ли узел остаться без аргумента. Строгая разметка (движок Rubi) повторяет атрибуты Mathematica:
+; может ли узел остаться без аргумента. Строгая разметка (движок Rubi) повторяет атрибуты языка правил Rubi:
 ; `Plus` и `Times` — OneIdentity (обязательная переменная может выродиться: сумма без слагаемого не бывает — там
 ; вырождается только необязательная `a_.`, иначе 0-слагаемое давало 1/0 в правой части, дефект RUBI.ELL1.3;
 ; в произведении обязательный множитель вырождается к 1 — `w_` в правилах Rubi означает «возможно пустой остаток»,
@@ -259,8 +263,8 @@
            (or (equal? (nth node 2) #t) (not (equal? op '^)))
            (ac-identities? ctx))))
 
-; MATCH.ONE: OneIdentity Mathematica для вырожденного узла + или * — узел из ОДНОГО аргумента выражения.
-; В Mathematica `MatchQ[Cos[x], f_.*Cos[x]]` истинно (f = 1), но `MatchQ[Cos[x], a_*u_]` — ложно: один
+; MATCH.ONE: OneIdentity исходника Rubi для вырожденного узла + или * — узел из ОДНОГО аргумента выражения.
+; В исходнике Rubi `MatchQ[Cos[x], f_.*Cos[x]]` истинно (f = 1), но `MatchQ[Cos[x], a_*u_]` — ложно: один
 ; аргумент может взять только одна переменная образца, остальные обязаны быть необязательными (?x.).
 ; Режим включается шестым полем ctx (по умолчанию #f). Зачем отдельный режим: движок Rubi разрешает
 ; вырождение ОБЯЗАТЕЛЬНЫХ переменных под + и * (match-optional, RUBI.MATCH.3 — на нём держатся главы 4-7),
@@ -281,12 +285,18 @@
               ((equal? tag 'V) (ac-bind (cadr ip) e binds k))
               ((equal? tag 'N)
                (if (and (pair? e) (equal? (car e) (cadr ip)))
-                   (and (= (length (cddr ip)) (length (cdr e)))
-                        (ac-mt-seq (cddr ip) (cdr e) binds ctx k))
-                   ; единица степени: (^ ?x ?n) против не-степени e — это e^1 (только для необязательного показателя ?n.)
+                   (or (and (= (length (cddr ip)) (length (cdr e)))
+                            (ac-mt-seq (cddr ip) (cdr e) binds ctx k))
+                       (and (not (vref ctx 2)) (ac-mt-recip-pow ip e binds ctx k)))
+                   ; единица степени: (^ P ?n.) при ?n = 1 — это P^1, а P^1 в языке правил сворачивается в P,
+                   ; поэтому P сравнивается с e целиком. Для e-степени путь нужен, когда P сам степень:
+                   ; образец (F^(g(e+fx)))^n. правил 2.2/3.5 (и 2.1/8.8) против формы F^(c+dx) — там n = 1 и
+                   ; внутренняя степень F^(g(e+fx)) должна сравниться с e (RUBI.FF.6: без этого правила 2.2 не
+                   ; подходили и подзадачи x·F^(c+dx)/(a+b·F^(c+dx)) упирались в «нет правила»).
                    (and (ac-identities? ctx) (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
-                        (not (and (pair? e) (equal? (car e) '^)))
                         (ac-skippable? ctx (nth (cddr ip) 1) '^)
+                        (or (not (and (pair? e) (equal? (car e) '^)))
+                            (and (pair? (nth (cddr ip) 0)) (equal? (car (nth (cddr ip) 0)) '^)))
                         (ac-mt-seq (cddr ip) (list e 1) binds ctx k))))
               ((equal? tag 'NV)
                ; голова-переменная: F_[...] — голова выражения связывается с ?F
@@ -295,6 +305,34 @@
                            (lambda (b) (and (= (length (cddr ip)) (length (cdr e)))
                                             (ac-mt-seq (cddr ip) (cdr e) b ctx k))))))
               (else (ac-mt-ac ip e binds ctx k))))))
+
+; RUBI.TRIG.4: образец (^ (^ B -1) E) и (^ (* ?d. (^ B -1)) E) — запись `Csc[u]^n_` в форме ядра (csc u = sin(u)^-1) —
+; сопоставляется со степенью (^ T m): B с T, E с -m (?d. — с 1). Запасной путь после обычного разбора
+; (то же в F#: AcMatchBuiltins.fs mtRecipPow).
+(define (ac-recip-m1? ip) (and (equal? (car ip) 'K) (equal? (cadr ip) -1)))
+(define (ac-recip-pow-ip? ip)
+  (and (equal? (car ip) 'N) (equal? (cadr ip) '^) (= (length (cddr ip)) 2) (ac-recip-m1? (nth (cddr ip) 1))))
+; -> (список-ip-основания имя-d или #f) либо #f
+(define (ac-recip-base ip)
+  (cond ((ac-recip-pow-ip? ip) (list (nth (cddr ip) 0) #f))
+        ((and (equal? (car ip) 'A) (equal? (cadr ip) '*) (= (length (caddr ip)) 2) (not (nth ip 3)))
+         (let ((x (car (caddr ip))) (y (cadr (caddr ip))))
+           (cond ((and (ac-node-optional? x) (ac-recip-pow-ip? y)) (list (nth (cddr y) 0) (cadr x)))
+                 ((and (ac-node-optional? y) (ac-recip-pow-ip? x)) (list (nth (cddr x) 0) (cadr y)))
+                 (else #f))))
+        (else #f)))
+(define (ac-mt-recip-pow ip e binds ctx k)
+  (and (equal? (cadr ip) '^) (= (length (cddr ip)) 2) (= (length e) 3) (equal? (car e) '^)
+       (let ((rb (ac-recip-base (nth (cddr ip) 0))))
+         (and rb
+              (let* ((m (caddr e))
+                     (neg (cond ((number? m) (- 0 m))
+                                ((and (pair? m) (equal? (car m) '*) (= (length m) 3) (equal? (cadr m) -1)) (caddr m))
+                                (else (list '* -1 m)))))
+                (ac-mt (car rb) (cadr e) binds ctx
+                       (lambda (b)
+                         (let ((kk (lambda (b2) (ac-mt (nth (cddr ip) 1) neg b2 ctx k))))
+                           (if (cadr rb) (ac-bind (cadr rb) 1 b kk) (kk b))))))))))
 
 (define (ac-mt-seq ips es binds ctx k)
   (if (null? ips)
@@ -311,7 +349,9 @@
               (if (ac-identities? ctx)
                   ; с единицами необязательные переменные могут остаться без аргумента: хватает аргументов для обязательных
                   (or (< (length items) (length (filter (lambda (f) (not (ac-skippable? ctx f op))) fixed)))
-                      (and (not seg) (> (length items) (length fixed)) (not grp)))
+                      ; RUBI.CASE.2.3: ?w. в Plus может забрать несколько лишних слагаемых (Plus — Flat).
+                      (and (not seg) (> (length items) (length fixed)) (not grp)
+                           (not (and (equal? op '+) (any? ac-node-optional? fixed)))))
                   (if seg (< (length items) (length fixed)) (not (= (length items) (length fixed))))))
           #f
           (ac-fixed op fixed items seg binds ctx k grp)))))
@@ -342,7 +382,7 @@
 ; одного множителя даёт и (?a=u, ?v=1), и (?a=1, ?v=u). Второй вариант включается флагом ac-id-skip (по умолчанию #f —
 ; результаты ac-match для прочих пользователей не меняются) и пробуется после перебора всех аргументов.
 (define ac-id-skip #f)
-; RUBI.C11: в Mathematica `Times` и `Plus` — Flat, поэтому ОДНА переменная образца может взять несколько
+; RUBI.C11: в исходнике Rubi `Times` и `Plus` — Flat, поэтому ОДНА переменная образца может взять несколько
 ; аргументов: образец `Px_*(a_+b_.*x_^2)^p_` связывает Px с произведением `(A + B x)*(d + e x)` (на этом
 ; держатся правила «P(x)*(квадратичный двучлен)^p»). Без групповой привязки такие правила не срабатывают, и
 ; файл 1.1.2.9 отвечает своим последним правилом `Unintegrable` (задача 1.2.1.3/1341 из loss-12: все 106
@@ -356,7 +396,10 @@
 (define ac-group-used #f)
 (define (ac-group-used?) ac-group-used)
 (define (ac-try-group op p rest before seg binds ctx k grp)
-  (and grp (equal? (car p) (quote V)) (pair? (cdr before)) (null? rest) (not seg) (not (vref ctx 2))
+  ; RUBI.CASE.2.3: Optional в Plus может взять несколько оставшихся слагаемых (Plus — Flat):
+  ; ?w. при двух/трёх остатках связывается с их суммой, а при нуле — с Default 0.
+  (and (or grp (and (equal? op '+) (ac-node-optional? p)))
+       (equal? (car p) (quote V)) (pair? (cdr before)) (null? rest) (not seg) (not (vref ctx 2))
        (ac-bind (cadr p) (ac-build op (reverse before)) binds
                 (lambda (b) (let ((r (k b))) (if r (set! ac-group-used #t)) r)))))
 (define (ac-try-skip op p rest before seg binds ctx k)
@@ -449,6 +492,11 @@
 (define (ac-limit-condition limit)
   (record-condition (list 'ac-match-limit limit) "ac-match: превышен предел перебора, совпадение не установлено"))
 
+(define (ac-has-optional? p)
+  (cond ((symbol? p) (ac-opt-var? p))
+        ((pair? p) (any? ac-has-optional? (cdr p)))
+        (else #f)))
+
 (define (ac-run pat e opts all?)
   (let* ((one (ac-opt-get opts :one-identity #f))
          (o (ac-parse-opts (ac-opt-drop opts '(:one-identity)) ac-default-limit #f #f))
@@ -459,7 +507,12 @@
          (np (car cc))
          (ip (cadr cc))
          (vars (caddr cc))
-         (ctx (vector 0 limit #f (if ident #t #f) #f one))
+         ; RUBI.CASE.2.3: ?x. — Optional независимо от :identities. В исходнике Rubi Default головы
+         ; (0 для Plus, 1 для Times/показателя) действует и в обычном ac-match; явный режим
+         ; разрешает вырождение в Flat-голове, как в ac-match-prepared.
+         (explicit (ac-has-optional? np))
+         (ident (if explicit #t ident))
+         (ctx (vector 0 limit #f (if ident #t #f) explicit one))
          (r (ac-search ip vars where (ac-norm e) ctx all?)))
     (ac-prof-note (vref ctx 0) (vref ctx 2))
     (cond ((vref ctx 2) (ac-limit-condition limit) #f)
@@ -486,7 +539,7 @@
 
 ; (ac-match-prepared prepared выражение where) — выражение уже нормализовано (ac-norm) вызывающим.
 ; Необязательность берётся из разметки образца (?a.), поэтому здесь явный режим: обязательная ?a отсутствующую
-; часть не заменяет (Mathematica: x_ против отсутствующего слагаемого — неудача, x_. — значение по умолчанию).
+; часть не заменяет (в исходнике Rubi: x_ против отсутствующего слагаемого — неудача, x_. — значение по умолчанию).
 (define (ac-match-prepared prepared ne where &rest opt)
   (let* ((one (and (pair? opt) (car opt)))
          (all? (and (pair? opt) (pair? (cdr opt)) (cadr opt)))

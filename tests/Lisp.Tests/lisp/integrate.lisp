@@ -420,13 +420,16 @@
 (deftest "INT.TQ: не тот класс — sqrt(sin x), sqrt(tan x)/sin x, sqrt(tan x)*sin x — не ложная формула"
   ; RUBI.MATCH: эти интегралы теперь берутся Rubi через спецфункции (эллиптическая E / 2F1), а не остаются
   ; невычисленными; проверяем, что ответ не «невычисленная форма» и содержит спецфункцию, а не ложную
-  ; элементарную формулу (у прежнего дефекта был элементарный ответ с неверной производной)
+  ; элементарную формулу (у прежнего дефекта был элементарный ответ с неверной производной).
+  ; RUBI.FF.2 ч.3: проверка ответа принимает кандидата с неполной эллиптической F раньше 2F1 (тот же интеграл,
+  ; ∫√(tg x)/sin x = −2/√(tg x) + F(φ|2)); обе формы верны, int-check подтверждает — ждём любую из спецфункций.
   (assert-true (let ((F (integrate '(sqrt (sin x)) 'x)))
                  (and (not (itest-unevaluated? F)) (contains-sym? F 'elliptic-e))))
   (for-each (lambda (s)
               (let ((F (integrate (math-eval s) 'x)))
                 (assert-true (not (itest-unevaluated? F)))
-                (assert-true (contains-sym? F 'hypergeometric-2f1))))
+                (assert-true (or (contains-sym? F 'hypergeometric-2f1) (contains-sym? F 'elliptic-f)))
+                (assert-true (int-check F (math-eval s) 'x))))
             '("sqrt(tan(x))/sin(x)" "sqrt(tan(x))*sin(x)")))
 
 ; ---------- INT.FIX2.a: свёртка знака логарифма — все члены log(−1), однозначный партнёр ----------

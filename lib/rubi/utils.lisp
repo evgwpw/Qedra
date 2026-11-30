@@ -59,7 +59,7 @@
 (define (rubi-neq a &rest more)
   (not (rubi-zero? (if (null? more) a (list '- a (car more))))))
 
-; SYMU.1: числовое дерево (+ * ^ / - над числами) вычисляется до проверки: IntegerQ[Sqrt[4]] = True в Mathematica,
+; SYMU.1: числовое дерево (+ * ^ / - над числами) вычисляется до проверки: IntegerQ[Sqrt[4]] = True в исходнике Rubi,
 ; а `^` диалекта не берёт корень от числа ((^ 4 1/2) остаётся списком). symbolica-integrate src/lib.rs:24838
 ; (integer_q: expand().cancel() перед проверкой), MIT — там же числа сворачиваются ядром.
 (define (rubi-numeric-tree? e)
@@ -68,7 +68,11 @@
         (else #f)))
 (define (rubi-num-canon x)
   (if (and (pair? x) (rubi-numeric-tree? x)) (try (simplify x) (lambda (err) x)) x))
-(define (rubi-integerq x) (integer? (rubi-num-canon x)))
+; RUBI.UTIL.2: IntegerQ в исходнике Rubi ОДНОместный (IUF.m:71 — IntegersQ[__Integer] для нескольких).
+; Вызов IntegerQ[p, q] не вычисляется, то есть в условии ложен; в правилах 5.1.3/5.1.4 он встречается
+; 13 раз (это ошибка исходника Rubi), раньше такая форма давала «ожидает 1 аргумент» — исключение в условии.
+(define (rubi-integerq x &rest more)
+  (and (null? more) (integer? (rubi-num-canon x))))
 (define (rubi-igtq a b) (let ((a (rubi-num-canon a)) (b (rubi-num-canon b))) (and (integer? a) (integer? b) (> a b))))
 (define (rubi-iltq a b) (let ((a (rubi-num-canon a)) (b (rubi-num-canon b))) (and (integer? a) (integer? b) (< a b))))
 (define (rubi-igeq a b) (let ((a (rubi-num-canon a)) (b (rubi-num-canon b))) (and (integer? a) (integer? b) (>= a b))))
@@ -150,13 +154,25 @@
               (hash-set! *rubi-posq-cache* u v)
               v)))))
 (define (rubi-posq x) (and (not (equal? x 0)) (rubi-pos-aux-cached (rubi-together-simplify x))))
-(define (rubi-negq x) (and (not (equal? x 0)) (not (rubi-pos-aux-cached (rubi-together-simplify x)))))
+; RUBI.UTIL.2: NegQ[u] одноместный (IUF.m:126-127). В исходнике правила 4.1.10 #5 стоит NegQ[c f fz/d, 0] —
+; в исходнике Rubi такая форма не вычисляется (в условии ложна), а у нас была ошибка арности; &rest — то же «ложь».
+(define (rubi-negq x &rest more)
+  (and (null? more) (not (equal? x 0)) (not (rubi-pos-aux-cached (rubi-together-simplify x)))))
 
-(define (rubi-rationalq x)
+; RUBI.UTIL.2: RationalQ[u__] (IUF.m:96-97) — КАЖДЫЙ аргумент явное целое или дробь.
+; До шага функция была одноместной, а правила зовут её с несколькими аргументами (RationalQ[a,b,c]
+; в 1.2.1.5, 1.2.4.2, RationalQ[m,n] в 5.3.7 #5/#6): вызов падал с «ожидает 1 аргумент»,
+; условие не проверялось — правило молча не работало.
+(define (rubi-rationalq1 x)
   (let ((x (rubi-num-canon x)))
     (or (integer? x) (equal? (type-of x) 'rational))))
-(define (rubi-fractionq x)
-  (and (rubi-rationalq x) (not (integer? x))))
+(define (rubi-rationalq x &rest more)
+  (and (rubi-rationalq1 x) (every? rubi-rationalq1 more)))
+; IUF.m:87-89: FractionQ[__Rational] — каждый аргумент дробь (не целое).
+(define (rubi-fractionq1 x)
+  (and (rubi-rationalq1 x) (not (integer? (rubi-num-canon x)))))
+(define (rubi-fractionq x &rest more)
+  (and (rubi-fractionq1 x) (every? rubi-fractionq1 more)))
 
 (define (rubi-sumq x) (and (pair? x) (equal? (car x) '+)))
 (define (rubi-productq x) (and (pair? x) (equal? (car x) '*)))
@@ -337,6 +353,19 @@
 
 (define (rubi-everyq f lst) (every? (lambda (v) (apply f (list v))) lst))
 (define (rubi-trueq x) (equal? x #t))
+
+; RUBI.UTIL.2: $UseGamma — глобальный символ Rubi. В исходнике он заводится присваиванием в начале файла
+; правил (2 Exponentials/2.1 …m:4: $UseGamma = False) и читается условиями TrueQ[$UseGamma]
+; (2.3 #2/#4; 2.1 #1-#3/#5 — Not[TrueQ[$UseGamma]]), а 8.6 #9 меняет его на время правила
+; (Block[{$UseGamma = True}, …]). В порте символ не был определён: TrueQ давал ложь всегда, поэтому
+; ветки «Not[TrueQ[$UseGamma]]» срабатывали, а ветки с TrueQ (2.3 #2/#5) были мертвы даже там,
+; где исходник их включает. Значение — как в исходнике (False); динамику даёт переход Block с $ в
+; set!/unwind-protect (generate.mjs, rubi-saved-UseGamma).
+(define $UseGamma #f)
+
+; RUBI.UTIL.2: Identity[u] = u (9.1 Integrand simplification rules.m:14: Int[-u_, x] := Identity[-1]*Int[u, x],
+; правила 9.1-2 #10/#11). В порте функции не было — правило падало на неизвестном символе.
+(define (rubi-identity x) x)
 (define (rubi-falseq x) (equal? x #f))
 
 ; Simp[u] — упрощение; форма Simp[u,x] (упростить с учётом x) не поддержана: правила 1.1.1.2 #39
@@ -364,7 +393,7 @@
                             (map (lambda (f) (rubi-simp-help f x)) dep)))))
         (else (cons (car u) (map (lambda (a) (rubi-simp-help a x)) (cdr u))))))
 ; --- RUBI.NF.3: политика упрощений внутри Rubi (IUF.m: SimplifyIntegrand берёт результат не БОЛЬШЕ исходного,
-; а Mathematica-Simplify не возвращает раздутое; наши ответы и условия сравниваются с формой входа, поэтому
+; а Simplify исходника Rubi не возвращает раздутое; наши ответы и условия сравниваются с формой входа, поэтому
 ; упрощение не должно менять тригонометрическую форму: правила, записанные через Tan/Sec/Cot/Csc, иначе не
 ; узнают своё же выражение после Simp (главный источник класса normalized в RUBI.FUZZ).
 (define *rubi-simp-policy* #t)
@@ -516,7 +545,7 @@
     ((and (odd? n) (rubi-negq u) (rubi-posq (rubi-neg-expr u))) (rubi-neg-expr (rubi-rt-aux (rubi-neg-expr u) n)))
     (else (rubi-nth-root u n))))
 ; TogetherSimplify[u] = Together[Simplify[Together[u]]] (с защитой от ошибок; числа и символы - как есть)
-; Together раскрывает произведение со скобкой (-4 (a+b x) -> -4a - 4b x), Simplify Mathematica так не делает:
+; Together раскрывает произведение со скобкой (-4 (a+b x) -> -4a - 4b x), Simplify исходника Rubi так не делает:
 ; берём упрощённую форму, только если она не крупнее исходной по LeafCount.
 (define (rubi-together-simplify u)
   (if (not (pair? u))
@@ -562,7 +591,7 @@
 ; первообразную (3.3 #26, 3.1.4 #23 и др.), проверка int-check отвергала такие ответы (RUBI.CH8).
 (define (rubi-int-hide u x) (rubi-int u u x))
 
-; RUBI.S16 (IUF.m:1152-1180): v = NonfreeFactors[u,x]; целое содержание вынесено (у Mathematica - через
+; RUBI.S16 (IUF.m:1152-1180): v = NonfreeFactors[u,x]; целое содержание вынесено (у исходника Rubi - через
 ; Together), затем RemoveContentAux[u,x]: сумма с отрицательным первым членом (NegQ) меняет знак.
 ; Раньше брался весь u (свободные множители оставались) и знак не менялся.
 (define (rubi-remove-content u x)
@@ -660,7 +689,7 @@
   (let ((sv (rubi-sign-of-factor u)))
     (if (equal? (car sv) 1) (cdr sv) (rubi-absorb-minus-sign (cdr sv)))))
 ; IUF.m:2148-2155: v = NLTS[NormalizeIntegrandAux[Simplify[u]]]; LeafCount[v] < 4/5 LeafCount[u] -> v;
-; v != NLTS[u] -> v; иначе u. Simplify — наш simplify под защитой «не больше исходного» (в Mathematica Simplify
+; v != NLTS[u] -> v; иначе u. Simplify — наш simplify под защитой «не больше исходного» (в исходнике Rubi Simplify
 ; не раздувает); NormalizeIntegrandAux (IUF.m:1999-2048) не портирован.
 (define (rubi-simplify-integrand u x)
   (let ((v (rubi-normalize-lead-term-signs (rubi-simp-guard u (simplify u)))))
@@ -717,8 +746,44 @@
           (else (and (rubi-inert-trig-q f (car more))
                      (rubi-inert-trig-q (car more) (cadr more)))))))
 
+(define (rubi-linear-x-factor-q t x)
+  (cond ((equal? t x) #t)
+        ((and (pair? t) (equal? (car t) '*))
+         (let loop ((fs (cdr t)) (hit 0))
+           (cond ((null? fs) (= hit 1))
+                 ((equal? (car fs) x) (if (= hit 0) (loop (cdr fs) 1) #f))
+                 ((rubi-freeq (car fs) x) (loop (cdr fs) hit))
+                 (else #f))))
+        (else #f)))
+
+; ListQ исходника Rubi: аргументы правил приходят как (list u v) — Lisp-список выражений. Узел выражения
+; начинается с символа-головы, поэтому список узнаём по «не-голове»: не символ или символ не из
+; операций/функций, которые реально стоят в головах (для прочих голов, как sin, ответ и так #f —
+; элементы списка-обманки не содержат x). Список из одних символов с головой-операцией неотличим
+; от узла; такие сюда не доходят: условия сначала проверяют LinearQ[список], а она для списков ложна.
+(define *rubi-expr-heads* '(+ - * / ^ log exp integrate))
+(define (rubi-arg-list-q u)
+  (and (pair? u)
+       (or (not (symbol? (car u))) (not (member? (car u) *rubi-expr-heads*)))))
+
+; LinearMatchQ[u,x] = MatchQ[u, a_.+b_.*x /; FreeQ[{a,b},x]] (IUF.m:1419-1423): синтаксический
+; признак «u есть a+b*x», а не «многочлен степени <= 1». В исходнике Rubi Plus/Times плоские, а
+; a_. (умолчание 0) и b_. (умолчание 1) — Optional с нейтральными элементами, поэтому x и b*x
+; совпадают (a=0, b=1), а постоянная (F, 3) — нет: множитель b_.*x не может исчезнуть. Произведение
+; c*(a+b*x), (a+b*x)/c, 2*(1+x) головой имеет Times, а не Plus, и не совпадает (один из множителей,
+; ровно x, должен остаться) — для этого в Rubi есть правила нормализации LinearQ && Not[LinearMatchQ].
+; Раньше здесь стояло «polynomialq && степень <= 1»: константы и 2*(1+x) считались линейными, из-за
+; чего 9.2-2 #15 принимало v=F за линейную функцию (RUBI.WRONG.1) и правила нормализации не срабатывали.
 (define (rubi-linear-match-q u x)
-  (and (rubi-polynomialq u x) (<= (rubi-safe-degree u x) 1)))
+  (cond ((rubi-arg-list-q u) (every? (lambda (e) (rubi-linear-match-q e x)) u))
+        ((and (pair? u) (equal? (car u) '+))
+         (let loop ((ts (cdr u)) (hit 0))
+           (cond ((null? ts) (= hit 1))
+                 ((rubi-linear-x-factor-q (car ts) x)
+                  (if (= hit 0) (loop (cdr ts) 1) #f))
+                 ((rubi-freeq (car ts) x) (loop (cdr ts) hit))
+                 (else #f))))
+        (else (rubi-linear-x-factor-q u x))))
 ; RUBI.S8: poly-quotient/-remainder/-gcd бросают «ожидается многочлен», если коэффициенты не многочлены
 ; от параметров (c^-1 и т. п.); исключение в глубоком стеке сопоставителя стоит 40-180 мс, и правила
 ; звали это по 4-6 раз на задачу (2-4 с). poly? (одно выражение) в этих случаях ложь — отказ без броска,
@@ -727,7 +792,7 @@
 ; RUBI.C1: poly-quotient/poly-remainder отказывают на коэффициентах вида b/a (степень -1 свободного символа), а откат
 ; давал remainder = 0 и quotient = 1: PolynomialRemainder[1, 1 - b x/a, x] "= 0" - 1.1.1.5 #3 (Px (a+b x)^m (c+d x)^n,
 ; EqQ[remainder, 0]) срабатывало на ∫(1 - b x/a)^n/(1 + b x/a) и шагало m -> m+1 до исчерпания бюджета (14 задач из 93).
-; Теперь деление с произвольными x-свободными коэффициентами - длинное деление по спискам коэффициентов (как в Mathematica).
+; Теперь деление с произвольными x-свободными коэффициентами - длинное деление по спискам коэффициентов (как в исходнике Rubi).
 (define (rubi-pd-sub ra rb c)    ; ra - c*rb (рб короче или равен ра; хвост ра остаётся)
   (if (null? rb)
       ra
@@ -1342,9 +1407,13 @@
 ; LinearPairQ[u,v,x]: u и v линейны по x (и u ≠ x), а u/v не зависит от x — тогда замена x→v
 ; сводит интеграл к виду с одной «переменной» (Rubi/IntegrationUtilityFunctions.m, клауза
 ; LinearPairQ, строка 1387).
+; LinearPairQ (IUF.m:1386-1388): LinearQ[u,x] && LinearQ[v,x] && NeQ[u,x] &&
+; EqQ[Coefficient[u,x,0]*Coefficient[v,x,1]-Coefficient[u,x,1]*Coefficient[v,x,0],0].
+; RUBI.UTIL.1: здесь стоял rubi-linear-match-q (синтаксический MatchQ), из-за чего после его
+; ужесточения отказывали бы 2*(1+x) и (a+b*x)/c, которые Rubi считает линейными (LinearQ).
 (define (rubi-linear-pair-q u v x)
-  (and (rubi-linear-match-q u x)
-       (rubi-linear-match-q v x)
+  (and (rubi-linearq u x)
+       (rubi-linearq v x)
        (not (equal? u x))
        (rubi-eqq (- (* (rubi-coefficient u x 0) (rubi-coefficient v x 1))
                     (* (rubi-coefficient u x 1) (rubi-coefficient v x 0)))
@@ -1354,7 +1423,7 @@
 ; число проще нечисла, атом проще неатома (атомы и числа - по порядку), одинаковые головы и длины - по
 ; LeafCount, затем по первому различному аргументу, иначе LeafCount. Отступления: комплексные числа не
 ; разбираются; при равном LeafCount и разных головах (Not[OrderedQ[{v,u}]]) возвращается #f (канонического
-; порядка Mathematica у нас нет). Раньше было просто LeafCount[u] < LeafCount[v] (SimplerQ[0,-1] = #f).
+; порядка исходника Rubi у нас нет). Раньше было просто LeafCount[u] < LeafCount[v] (SimplerQ[0,-1] = #f).
 (define (rubi-simpler-q u v)
   (cond ((integer? u)
          (if (integer? v)
@@ -1390,7 +1459,7 @@
 ; SimplerSqrtQ[u,v] (RUBI.S12): Sqrt[u] проще Sqrt[v]; отрицательный v при неотрицательном u - нет, обратное - да;
 ; иначе числа - по модулю, прочее - по LeafCount. Правила зовут с двумя аргументами (раньше арность 3 - ошибка).
 ; RUBI.S16: по IUF.m:736-764 (LtQ[v,0] - только числа; Rt[.,2]; целые, рациональные, PosQ, LeafCount;
-; при полном равенстве - Not[OrderedQ[{v,u}]], порядок выражений Mathematica заменён порядком строк;
+; при полном равенстве - Not[OrderedQ[{v,u}]], порядок выражений исходника Rubi заменён порядком строк;
 ; SimplerSqrtQ[u,u] = False).
 (define (rubi-simpler-sqrt-q u v &rest more)
   (cond ((and (rubi-ltq v 0) (not (rubi-ltq u 0))) #t)
@@ -1412,11 +1481,20 @@
       (cons '+ (map (lambda (t) (list '* u t)) (cdr v)))
       (list '* u v)))
 ; MinimumMonomialExponent[u,x]: наименьшая степень x среди одночленов многочлена u
+; IUF.m:1398-1402: u - сумма одночленов; берём минимальный показатель x.
+; CoefficientList здесь не годится: показатели могут быть символьными (x^n).
 (define (rubi-minimum-monomial-exponent u x)
-  (let loop ((cl (rubi-coefficient-list u x)) (i 0))
-    (cond ((null? cl) 0)
-          ((not (rubi-zero? (car cl))) i)
-          (else (loop (cdr cl) (+ i 1))))))
+  (let* ((ts (if (rubi-sumq u) (cdr u) (list u)))
+         (p0 (and (pair? ts) (rubi-bp-term (car ts) x))))
+    (if (not p0)
+        0
+        (let loop ((rest (cdr ts)) (n (car p0)))
+          (if (null? rest)
+              n
+              (let ((p (rubi-bp-term (car rest) x)))
+                (if (and p (rubi-posq (simplify (list '- n (car p)))))
+                    (loop (cdr rest) (car p))
+                    (loop (cdr rest) n))))))))
 ; QuadraticProductQ[u,x]: произведение квадратных трёхчленов (и свободных множителей)
 (define (rubi-quadratic-product-q u x)
   (if (rubi-productq u)
@@ -1494,13 +1572,13 @@
 ; (rubi-tainted?), перебор идёт к следующему правилу. Раньше здесь был error: исключение из глубокого
 ; стека сопоставителя стоило 150-400 мс (до 25 % бюджета задачи при 5-6 таких правилах).
 ; Hypergeometric2F1[a,b,c,z], AppellF1[a,b1,b2,c,x,y] — функции CAS (шаг SF.HYP, lib/specfun.lisp): порядок аргументов
-; тот же, что в Mathematica; производные и eval-num есть, так что ответ проходит int-check. Иная арность — отказ правила.
+; тот же, что в исходнике Rubi; производные и eval-num есть, так что ответ проходит int-check. Иная арность — отказ правила.
 (define (rubi-hypergeometric2-f1 &rest args)
   (if (= (length args) 4) (apply hypergeometric-2f1 args) 'rubi-no-rule))
 (define (rubi-appell-f1 &rest args)
   (if (= (length args) 6) (apply appell-f1 args) 'rubi-no-rule))
-; RUBI.E1: эллиптические интегралы Rubi. Mathematica (https://reference.wolfram.com/language/ref/EllipticF.html,
-; EllipticE, EllipticPi) принимает ПАРАМЕТР m = k^2: F(phi|m) = Int_0^phi dt/Sqrt[1 - m Sin[t]^2],
+; RUBI.E1: эллиптические интегралы Rubi. Запись исходника (`EllipticF`,
+; `EllipticE`, `EllipticPi`) принимает ПАРАМЕТР m = k^2: F(phi|m) = Int_0^phi dt/Sqrt[1 - m Sin[t]^2],
 ; E(phi|m) = Int_0^phi Sqrt[1 - m Sin[t]^2] dt, Pi(n; phi|m) = Int_0^phi dt/((1 - n Sin[t]^2) Sqrt[1 - m Sin[t]^2]).
 ; Наши elliptic-f/e/pi (lib/elliptic.lisp) принимают МОДУЛЬ k (проверено: (diff x (elliptic-f x k)) = (1 - k^2 sin^2 x)^(-1/2));
 ; n в Pi одинаков. Правые части Rubi (файлы правил, имена elliptic-f/elliptic-e/rubi-elliptic-pi) строят ДАННЫЕ с
@@ -1539,7 +1617,7 @@
       (+ 1 (foldl (lambda (a e) (+ a (rubi-leaf-count e))) 0 (cdr u)))))
 
 (define (rubi-head u) (if (pair? u) (car u) u))
-; имена Mathematica, переписанные движком (rubi-fix-names)
+; имена исходника Rubi, переписанные движком (rubi-fix-names)
 (define (rubi-not-equal a b) (not (equal? a b)))
 (define (rubi-part l i) (if (pair? l) (nth l (- i 1)) #f))
 (define (rubi-diff u x) (diff x u))
@@ -1608,10 +1686,16 @@
        (try (integer? (sqrt u)) (lambda (err) #f))))
 (define (rubi-odd-q u) (and (integer? u) (not (even? u))))
 
-; HalfIntegerQ[a,b]: a-b полуцелое
-(define (rubi-half-integer-q a b)
-  (and (number? a) (number? b)
-       (equal? (simplify (list '- a b)) 1/2)))
+; RUBI.UTIL.2: HalfIntegerQ[u__] (IUF.m:79-80) — КАЖДЫЙ аргумент полуцелое (Rational со знаменателем 2).
+; Было (a b) = «a-b = 1/2» — другой предикат: правила 5.1.3/5.1.4/7.1.3/7.1.4 зовут HalfIntegerQ[p, q]
+; и получали не то, что в Rubi.
+(define (rubi-half-integer-q1 u)
+  (and (equal? (type-of u) 'rational) (equal? (denom u) 2)))
+(define (rubi-half-integer-q &rest l) (every? rubi-half-integer-q1 l))
+; IUF.m:113-114: FractionOrNegativeQ[u__] — каждый аргумент дробь или отрицательное целое.
+(define (rubi-fraction-or-negative-q1 u)
+  (or (rubi-fractionq1 u) (and (integer? u) (< u 0))))
+(define (rubi-fraction-or-negative-q &rest l) (every? rubi-fraction-or-negative-q1 l))
 
 ; Bинoмиальные/квадратичные формы (по степени многочлена)
 ; RUBI.S12: по структуре (IntegrationUtilityFunctions.m, BinomialParts/TrinomialParts/MonomialQ), а не по
@@ -1683,7 +1767,11 @@
                        (hi (if (equal? lo p1) p2 p1)))
                   (and (rubi-eqq (list '- (list '* 2 (car lo)) (car hi)) 0)
                        (list (if (null? consts) 0 (cdr (car consts))) (cdr lo) (cdr hi) (car lo)))))))))
-(define (rubi-binomial-q u x) (if (rubi-binomial-parts u x) #t #f))
+; RUBI.UTIL.2: BinomialQ[u,x] и BinomialQ[u,x,n] (IUF.m, BinomialParts: (a b n)): третья форма требует
+; степень ровно n — её зовёт 1.4.1 #67 (BinomialQ[v, x, 2]); раньше вызов падал с ошибкой арности.
+(define (rubi-binomial-q u x &rest n)
+  (let ((parts (rubi-binomial-parts u x)))
+    (and parts (or (null? n) (equal? (nth parts 2) (car n))))))
 ; RUBI.S16: QuadraticQ = PolyQ[u,x,2] && Not[Coefficient[u,x,0]===0 && Coefficient[u,x,1]===0] (IUF.m:1380-1383):
 ; одночлен a x^2 - не квадратный трёхчлен. Раньше - только степень 2.
 (define (rubi-quadratic-q u x)
@@ -1723,9 +1811,15 @@
   (let ((p (and (contains-sym? u x) (rubi-bp-term u x))))
     (and p (not (equal? (car p) 0)) #t)))
 (define (rubi-discriminant a b c) (list '- (list '^ b 2) (list '* 4 a c)))
+; PowerOfLinearQ[u,x] / PowerOfLinearMatchQ[u,x]: u = (<линейное>)^m. Пара Q/MatchQ различается так же,
+; как GeneralizedBinomialQ/GeneralizedBinomialMatchQ: Q — по LinearQ (степень 1), MatchQ — по образцу
+; a+b*x (IUF.m:1373-1376 и 1419-1423; определения PowerOfLinear* в зеркале IUF.m отсутствуют — выведены
+; из использования: 2.1 #17/18, 2.3 #8/9/10, 2.3 #38). Раньше обе были «MatchQ», и F^u или 2*(1+x)^u
+; попадали в PowerOfLinear*.
 (define (rubi-power-of-linear-q u x)
+  (and (pair? u) (equal? (car u) '^) (rubi-linearq (cadr u) x)))
+(define (rubi-power-of-linear-match-q u x)
   (and (pair? u) (equal? (car u) '^) (rubi-linear-match-q (cadr u) x)))
-(define (rubi-power-of-linear-match-q u x) (rubi-power-of-linear-q u x))
 (define (rubi-expand-expression u x) (simplify (expand u)))
 
 ; Слагаемое -> (степень . коэффициент), если это c*x^k (c не содержит x); иначе #f
@@ -1791,12 +1885,64 @@
           ((null? (cdr terms)) (car terms))
           (else (cons '+ terms)))))
 (define (rubi-normalize-power-of-linear u x) u)
-; RUBI.NF.3: IUF.m NormalizeIntegrand — та же политика, что у SimplifyIntegrand (полная цепочка
-; Factor/Aux/Base из IUF.m:1988-2050 не портирована — 7 правил, см. research/rubi/nf-map.md)
-; SYMU.2: IUF.m:1988-1992 — v = NLTS[Aux[u]]; v == NLTS[u] -> u, иначе v (Aux — наш simplify под защитой).
+; IUF.m:1988-1992: NormalizeIntegrand = NLTS[NormalizeIntegrandAux[u,x]];
+; если форма не изменилась, возвращаем исходное u.
 (define (rubi-normalize-integrand u x)
-  (let ((v (rubi-normalize-lead-term-signs (rubi-simp-guard u (simplify u)))))
+  (let ((v (rubi-normalize-lead-term-signs (rubi-normalize-integrand-aux u x))))
     (if (equal? v (rubi-normalize-lead-term-signs u)) u v)))
+
+; IUF.m:1999-2004: суммы нормализуются по слагаемым, произведения - по множителям;
+; иначе NormalizeIntegrandFactor применяется к MergeMonomials[u,x].
+(define (rubi-normalize-integrand-aux u x)
+  (cond ((rubi-sumq u)
+         (cons '+ (map (lambda (t) (rubi-normalize-integrand-aux t x)) (cdr u))))
+        ((rubi-productq (rubi-merge-monomials u x))
+         (let ((v (rubi-merge-monomials u x)))
+           (cons '* (map (lambda (f) (rubi-normalize-integrand-factor f x)) (cdr v)))))
+        (else (rubi-normalize-integrand-factor (rubi-merge-monomials u x) x))))
+
+; IUF.m:2007-2022: для целой степени суммы одночленов выносим минимальную
+; степень x: (a*x^n+b*x^n)^p -> x^(n*p)*(a+b)^p. Это и есть шаг, который
+; приводит 1/(a*x^n+b*x^n) к форме 1/(x^n*(a+b)) для правил 1.1.3.2.
+(define (rubi-normalize-integrand-factor u x)
+  (if (and (rubi-powerq u) (not (contains-sym? (caddr u) x)))
+      (let* ((bas (rubi-normalize-integrand-factor-base (cadr u) x))
+             (deg (caddr u)))
+        (if (and (integer? deg) (rubi-sumq bas)
+                 (every? (lambda (t) (rubi-monomial-q t x)) (cdr bas)))
+            (let* ((min (rubi-minimum-monomial-exponent bas x))
+                   (base (cons '+ (map (lambda (t) (simplify (list '/ t (list '^ x min)))) (cdr bas)))))
+              (simplify (list '* (list '^ x (simplify (list '* min deg)))
+                              (list '^ base deg))))
+            (simplify (list '^ bas deg))))
+      (if (and (rubi-powerq u) (not (contains-sym? (cadr u) x)))
+          (simplify (list '^ (cadr u) (rubi-normalize-integrand-factor-base (caddr u) x)))
+          (let ((bas (rubi-normalize-integrand-factor-base u x)))
+            (if (and (rubi-sumq bas)
+                     (every? (lambda (t) (rubi-monomial-q t x)) (cdr bas)))
+                (let ((min (rubi-minimum-monomial-exponent bas x)))
+                  (simplify (list '* (list '^ x min)
+                                  (cons '+ (map (lambda (t) (simplify (list '/ t (list '^ x min)))) (cdr bas))))))
+                bas)))))
+
+; IUF.m:2025-2048: подготовка основания степени к вынесению общего x^min.
+(define (rubi-normalize-integrand-factor-base u x)
+  (cond ((rubi-binomial-q u x)
+         (if (rubi-binomial-match-q u x) u (rubi-expand-to-sum u x)))
+        ((rubi-trinomial-q u x)
+         (if (rubi-trinomial-match-q u x) u (rubi-expand-to-sum u x)))
+        ((rubi-productq u)
+         (cons '* (map (lambda (f) (rubi-normalize-integrand-factor f x)) (cdr u))))
+        ((and (rubi-polynomialq u x) (<= (rubi-exponent u x) 4))
+         (rubi-expand-to-sum u x))
+        (else u)))
+
+; IUF.m:2135-2142: у степени с x-свободным показателем Simplify-им показатель.
+(define (rubi-merge-monomials u x)
+  (if (and (rubi-powerq u) (not (contains-sym? (caddr u) x)))
+      (let ((e (simplify (caddr u))))
+        (if (equal? e (caddr u)) u (simplify (list '^ (cadr u) e))))
+      u))
 
 ; Content многочлена по x: НОД целых коэффициентов (со знаком плюс)
 (define (rubi-content u x)
@@ -1845,14 +1991,35 @@
          (and r (rubi-integerq r) (equal? 0 (simplify (- (* a d) (* b c))))
               (simplify (list '+ (list '/ a r) (list '/ (list '* b x) r)))))
        (lambda (err) #f)))
-(define (rubi-function-of-log u x) (and (pair? u) (equal? (car u) 'log)))
+; FunctionOfLog[u,x] — IUF.m:4944-4968: u эквивалентно f(Log[a*x^n]) -> список {f(x), a*x^n, n}, иначе #f.
+; Раньше была заглушка «голова u — log» (и возвращала #t, а не список).
+(define (rubi-function-of-log u x)
+  (let ((lst (rubi-function-of-log4 u #f #f x)))
+    (and lst (cadr lst) lst)))
+; IUF.m:4952-4968: {u,v,n} для атома не x (v, n — накопленные a*x^n и n); Calculus -> #f;
+; LogQ[u] с BinomialParts[u[[1]]] = {0, b, n} -> {x, u[[1]], n} (если v не задан или u[[1]] === v);
+; иначе Map по аргументам с накоплением v, n (любой #f -> #f).
+(define (rubi-function-of-log4 u v n x)
+  (cond ((not (pair? u)) (if (equal? u x) #f (list u v n)))
+        ((rubi-calculus-q u) #f)
+        (else
+         (let ((lst (and (equal? (car u) 'log) (= (length u) 2) (rubi-binomial-parts (cadr u) x))))
+           (if (and lst (rubi-eqq (car lst) 0))
+               (if (or (not v) (equal? (cadr u) v))
+                   (list x (cadr u) (caddr lst))
+                   #f)
+               (let loop ((ts (cdr u)) (acc '()) (v v) (n n))
+                 (if (null? ts)
+                     (list (cons (car u) (reverse acc)) v n)
+                     (let ((r (rubi-function-of-log4 (car ts) v n x)))
+                       (and r (loop (cdr ts) (cons (car r) acc) (cadr r) (caddr r)))))))))))
 (define (rubi-trig-q u) (and (pair? u) (member? (car u) (rubi-trig-heads))))
 (define (rubi-hyperbolic-q u)
   (and (pair? u) (member? (car u) '(sinh cosh tanh coth sech csch))))
 ; InverseFunctionQ[u] — IUF.m:303-304: LogQ || (InverseTrigQ && Length[u] <= 1) || InverseHyperbolicQ
 ; || Head === Mods || Head === PolyLog. Головы порта: log — LogQ; asin/acos/atan/acot/asec/acsc —
 ; InverseTrigQ (в исходнике ещё ArcSin/ArcCos/ArcTan/ArcCot/ArcSec/ArcCsc; ограничение Length[u] <= 1 —
-; для одноаргументного ArcTan, у которого в Mathematica есть форма с двумя аргументами);
+; для одноаргументного ArcTan, у которого в исходнике Rubi есть форма с двумя аргументами);
 ; asinh…acsch — InverseHyperbolicQ (IUF.m:265-266, $InverseHyperbolicFunctions — ОБРАТНЫЕ гиперболические,
 ; не sinh…csch); Mods/PolyLog в порте — mods/polylog.
 (define (rubi-inverse-function-q u)
@@ -1872,9 +2039,26 @@
              (equal? (car u) 'hypergeometric-2f1) (equal? (car u) 'appell-f1))
          (rubi-freeq u x))
         (else (every? (lambda (a) (rubi-inverse-function-free-q a x)) (cdr u)))))
-(define (rubi-algebraic-function-q u x)
-  (not (and (pair? u)
-            (member? (car u) (cons 'log (cons 'exp (rubi-trig-heads)))))))
+; RUBI.FF.2: AlgebraicFunctionQ[u, x, flag_:False] — исходник Rubi, IntegrationUtilityFunctions.m:1681-1694:
+; атом или свободное от x → True; степень с рациональным показателем (при flag — с показателем, свободным
+; от x) → рекурсия по основанию; произведение/сумма (и список) → все части; иначе (atanh, log, exp, sin, …) → False.
+; Запись порта: Times/Plus исходника — это также головы / , - (a/b и a-b в языке — отдельные головы),
+; а Power[u, 1/2] — голова sqrt; смысл проверки от этого не меняется.
+; До шага стояла заглушка «не log/exp/тригонометрия»: atanh(…), sinh(…), erf, Γ и прочие головы считались
+; алгебраическими, поэтому правило 9.3 #53 (условие «u не алгебраическая») не срабатывало, а правила
+; 1.4.1 #33 и 3.2.3 #19/#20, наоборот, принимали неалгебраические u. Третий аргумент — флаг исходника
+; (правила 3.1.5 #30, 3.3 #32/#61 зовут с True): раньше такой вызов падал с ошибкой арности.
+(define (rubi-algebraic-function-q u x &rest flag)
+  (let ((fl (if (null? flag) #f (car flag))))
+    (cond ((or (rubi-atom-q u) (rubi-freeq u x)) #t)
+          ((or (and (rubi-powerq u) (= (length u) 3)
+                    (or (rubi-rationalq (nth u 2)) (and fl (rubi-freeq (nth u 2) x))))
+               (and (equal? (car u) 'sqrt) (= (length u) 2)))
+           (rubi-algebraic-function-q (nth u 1) x fl))
+          ; ProductQ || SumQ исходника; ветка ListQ — та же рекурсия по элементам
+          ((or (rubi-productq u) (rubi-sumq u) (member? (car u) '(/ - list)))
+           (every? (lambda (a) (rubi-algebraic-function-q a x fl)) (cdr u)))
+          (else #f))))
 (define (rubi-complex-free-q u) (not (contains-sym? u '%i)))
 
 ; DerivativeDivides[y,u,x] — IUF.m:7450-7462: ЧАСТНОЕ u / D[y,x], если оно свободно от x, иначе #f.
@@ -1936,7 +2120,7 @@
 
 (define (rubi-poly-gcd a b x)
   (if (rubi-poly2? a b) (try (poly-gcd a b) (lambda (err) 1)) 1))
-; DeactivateTrig/ActivateTrig (IUF.m:6180-6195). Инертных голов, как в Mathematica, в порте нет, поэтому
+; DeactivateTrig/ActivateTrig (IUF.m:6180-6195). Инертных голов, как в исходнике Rubi, в порте нет, поэтому
 ; роль DeactivateTrig играет маскировка: на время simplify головы tan/cot/sec/csc заменяются непрозрачными
 ; символами, которых simplify не касается, а после simplify возвращаются (это и есть ActivateTrig).
 ; Зачем: simplify переписывает их в sin/cos ((^ (tan x) 3) -> (* (^ (cos x) -3) (^ (sin x) 3))), и правила
@@ -2027,7 +2211,7 @@
           ((equal? f 'coth) (list '* '%i (list 'cot v)))
           ((equal? f 'sech) (list 'sec v))
           (else (list '* '%i (list 'csc v))))))
-; Обратный переход: в исходнике его делает Simplify Математики на ответе (Rubi сам ответ не упрощает,
+; Обратный переход: его делает Simplify исходника Rubi на ответе (Rubi сам ответ не упрощает,
 ; пользователь видит Cosh, а не Cos[I x]). sin(I z) -> I sinh z, cos(I z) -> cosh z, tan(I z) -> I tanh z,
 ; cot(I z) -> -I coth z, sec(I z) -> sech z, csc(I z) -> -I csch z. Применяется к готовому ответу
 ; (engine.lisp, rubi-integrate*), форма ответа математически не меняется.
@@ -2652,7 +2836,7 @@
 ; а simplify переупорядочивает произведение и переписывает tan² в sin²/cos², тогда как TrigSimplifyQ (2703)
 ; сравнивает результат с исходным u — из-за этого правило 4.7.5 #66 («u упрощается») срабатывало на любом
 ; нетригонометрическом входе (регрессия C0b: ∫x·e^(atanh(a·x)) переставал браться).
-; Свёртка чисел в + и * — то, что в Mathematica делает автоматическое вычисление (Plus/Times): результат
+; Свёртка чисел в + и * — то, что в исходнике Rubi делает автоматическое вычисление (Plus/Times): результат
 ; клаузы строится заново, поэтому (+ 1 2) и (* 3 1) надо свернуть самим. Порядок нетригонометрических
 ; множителей и слагаемых сохраняется: переупорядочивать нельзя (см. комментарий выше про TrigSimplifyQ).
 (define (rubi-trig-fold-sum ts)
@@ -2688,14 +2872,22 @@
   (if (or (not (pair? u)) (equal? (car u) 'if))
       u
       (rubi-trig-simplify-aux (map rubi-trig-simplify-recur u))))
-(define (rubi-trig-simplify u) (rubi-activate-trig (rubi-trig-simplify-recur u)))
+; RUBI.TRIG.4: в форме ядра квадраты sec/csc — это cos^-2/sin^-2; клаузы выше написаны на головах, поэтому под
+; *rubi-trig-nf* перед разбором целые отрицательные степени sin/cos возвращаются к csc/sec (rubi-recip-heads);
+; результат снова нормализуется rubi-nf при следующем Int
+(define (rubi-trig-back-heads u) (if *rubi-trig-nf* (rubi-recip-heads u) u))
+; без изменений возвращается исходный u (а не его вариант с головами)
+(define (rubi-trig-simplify u)
+  (let* ((h (rubi-trig-back-heads u)) (r (rubi-trig-simplify-recur h)))
+    (if (equal? r h) (rubi-activate-trig u) (rubi-activate-trig r))))
 ; TrigSimplifyQ[u] — IUF.m:2703-2704: TrigSimplify действительно меняет u
 (define (rubi-trig-simplify-q u)
-  (not (equal? (rubi-activate-trig u) (rubi-trig-simplify u))))
+  (let ((h (rubi-trig-back-heads u)))
+    (not (equal? (rubi-activate-trig h) (rubi-activate-trig (rubi-trig-simplify-recur h))))))
 
 ; ---------- RUBI.MATCH.3: ExpandTrig / ExpandTrigReduce / ExpandTrigExpand / ExpandTrigToExp ----------
 ; Источник: IUF.m:3362-3370 (ExpandTrig), 4036-4041 (ExpandTrigExpand), 4047-4075 (ExpandTrigReduce и
-; NormalizeTrigReduce), 4084-4090 (ExpandTrigToExp). Недостающие в порте примитивы Математики —
+; NormalizeTrigReduce), 4084-4090 (ExpandTrigToExp). Недостающие в порте примитивы языка правил Rubi —
 ; TrigReduce (произведение → сумма по формулам произведения), TrigExpand (кратные углы), TrigToExp —
 ; реализованы ниже; sin/cos разбираются в нижнем регистре, головы правил приходят заглавными (Sin, Cos, Cosh),
 ; поэтому перед разбором голова приводится к нижнему регистру.
@@ -2810,7 +3002,7 @@
                  (map (lambda (t) (simplify (cons '* (cons (* (car t) coef) (cdr t)))))
                       (rubi-trig-reduce-atoms atoms))))))))
 
-; TrigReduce[u]: раскрыть (как Mathematica) и свернуть каждое слагаемое; сумма — почленно
+; TrigReduce[u]: раскрыть (как в исходнике Rubi) и свернуть каждое слагаемое; сумма — почленно
 (define (rubi-trig-reduce u)
   (let ((e (try (expand u) (lambda (err) u))))
     (if (rubi-sumq e)
@@ -2852,6 +3044,177 @@
               (expand (simplify (list '+ (list '* pn q) (list '* qn p))))
               (expand (simplify (list '+ (list '* qn q) (list '* s pn p)))))))))
 
+; ---------- TrigExpand (встроенная функция языка правил Rubi) ----------
+; TrigExpand[u] раскрывает тригонометрические и гиперболические функции СУММ и ЦЕЛЫХ КРАТНЫХ
+; аргументов в многочлены от sin/cos (sinh/cosh) отдельных аргументов и раскрывает произведения
+; (по документации функции `TrigExpand`):
+;   Sin[2 x] -> 2 Cos[x] Sin[x],  Cos[a+b] -> Cos[a] Cos[b] - Sin[a] Sin[b],
+;   Sin[3 x] -> 3 Cos[x]^2 Sin[x] - Sin[x]^3,  Cos[2 x] -> Cos[x]^2 - Sin[x]^2;
+; tan/sec/csc/cot (и tanh/coth/sech/csch) — отношение sin и cos той же суммы/кратного:
+;   Tan[2 x] -> 2 Cos[x] Sin[x]/(Cos[x]^2 - Sin[x]^2). Минус аргумента — по чётности головы
+;   (Sin[-2 x] -> -2 Cos[x] Sin[x], Cos[-2 x] -> Cos[x]^2 - Sin[x]^2). Прочее (другие головы,
+;   аргумент без сумм и целых кратных) — без изменений.
+; Это не утилита IUF.m, а встроенная функция: в правилах её зовут ExpandTrigExpand (IUF.m:4033-4037)
+; и правые части (a sin(m x) + b cos(n x))^p.m — Simplify[TrigExpand[a Sin[m ArcTan[x]]+b Sin[n ArcTan[x]]]]^p/(1+x^2).
+; Sin[ArcTan[x]], Cos[ArcTan[x]] и т. п. исходник Rubi ВЫЧИСЛЯЕТ правилом вычислителя (x/(1+x^2)^(1/2),
+; (1+x^2)^(-1/2)) ещё до TrigExpand; ядро порта так не делает (sin(atan x) остаётся символом), и
+; вложенный Int правила получал неберущийся интеграл — поэтому значения тех же композиций подставлены
+; здесь (rubi-trig-inverse-value); это единственное отличие от «чистого TrigExpand» (REPORT-RUBI-CASE2.md).
+(define *rubi-trig-expand-heads*
+  '(sin cos tan sec csc cot sinh cosh tanh coth sech csch))
+; нечётные головы: F[-u] = -F[u] (косинус, секанс и их гиперболические пары — чётные)
+(define *rubi-trig-expand-odd* '(sin tan csc cot sinh tanh csch coth))
+
+; Отношение для tan/cot/sec/csc и гиперболических пар: (числитель . знаменатель), #f — числитель 1.
+(define (rubi-trig-ratio-heads h)
+  (cond ((equal? h 'tan) (cons 'sin 'cos))
+        ((equal? h 'cot) (cons 'cos 'sin))
+        ((equal? h 'sec) (cons #f 'cos))
+        ((equal? h 'csc) (cons #f 'sin))
+        ((equal? h 'tanh) (cons 'sinh 'cosh))
+        ((equal? h 'coth) (cons 'cosh 'sinh))
+        ((equal? h 'sech) (cons #f 'cosh))
+        ((equal? h 'csch) (cons #f 'sinh))
+        (else #f)))
+
+; Аргумент n*u с целым n != 0, 1 -> (n . u); иначе #f.
+(define (rubi-trig-angle-multiple w)
+  (and (pair? w) (equal? (car w) '*) (>= (length w) 2)
+       (number? (cadr w)) (integer? (cadr w))
+       (not (equal? (cadr w) 0)) (not (equal? (cadr w) 1))
+       (cons (cadr w) (cond ((null? (cddr w)) 1)
+                            ((null? (cdddr w)) (caddr w))
+                            (else (cons '* (cddr w)))))))
+
+(define (rubi-trig-mul2 a b) (try (simplify (list '* a b)) (lambda (err) (list '* a b))))
+(define (rubi-trig-pow-1 a) (try (simplify (list '^ a -1)) (lambda (err) (list '^ a -1))))
+
+; Sin[ArcTan[u]], Cos[ArcTan[u]], Sin[ArcCot[u]], Cos[ArcSin[u]], … — значения, которые исходник Rubi
+; получает автовычислением. Корень записан степенью 1/2 — так его держит форма ядра (nf-ex: sqrt -> ^1/2),
+; и произведения таких множителей сразу складываются: Sin[2 ArcTan[u]] -> 2 u (1+u^2)^(-1) = 2 u/(1+u^2).
+;   Sin[ArcTan[u]] = u (1+u^2)^(-1/2),  Cos[ArcTan[u]] = (1+u^2)^(-1/2),  Tan[ArcTan[u]] = u,
+;   Sin[ArcCot[u]] = (1+u^2)^(-1/2),    Cos[ArcCot[u]] = u (1+u^2)^(-1/2),
+;   Sin[ArcSin[u]] = u,                 Cos[ArcSin[u]] = (1-u^2)^(1/2),
+;   Cos[ArcCos[u]] = u,                 Sin[ArcCos[u]] = (1-u^2)^(1/2).
+; #f — композиция не из таблицы (в т. ч. гиперболические головы: их исходник Rubi здесь не вычисляет).
+(define (rubi-trig-inverse-value h w)
+  (if (and (pair? w) (= (length w) 2))
+      (let* ((ih (rubi-head-down (car w))) (u (cadr w))
+             (p1 (list '^ (list '+ 1 (list '^ u 2)) -1/2))     ; (1+u^2)^(-1/2)
+             (q1 (list '^ (list '+ 1 (list '^ u 2)) 1/2))      ; (1+u^2)^(1/2)
+             (p2 (list '^ (list '- 1 (list '^ u 2)) 1/2)))     ; (1-u^2)^(1/2)
+        (cond
+          ((equal? ih 'atan)
+           (cond ((equal? h 'sin) (rubi-trig-mul2 u p1))
+                 ((equal? h 'cos) p1)
+                 ((equal? h 'tan) u)
+                 ((equal? h 'cot) (rubi-trig-pow-1 u))
+                 ((equal? h 'sec) q1)
+                 ((equal? h 'csc) (rubi-trig-mul2 q1 (rubi-trig-pow-1 u)))
+                 (else #f)))
+          ((equal? ih 'acot)
+           (cond ((equal? h 'sin) p1)
+                 ((equal? h 'cos) (rubi-trig-mul2 u p1))
+                 ((equal? h 'tan) (rubi-trig-pow-1 u))
+                 ((equal? h 'cot) u)
+                 ((equal? h 'sec) q1)
+                 ((equal? h 'csc) (rubi-trig-mul2 q1 u))
+                 (else #f)))
+          ((equal? ih 'asin)
+           (cond ((equal? h 'sin) u)
+                 ((equal? h 'cos) p2)
+                 ((equal? h 'tan) (rubi-trig-mul2 u (rubi-trig-pow-1 p2)))
+                 (else #f)))
+          ((equal? ih 'acos)
+           (cond ((equal? h 'cos) u)
+                 ((equal? h 'sin) p2)
+                 ((equal? h 'tan) (rubi-trig-mul2 p2 (rubi-trig-pow-1 u)))
+                 (else #f)))
+          (else #f)))
+      #f))
+
+; (sin суммы . cos суммы) для семейства h (sin — тригонометрическое, sinh — гиперболическое):
+;   sin(u+R) = sin u cos R + cos u sin R,  cos(u+R) = cos u cos R - sin u sin R
+; (у гиперболических знак «+» в обоих); произведения раскрываются (Expand).
+(define (rubi-trig-sum-sc h terms)
+  (if (null? terms)
+      (cons 0 1)
+      (let* ((u (car terms))
+             (r (rubi-trig-sum-sc h (cdr terms)))
+             (sr (car r)) (cr (cdr r))
+             (su (rubi-trig-expand-fn h u))
+             (cu (rubi-trig-expand-fn (if (equal? h 'sin) 'cos 'cosh) u))
+             (sg (if (equal? h 'sin) -1 1))
+             (ps (list '+ (list '* su cr) (list '* cu sr)))
+             (pc (list '+ (list '* cu cr) (list '* sg su sr))))
+        (cons (try (expand (simplify ps)) (lambda (err) ps))
+              (try (expand (simplify pc)) (lambda (err) pc))))))
+
+; F[u+v+…]: sin/cos/sinh/cosh — многочлен от sin/cos слагаемых; tan/sec/csc/cot (и гиперболические
+; пары) — отношение таких многочленов (как у исходника Rubi: дробь не раскрывается).
+(define (rubi-trig-expand-sum h terms)
+  (cond ((null? terms) (if (member? h '(cos sec cosh sech)) 1 0))
+        ((null? (cdr terms)) (rubi-trig-expand-fn h (car terms)))
+        (else
+         (let* ((fam (if (member? h '(sinh cosh tanh coth sech csch)) 'sinh 'sin))
+                (sc (rubi-trig-sum-sc fam terms)))
+           (cond ((equal? h fam) (car sc))                                ; sin / sinh
+                 ((equal? h (if (equal? fam 'sin) 'cos 'cosh)) (cdr sc))  ; cos / cosh
+                 (else
+                  (let* ((r (rubi-trig-ratio-heads h))
+                         (num (if (car r) (car sc) 1))
+                         (den (cdr sc)))
+                    (rubi-trig-mul2 num (rubi-trig-pow-1 den)))))))))
+
+; F[n*u] при целом n (в т.ч. отрицательном): кратный угол — rubi-trig-multi, для tan/sec/… — через
+; sin и cos того же кратного; знак отрицательного аргумента — по чётности головы. В результате
+; остаются sin/cos исходного аргумента (например (atan x)) — их дораскрывает rubi-trig-expand.
+(define (rubi-trig-expand-multiple h k u)
+  (let* ((n (abs k))
+         (r (rubi-trig-ratio-heads h))
+         (v (if r
+                (let ((num (if (car r) (rubi-trig-multi (car r) n u) 1))
+                      (den (rubi-trig-multi (cdr r) n u)))
+                  (rubi-trig-mul2 num (rubi-trig-pow-1 den)))
+                (rubi-trig-multi h n u)))
+         (v (if (and (< k 0) (member? h *rubi-trig-expand-odd*))
+                (rubi-trig-mul2 -1 v)
+                v)))
+    ; в v остались sin/cos исходного аргумента (например (atan x)) — дораскрыть их (и сложить
+    ; одинаковые множители: Sin[2 ArcTan[u]] -> 2 u (1+u^2)^(-1))
+    (try (simplify (rubi-trig-expand v)) (lambda (err) v))))
+
+; F[w] для одной тригонометрической головы: сумма, целое кратное или композиция с обратной
+; тригонометрией (см. шапку раздела); иначе — как есть (аргумент всё равно обходится).
+(define (rubi-trig-expand-fn h w)
+  (let ((iv (try (rubi-trig-inverse-value h w) (lambda (err) #f)))
+        (m (try (rubi-trig-angle-multiple w) (lambda (err) #f))))
+    (cond (iv iv)
+          ((rubi-sumq w) (rubi-trig-expand-sum h (cdr w)))
+          (m (rubi-trig-expand-multiple h (car m) (cdr m)))
+          (else (list h (rubi-trig-expand w))))))
+
+; множители произведения после раскрытия: вложенные произведения вкладываются (у исходника Rubi
+; TrigExpand раскрывает и произведения: TrigExpand[3 Sin[2 x]] -> 6 Cos[x] Sin[x])
+(define (rubi-trig-expand-factors fs)
+  (cond ((null? fs) '())
+        ((and (pair? (car fs)) (equal? (car (car fs)) '*))
+         (append (rubi-trig-expand-factors (cdr (car fs)))
+                 (rubi-trig-expand-factors (cdr fs))))
+        (else (cons (car fs) (rubi-trig-expand-factors (cdr fs))))))
+
+(define (rubi-trig-expand u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) 'quote) u)
+        ((and (member? (rubi-head-down (car u)) *rubi-trig-expand-heads*) (= (length u) 2))
+         (rubi-trig-expand-fn (rubi-head-down (car u)) (cadr u)))
+        ((equal? (car u) '*)
+         (let ((fs (rubi-trig-expand-factors (map rubi-trig-expand (cdr u)))))
+           (cond ((null? fs) 1)
+                 ((null? (cdr fs)) (car fs))
+                 (else (try (simplify (cons '* fs)) (lambda (err) (cons '* fs)))))))
+        (else (cons (car u) (map rubi-trig-expand (cdr u))))))
+
 ; TrigToExp: sin u = (e^(i u) - e^(-i u))/(2 i), cos u = (e^(i u) + e^(-i u))/2,
 ; sinh u = (e^u - e^(-u))/2, cosh u = (e^u + e^(-u))/2. Прочие головы (tan, sec, обратные) не трогаются.
 (define (rubi-trig-to-exp u)
@@ -2871,8 +3234,11 @@
 ; Неподдерживаемая голова или нецелое n — поведение до шага (u без изменений).
 (define (rubi-expand-trig-expand u f v m n x)
   (let* ((h (rubi-head-down (if (pair? f) (car f) f)))
+         ; TrigExpand[F[n x]] — общая функция (rubi-trig-expand), а не только кратный угол: при n = 1
+         ; аргумент F раскрывать нечего (rubi-trig-angle-multiple ждёт n != 1)
          (w0 (and (member? h '(sin cos sinh cosh)) (integer? n) (> n 0)
-                  (try (rubi-trig-multi h n x) (lambda (err) #f)))))
+                  (try (rubi-trig-expand (list h (if (equal? n 1) x (list '* n x))))
+                       (lambda (err) #f)))))
     (if (not w0)
         u
         (let ((w (try (expand (simplify (list '^ w0 m))) (lambda (err) #f))))
@@ -2893,7 +3259,7 @@
                 (simplify (cons '+ (map (lambda (t) (rubi-simplify-integrand (list '* a u t) x)) (cdr w))))
                 (rubi-simplify-integrand (list '* a u w) x)))
          ; RUBI.SYM.4: ExpandTrigToExp в исходнике раскрывает скобки (ExpandTrigToExpAux заканчивается
-         ; ExpandIntegrand, а тот в Mathematica раскрывает произведение по сумме). Здесь ExpandIntegrand
+         ; ExpandIntegrand, а тот в исходнике Rubi раскрывает произведение по сумме). Здесь ExpandIntegrand
          ; возвращал (* (* 1/2 E^x) (+ E^x E^-x)) — произведение, НЕ раскрытое по сумме, и вложенный Int
          ; не мог его взять: ∫E^x cosh x и ∫exp(asinh x) (через 7.1.6 #15) уходили в unknown.
          (r (try (rubi-expand-integrand (rubi-free-factors w x) (rubi-nonfree-factors w x) x)
@@ -2938,7 +3304,73 @@
       (rubi-expand-trig-to-exp-3 1 1 u v)
       (rubi-expand-trig-to-exp-3 1 u v (car more))))
 (define (rubi-function-expand u x) u)
-(define (rubi-rational-function-expand u x) u)
+; RationalFunctionExpand[u,x] — IUF.m:1644-1660. Раньше была заглушка (возвращала u), из-за неё
+; 9.3 #46/#49 (u/(a+b*x^n) при IGtQ[n,0]) и 1.2.3.5 #18 не раскладывали рациональный множитель
+; (t_1_3_2/167, t_3_3/289).
+(define (rubi-rational-function-expand u x)
+  (let ((fr (rubi-rfe-fraction-factor u x)))
+    (if fr
+        ; u_*v_^n_ при FractionQ[n] && v=!=x: раскладывается остаток, множитель v^n распределяется.
+        (let* ((v (car fr)) (n (cadr fr)) (rest (caddr fr))
+               (w (rubi-rational-function-expand rest x))
+               (vn (list '^ v n)))
+          (if (rubi-sumq w)
+              (cons '+ (map (lambda (t) (simplify (list '* t vn))) (cdr w)))
+              (simplify (list '* w vn))))
+        (let ((v (rubi-expand-integrand u x)))
+          (if (and (not (equal? v u)) (not (rubi-rfe-special-q u x)))
+              v
+              (let ((v (rubi-expand-integrand (rubi-rational-function-factors u x) x))
+                    (w (rubi-nonrational-function-factors u x)))
+                (if (rubi-sumq v)
+                    (cons '+ (map (lambda (t) (simplify (list '* t w))) (cdr v)))
+                    (simplify (list '* v w)))))))))
+
+; первый образец RationalFunctionExpand: u_*v_^n_ с FractionQ[n] и v =!= x -> (v n остаток) или #f
+(define (rubi-rfe-fraction-factor u x)
+  (if (rubi-productq u)
+      (let loop ((fs (cdr u)) (i 0))
+        (if (null? fs)
+            #f
+            (let ((f (car fs)))
+              (if (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                       (rubi-fractionq (caddr f)) (not (equal? (cadr f) x)))
+                  (list (cadr f) (caddr f) (rubi-ei-prod-of (rubi-remove-nth fs i)))
+                  (loop (cdr fs) (+ i 1))))))
+      #f))
+
+; MatchQ[u, x^m_.*(c_+d_.*x)^p_/(a_+b_.*x^n_) /; FreeQ[{a,b,c,d,p},x] && IntegersQ[m,n] && m==n-1]
+; — форму, ради которой RationalFunctionExpand не раскрывает u (IUF.m:1654).
+(define (rubi-rfe-special-q u x)
+  (let* ((fs (if (rubi-productq u) (cdr u) (list u)))
+         ; x^m (m целое; голый x — степень 1)
+         (m (let loop ((l fs) (acc #f))
+              (cond ((null? l) acc)
+                    ((equal? (car l) x) (if acc acc 1))
+                    ((and (pair? (car l)) (equal? (car (car l)) '^) (equal? (length (car l)) 3)
+                          (equal? (cadr (car l)) x) (integer? (caddr (car l))))
+                     (if acc acc (caddr (car l))))
+                    (else (loop (cdr l) acc)))))
+         ; (c+d*x)^p, p свободен от x, основание линейно
+         (lin (let loop ((l fs))
+                (cond ((null? l) #f)
+                      ((and (pair? (car l)) (equal? (car (car l)) '^) (equal? (length (car l)) 3)
+                            (not (contains-sym? (caddr (car l)) x))
+                            (rubi-linear-match-q (cadr (car l)) x))
+                       #t)
+                      (else (loop (cdr l))))))
+         ; (a+b*x^n)^(-1), n целое
+         (bin (let loop ((l fs))
+                (cond ((null? l) #f)
+                      ((and (pair? (car l)) (equal? (car (car l)) '^) (equal? (length (car l)) 3)
+                            (equal? (caddr (car l)) -1)
+                            (let ((abn (rubi-binomial-parts (cadr (car l)) x)))
+                              (and abn (integer? (caddr abn))
+                                   (not (contains-sym? (car abn) x))
+                                   (not (contains-sym? (cadr abn) x)))))
+                       (rubi-binomial-parts (cadr (car l)) x))
+                      (else (loop (cdr l)))))))
+    (and m lin bin (equal? m (- (caddr bin) 1)))))
 (define (rubi-rational-function-q u x) (and (rubi-polynomialq (numer u) x) (rubi-polynomialq (denom u) x)))
 ; IntegerPowerQ[u]: u = v^n при целом n
 (define (rubi-integer-power-q u)
@@ -2948,7 +3380,7 @@
 ; Было заглушкой '() — вторая клауза SimplerIntegrandQ всегда сравнивала 0 с 0.
 (define (rubi-rational-function-exponents u x)
   (cond ((rubi-polynomialq u x) (list (rubi-safe-degree u x) 0))
-        ; a/b в порте может остаться делением (в Mathematica это Times[a, Power[b,-1]])
+        ; a/b в порте может остаться делением (в исходнике Rubi это Times[a, Power[b,-1]])
         ((and (pair? u) (equal? (car u) '/) (equal? (length u) 3))
          (rubi-rational-function-exponents (list '* (cadr u) (list '^ (caddr u) -1)) x))
         ((rubi-integer-power-q u)
@@ -2987,14 +3419,19 @@
   (member? (list f g) '((atanh tanh) (atanh coth) (acot coth) (acot tanh)
                         (atan tan) (atan cot) (acot cot) (acot tan))))
 
+; Первая клауза исходника — LinearQ, а не LinearMatchQ: LinearQ[u,x] = PolyQ[u,x,1] (степень ровно 1),
+; постоянная (символ F, число) линейной НЕ считается. Это принципиально: 9.2-2 #15/#16 берут
+; u^m*v^n по PiecewiseLinearQ[u,v,x], и с мягким признаком (степень <= 1) правило принимало v=F за
+; "линейную" функцию, после чего интеграл t_2_3/350 считался как интеграл от степени по x при
+; постоянном F^(a+b/(c+d*x)^3) — неверный ответ.
 (define (rubi-piecewise-linear1-q u x)
-  (or (rubi-linear-match-q u x)
+  (or (rubi-linearq u x)
       (and (pair? u) (equal? (car u) 'log) (equal? (length u) 2)
            (let ((w (cadr u)))
              (cond
                ((and (pair? w) (equal? (car w) '^))
                 (and (not (contains-sym? (cadr w) x))
-                     (rubi-linear-match-q (caddr w) x)))
+                     (rubi-linearq (caddr w) x)))
                ((and (pair? w) (equal? (car w) '*))
                 (let ((xp (let loop ((fs (cdr w)) (acc '()))
                             (cond ((null? fs) (cond ((null? acc) #f)
@@ -3005,11 +3442,11 @@
                   (and xp (pair? xp) (equal? (car xp) '^)
                        (not (contains-sym? (cadr xp) x))
                        (not (contains-sym? (rubi-prod-free-part (cdr w) x) x))
-                       (rubi-linear-match-q (caddr xp) x))))
+                       (rubi-linearq (caddr xp) x))))
                (else #f))))
       (and (pair? u) (pair? (cadr u)) (equal? (length u) 2) (equal? (length (cadr u)) 2)
            (rubi-piecewise-linear-pair-q (car u) (car (cadr u)))
-           (rubi-linear-match-q (cadr (cadr u)) x))))
+           (rubi-linearq (cadr (cadr u)) x))))
 
 ; Двух- и трёхаргументная формы: PiecewiseLinearQ[u,x] и PiecewiseLinearQ[u,v,x]
 (define (rubi-piecewise-linear-q u &rest rest)
@@ -3104,7 +3541,7 @@
                       ; ошибка coeff (не многочлен) — считаем коэффициент зависящим от x, т.е. отказ
                       ((rubi-freeq (try (coeff v zz i) (lambda (err) x)) x) (loop (+ i 1)))
                       (else #f)))))))
-; множители произведения; деление — умножение на отрицательную степень (Times/Power в Mathematica):
+; множители произведения; деление — умножение на отрицательную степень (Times/Power в исходнике Rubi):
 ; 1/(a+b sec x)^2 — это (a+b sec x)^(-2), а не ((a+b sec x)^2)^(-1)
 (define (rubi-negate-exponent f)
   (if (and (pair? f) (equal? (car f) '^) (= (length (cdr f)) 2))
@@ -3226,7 +3663,9 @@
 (define (rubi-euler-integrand-q u x)
   (or (rubi-euler-q-one u x) (rubi-euler-q-two u x)))
 (define (rubi-calculus-free-q u x) #t)
-(define (rubi-integral-free-q u x) (not (contains-sym? u 'integrate)))
+; RUBI.UTIL.2: IntegralFreeQ[u] — IUF.m; правило 3.3 #60 зовёт с ОДНИМ аргументом (IntegralFreeQ[IntHide[...]]),
+; второй (x) остаётся для совместимости с внутренними вызовами.
+(define (rubi-integral-free-q u &rest x) (not (contains-sym? u 'integrate)))
 (define (rubi-polynomial-in-q u x) (rubi-polynomialq u x))
 (define (rubi-polynomial-in-subst u x) u)
 ; Слагаемое c*x^k (c не содержит x, k — число) → (k . c); иначе #f.
@@ -3287,7 +3726,59 @@
 (define (rubi-generalized-trinomial-match-q u x) (rubi-generalized-trinomial-q u x))
 (define (rubi-generalized-trinomial-degree a &rest rest) -1)
 (define (rubi-exponent e x) (rubi-safe-degree e x))
-(define (rubi-int-sum u x) u)
+; RUBI.SUM.1: IntSum/IntTerm (IUF.m:7693-7713) — у суммы x-свободные слагаемые интегрируются как c*x,
+; остальные раскладываются на c*(a+b*x)^m и интегрируются по линейному аргументу, а всё прочее уходит
+; во вложенный Int. Была заглушка «u»: правило 9.1-2 #13 возвращало подынтегральное как первообразную,
+; проверка его отвергала, и сумма с общим линейным аргументом (asin((h0+kx-R)/R) + (h0+kx-R)*sqrt(R^2-(h0+kx-R)^2))
+; оставалась невычисленной, хотя каждое слагаемое берётся.
+(define (rubi-free-terms u x)
+  (let* ((ts (if (rubi-sumq u) (cdr u) (list u)))
+         (fs (filter (lambda (t) (rubi-freeq t x)) ts)))
+    (cond ((null? fs) 0) ((null? (cdr fs)) (car fs)) (else (cons '+ fs)))))
+(define (rubi-nonfree-terms u x)
+  (let* ((ts (if (rubi-sumq u) (cdr u) (list u)))
+         (fs (filter (lambda (t) (not (rubi-freeq t x))) ts)))
+    (cond ((null? fs) 0) ((null? (cdr fs)) (car fs)) (else (cons '+ fs)))))
+; Star[u,v] (IUF.m:4101-4135): произведение с распределением по сумме и нулём; знак не переставляем —
+; в порте NumericFactor/IntegralFreeQ не нужны, произведение и так нормализуется.
+(define (rubi-int-star u v)
+  (cond ((rubi-eqq u 0) 0)
+        ((rubi-eqq u 1) v)
+        ((rubi-eqq v 1) u)
+        ((and (pair? v) (equal? (car v) '+)) (cons '+ (map (lambda (t) (rubi-int-star u t)) (cdr v))))
+        (else (* u v))))
+; части c, v, m для образца c_.*v_^m_. (m по умолчанию 1, c по умолчанию 1); #f — форма не та
+(define (rubi-int-term-parts u x)
+  (cond ((and (pair? u) (equal? (car u) '^) (= (length u) 3)) (list 1 (cadr u) (caddr u)))
+        ((and (pair? u) (equal? (car u) '*))
+         (let* ((fs (cdr u))
+                (free (filter (lambda (f) (rubi-freeq f x)) fs))
+                (dep (filter (lambda (f) (not (rubi-freeq f x))) fs))
+                (c (cond ((null? free) 1) ((null? (cdr free)) (car free)) (else (cons '* free)))))
+           (cond ((and (pair? dep) (null? (cdr dep))
+                       (pair? (car dep)) (equal? (car (car dep)) '^) (= (length (car dep)) 3))
+                  (list c (cadr (car dep)) (caddr (car dep))))
+                 ((and (pair? dep) (null? (cdr dep))) (list c (car dep) 1))
+                 (else #f))))
+        ((rubi-freeq u x) #f)
+        (else (list 1 u 1))))
+(define (rubi-int-term-linear c v m x)
+  (let ((vv (cancel v)))
+    (cond ((rubi-eqq m -1)
+           (rubi-simp (* c (/ (log (rubi-remove-content vv x)) (rubi-coeff vv x 1))) x))
+          ((and (rubi-eqq m 1) (rubi-eqq c 1) (rubi-sumq vv)) (rubi-int-sum vv x))
+          (else (rubi-simp (/ (* c (^ vv (+ m 1))) (* (rubi-coeff vv x 1) (+ m 1))) x)))))
+(define (rubi-int-term u x)
+  (cond ((rubi-eqq u 0) 0)
+        ((rubi-sumq u) (cons '+ (map (lambda (t) (rubi-int-term t x)) (cdr u))))
+        (else
+         (let ((p (rubi-int-term-parts u x)))
+           (if (and p (rubi-linearq (cadr p) x) (rubi-freeq (caddr p) x))
+               (rubi-int-term-linear (car p) (cadr p) (caddr p) x)
+               (rubi-int-star (rubi-free-factors u x)
+                              (rubi-int (rubi-nonfree-factors u x) (rubi-nonfree-factors u x) x)))))))
+(define (rubi-int-sum u x)
+  (+ (rubi-simp (* (rubi-free-terms u x) x) x) (rubi-int-term (rubi-nonfree-terms u x) x)))
 ; SubstPower[u, x, k]: подстановка x -> x^k в алгебраической функции u; (x^a)^r сводится к x^(a*r) (x > 0, как в Rubi)
 (define (rubi-pow-of-pow e x)
   (cond ((not (pair? e)) e)
@@ -3530,9 +4021,55 @@
                       #f))
                 (loop (+ i 1))))))))
 
+; RUBI.CASE.2.8: общий ExpandExpression (IUF.m:3780-3798) целиком за выключателем.
+; По умолчанию #f: общий вариант проверяется на цепочках и trig-control, пока не доказано,
+; что ничего не ломает. При #f работает прежний путь (fallback Expand[u,x] и узкая ветвь
+; 1/(x^k*(a+c*x^n)), IUF.m:3785-3791). Сама функция — rubi-expand-expression-general в utils.lisp.
+
 ; ExpandIntegrand — две формы, как в первоисточнике: ExpandIntegrand[u,x] раскладывает u по x,
 ; ExpandIntegrand[u,v,x] раскладывает произведение u*v «по v» (правила 1.1.1.5 #4 и другие зовут
 ; именно трёхаргументную). Трёхаргументная форма раскрывает произведение и отдаёт сумму, если она вышла.
+; остаток произведения без множителя f (произведение без обёрток)
+(define (rubi-other-factor fs f)
+  (rubi-ei-prod-of (filter (lambda (g) (not (equal? g f))) fs)))
+; числитель ExpandIntegrand: c + d*x^m (c может быть 0) -> (c d m) или #f; c,d свободны от x, m целое
+(define (rubi-ei-monomial-num e x)
+  (let ((m1 (ac-match '(+ ?c (* ?d (^ x ?m))) e)))
+    (cond
+      (m1 (let ((c (cadr (assoc '?c m1))) (d (cadr (assoc '?d m1))) (m (cadr (assoc '?m m1))))
+            (and (integer? m) (not (contains-sym? c x)) (not (contains-sym? d x)) (list c d m))))
+      ((equal? e x) (list 0 1 1))
+      (else
+       (let ((m2 (ac-match '(* ?d (^ x ?m)) e)))
+         (cond
+           (m2 (let ((d (cadr (assoc '?d m2))) (m (cadr (assoc '?m m2))))
+                 (and (integer? m) (not (contains-sym? d x)) (list 0 d m))))
+           (else (let ((m3 (ac-match '(^ x ?m) e)))
+                   (and m3 (integer? (cadr (assoc '?m m3)))
+                        (list 0 1 (cadr (assoc '?m m3))))))))))))
+
+; IUF.m:3747-3749: ExpandIntegrand[u/v] = PolynomialDivide[u,v,x] при PolynomialQ[u,v] и
+; Exponent[u,x] >= Exponent[v,x]. В порте знаменатель — единственный множитель-степень с
+; полиномиальным основанием: 1/(x^2*(a+b*x^3)), x^5/(a+b*x^3) и т. п. (t_3_3/282, /308).
+(define (rubi-ei-poly-divide u x)
+  (let ((fs (cdr u)))
+    (let loop ((i 0))
+      (if (>= i (length fs))
+          #f
+          (let ((f (nth fs i)))
+            (if (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                     (integer? (caddr f)) (< (caddr f) 0)
+                     (rubi-polynomialq (cadr f) x))
+                (let* ((vv (cadr f))
+                       (nn (- (caddr f)))
+                       (num (rubi-other-factor fs f)))
+                  (if (and (rubi-polynomialq num x)
+                           (>= (rubi-safe-degree num x) (* nn (rubi-safe-degree vv x)))
+                           (equal? nn 1))
+                      (rubi-polynomial-divide num vv x)
+                      (loop (+ i 1))))
+                (loop (+ i 1))))))))
+
 (define (rubi-expand-integrand u &rest rest)
   (cond ((equal? (length rest) 1) (rubi-expand-integrand-2 u (car rest)))
         ((equal? (length rest) 2)
@@ -3563,6 +4100,127 @@
 
 (define (rubi-expand-integrand-2 u x)
   (cond ((not (contains-sym? u x)) u)
+        ; IUF.m:3604-3607: 1/(a+b*u^n) по корням двучлена: при r/s=Sqrt[-a/b]
+        ;   1/(a+b*z^n) = r/(2*a*(r-s*z^(n/2))) + r/(2*a*(r+s*z^(n/2))), FreeQ[{a,b},x] && IGtQ[n/2,0].
+        ; Без этой ветви ExpandIntegrand не раскладывал 1/(a+c*x^2): /365 (e+f*x)^n/(x*(a+c*x^2))
+        ; шёл по 1.2.1.3-2 #20, ExpandIntegrand возвращал дробь как есть и Int отдавал unintegrable.
+        ((and (pair? u) (equal? (car u) '^) (equal? (length (cdr u)) 2)
+              (equal? (caddr u) -1)
+              (let ((abn (rubi-binomial-parts (cadr u) x)))
+                (and abn
+                     (not (contains-sym? (car abn) x))
+                     (not (contains-sym? (cadr abn) x))
+                     (integer? (/ (caddr abn) 2))
+                     (> (/ (caddr abn) 2) 0))))   ; IGtQ[n/2,0]: строго больше нуля
+         (let* ((abn (rubi-binomial-parts (cadr u) x))
+                (a (car abn)) (b (cadr abn)) (n (caddr abn))
+                (q (rubi-rt (list '/ (list '* -1 a) b) 2))
+                (r (if (number? q) (numer q) q))
+                (s (if (number? q) (denom q) 1))
+                (t1 (list '^ x (/ n 2))))
+           (simplify
+            (list '+ (list '/ r (list '* 2 a (list '- r (list '* s t1))))
+                  (list '/ r (list '* 2 a (list '+ r (list '* s t1))))))))
+
+        ; IUF.m:3633-3637: 1/(a+b*u^n) по n-м корням двучлена:
+        ;   1/(a+b*z^n) = Sum[r/(a*n*(r-(-1)^(2*k/n)*s*z)), {k,1,n}], r/s=Rt[-a/b,n];
+        ; условия FreeQ[{a,b},x] && IGtQ[n,1]. Без этой ветви ExpandIntegrand не раскладывал 1/(a+b*x^3),
+        ; и правило 3.3 #30 (RFx*Log) возвращало no-rule (t_3_3/289).
+        ((and (pair? u) (equal? (car u) '^) (equal? (length (cdr u)) 2)
+              (equal? (caddr u) -1)
+              (let ((abn (rubi-binomial-parts (cadr u) x)))
+                (and abn
+                     (not (contains-sym? (car abn) x))
+                     (not (contains-sym? (cadr abn) x))
+                     (integer? (caddr abn))
+                     (> (caddr abn) 1))))           ; IGtQ[n,1]
+         (let* ((abn (rubi-binomial-parts (cadr u) x))
+                (a (car abn)) (b (cadr abn)) (n (caddr abn))
+                (q (rubi-rt (list '/ (list '* -1 a) b) n))
+                (r (if (number? q) (numer q) q))
+                (s (if (number? q) (denom q) 1))
+                (terms (let loop ((k 1) (acc '()))
+                         (if (> k n)
+                             (reverse acc)
+                             (loop (+ k 1)
+                                   (cons (simplify
+                                          (list '/ r
+                                                (list '* a n
+                                                      (list '- r
+                                                            (list '* (list '^ -1 (/ (* 2 k) n)) s 'x)))))
+                                         acc))))))
+           (simplify (cons '+ terms))))
+
+        ; IUF.m:3644-3648 (и 3768-3770): (c+d*u^m)/(a+b*u^n), IntegersQ[m,n] && 0<m<n —
+        ;   Sum[(r*c+r*d*(r/s)^m*(-1)^(-2*k*m/n))/(a*n*(r-(-1)^(2*k/n)*s*u)), {k,1,n}], r/s=Rt[-a/b,n].
+        ; Так Rubi раскладывает x^m/(a+b*x^n) (t_3_3/288, /283, /296 после 3604); без ветви
+        ; 3.3 #30/#31 возвращали no-rule.
+        ((and (pair? u) (equal? (car u) '*) (equal? (length (cdr u)) 2)
+              (let* ((fs (cdr u))
+                     (df (filter (lambda (f) (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                                                  (equal? (caddr f) -1)
+                                                  (let ((abn (rubi-binomial-parts (cadr f) x)))
+                                                    (and abn (integer? (caddr abn)) (> (caddr abn) 0)
+                                                         (not (contains-sym? (car abn) x))
+                                                         (not (contains-sym? (cadr abn) x))))))
+                                 fs)))
+                (and (equal? (length df) 1)
+                     (let* ((den (car df))
+                            (abn (rubi-binomial-parts (cadr den) x))
+                            (a (car abn)) (b (cadr abn)) (n (caddr abn))
+                            (num (rubi-other-factor (cdr u) den))
+                            (cdm (rubi-ei-monomial-num num x)))
+                       (and cdm (integer? (caddr cdm)) (> (caddr cdm) 0)
+                            (< (caddr cdm) n)
+                            (not (contains-sym? (car cdm) x))
+                            (not (contains-sym? (cadr cdm) x)))))))
+         (let* ((fs (cdr u))
+                (den (car (filter (lambda (f) (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                                                   (equal? (caddr f) -1)
+                                                   (rubi-binomial-parts (cadr f) x))) fs)))
+                (abn (rubi-binomial-parts (cadr den) x))
+                (a (car abn)) (b (cadr abn)) (n (caddr abn))
+                (num (rubi-other-factor fs den))
+                (cdm (rubi-ei-monomial-num num x))
+                (cc (car cdm)) (dd (cadr cdm)) (m (caddr cdm))
+                (q (rubi-rt (list '/ (list '* -1 a) b) n))
+                (r (if (number? q) (numer q) q))
+                (s (if (number? q) (denom q) 1))
+                (rs (simplify (list '/ r s)))
+                (terms (let loop ((k 1) (acc '()))
+                         (if (> k n)
+                             (reverse acc)
+                             (loop (+ k 1)
+                                   (cons (simplify
+                                          (list '/ (list '+
+                                                         (list '* r cc)
+                                                         (list '* r dd (list '^ rs m)
+                                                               (list '^ -1 (/ (* -2 k m) n))))
+                                                (list '* a n
+                                                      (list '- r
+                                                            (list '* (list '^ -1 (/ (* 2 k) n)) s 'x)))))
+                                         acc))))))
+           (simplify (cons '+ terms))))
+
+        ; IUF.m:3704-3707: 1/(a+b*x+c*x^2) по корням трёхчлена:
+        ;   (b-q+2*c*x)*(b+q+2*c*x)/(4*c), q=Sqrt[b^2-4*a*c],
+        ; затем простейшие дроби (2*c/q)*(1/(b-q+2*c*x)-1/(b+q+2*c*x)).
+        ; Без этой ветви ExpandIntegrand возвращал исходную дробь и правило 1.2.1.2 #86
+        ; (исходник 1.2.1.2, стр. 98) не могло свести (e+f*x)^n/(a+b*x+c*x^2) к 1.1.1.2.
+        ((and (pair? u) (equal? (car u) '^) (equal? (length (cdr u)) 2)
+              (equal? (caddr u) -1)
+              (let ((p (rubi-trinomial-parts (cadr u) x)))
+                ; IUF.m:3707 NeQ[b^2-4*a*c,0]: при нулевом дискриминанте q = 0 — деления на q нет
+                (and p (equal? (nth p 3) 1)
+                     (rubi-neq (list '- (list '^ (nth p 1) 2) (list '* 4 (nth p 0) (nth p 2))) 0))))
+         (let* ((p (rubi-trinomial-parts (cadr u) x))
+                (a (nth p 0)) (b (nth p 1)) (c (nth p 2))
+                (q (rubi-rt (list '- (list '^ b 2) (list '* 4 a c)) 2))
+                (u1 (list '+ b (list '* -1 q) (list '* 2 c x)))
+                (u2 (list '+ b q (list '* 2 c x))))
+           (simplify
+            (list '+ (list '* (list '/ (* 2 c) q) (list '^ u1 -1))
+                  (list '* (list '/ (* -2 c) q) (list '^ u2 -1))))))
         ; 3423: (a + b*x^(-n))^p, p целое —> x^(-n*p)*(b + a*x^n)^p
         ((and (pair? u) (equal? (car u) '^) (integer? (caddr u))
               (pair? (cadr u)) (equal? (car (cadr u)) '+)
@@ -3576,8 +4234,61 @@
         ((and (pair? u) (equal? (car u) (quote *)))
          (or (rubi-ei-neg-base u x)
              (let ((p (rubi-ei-prod u x))) (if (equal? p u) #f p))
+             (rubi-ei-poly-divide u x)
              (rubi-ei-apart u x)
-             u))
+             ; IUF.m:3762-3765: общий fallback ExpandIntegrand[u,x] = ExpandExpression[u,x], если сумма.
+             ; Без него произведение x^m*(a+b*x^n)^3 не раскрывалось (правило 1.1.3.2 #12 возвращало
+             ; тот же интеграл, и задача уходила в no-rule).
+             (if *rubi-expand-general*
+                 ; RUBI.CASE.2.8: ExpandExpression по IUF.m:3780-3798 целиком.
+                 (let ((v (rubi-expand-expression-general u x))) (and (rubi-sumq v) v))
+                 (let ((v (rubi-expand-expression u x))) (and (rubi-sumq v) v)))
+             ; IUF.m:3785-3791 (ExpandExpression: SmartApart[RationalFunctionFactors[u,x]] с распределением
+             ; нерациональных множителей по 3384-3392). Для 1/(x^k*(a+c*x^n)) разложение Apart даёт
+             ;   1/(z^k*(a+c*z^n)) = 1/(a*z^k) - c*z^(n-k)/(a*(a+c*z^n)),
+             ; остальные множители остаются при каждом слагаемом. Так 1/(x*(a+c*x^2)) даёт
+             ; 1/(a*x) - c*x/(a*(a+c*x^2)), и /365 берётся по 1.2.1.3-2 #20.
+             ; Узкий случай выбран намеренно: общий вызов rubi-apart здесь дорог и меняет раскрытие
+             ; тригонометрических произведений (t_4_4_9/29 переставала браться).
+             ; Ставится после fallback: там, где ExpandExpression уже даёт сумму, ответ не меняется.
+             (if *rubi-expand-general*
+                 #f
+                 (let* ((fs (cdr u))
+                    (xs (filter (lambda (f)
+                                  (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                                       (equal? (cadr f) 'x) (integer? (caddr f)) (< (caddr f) 0)))
+                                fs))
+                    (bs (filter (lambda (f)
+                                  (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                                       (equal? (caddr f) -1)
+                                       (let ((abn (rubi-binomial-parts (cadr f) x)))
+                                         (and abn (not (equal? (car abn) 0))
+                                              (integer? (caddr abn)) (> (caddr abn) 0)
+                                              (not (contains-sym? (car abn) x))
+                                              (not (contains-sym? (cadr abn) x))))))
+                                fs)))
+               (and (equal? (length xs) 1) (equal? (length bs) 1)
+                    (let* ((k (- (caddr (car xs))))
+                           (abn (rubi-binomial-parts (cadr (car bs)) x))
+                           (a (car abn)) (cc (cadr abn)) (nn (caddr abn))
+                           (rest (filter (lambda (f)
+                                           (and (not (equal? f (car xs))) (not (equal? f (car bs)))))
+                                         fs)))
+                      ; выносим рациональный множитель только из-под одного нецелого степенного
+                      ; множителя с ЛИНЕЙНЫМ основанием (как (d+e1*x)^n в /365): иначе раскрытие
+                      ; меняет ответы тригонометрии (t_4_4_9/29 переставала браться).
+                      (and (equal? (length rest) 1)
+                           (let ((f (car rest)))
+                             (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                                  (not (integer? (caddr f)))
+                                  (rubi-linear-match-q (cadr f) x)))
+                           (rubi-distribute-over-terms
+                            (rubi-ei-prod-of rest)
+                            (list '+ (simplify (list '/ 1 (list '* a (list '^ x k))))
+                                  (simplify (list '/ (list '* -1 cc (list '^ x (- nn k)))
+                                                  (list '* a (list '+ a (list '* cc (list '^ x nn)))))))
+                            x))))))
+              u))
         ((and (pair? u) (equal? (car u) (quote ^))
               (integer? (caddr u)) (> (caddr u) 0) (rubi-linear-match-q (cadr u) x))
          (expand u))
@@ -3585,7 +4296,9 @@
          ; последняя ветвь первоисточника: ExpandExpression, если получилась сумма
          (let ((a (rubi-ei-apart u x)))
            (if a a
-               (let ((v (rubi-expand-expression u x)))
+               (let ((v (if *rubi-expand-general*
+                            (rubi-expand-expression-general u x)
+                            (rubi-expand-expression u x))))
                  (if (rubi-sumq v) v u)))))))
 ; --- SmartApart (Rubi/IntegrationUtilityFunctions.m, стр. 3897) ---
 ; Встроенный apart не раскладывает дроби с символьными коэффициентами (a, b), поэтому
@@ -3599,29 +4312,36 @@
       '()
       (cons (f (car a) (car b)) (rubi-zip2 f (cdr a) (cdr b)))))
 
-; знаменатель -> список (множитель . кратность); #f, если есть нелинейный множитель
-(define (rubi-den-factors den x)
-  (let ((f (factor den)))
-    (let loop ((fs (if (rubi-productq f) (cdr f) (list f))) (acc '()))
-      (cond ((null? fs) (reverse acc))
-            ((and (pair? (car fs)) (equal? (car (car fs)) '^))
-             (let ((b (cadr (car fs))) (m (caddr (car fs))))
-               (if (and (integer? m) (> m 0) (equal? (rubi-safe-degree b x) 1))
-                   (loop (cdr fs) (cons (cons b m) acc))
-                   #f)))
-            ((equal? (rubi-safe-degree (car fs) x) 1)
-             (loop (cdr fs) (cons (cons (car fs) 1) acc)))
-            (else #f)))))
+; знаменатель -> список (множитель . кратность); при quad допускаются и неприводимые квадратные
+; множители: Apart исходника Rubi раскладывает и их (1/(x*(a+c x^2)) -> 1/(a x) - c x/(a(a+c x^2))).
+(define (rubi-den-factors den x &rest more)
+  (let ((quad (and (pair? more) (car more))))
+    (let ((f (factor den)))
+      (let loop ((fs (if (rubi-productq f) (cdr f) (list f))) (acc '()))
+        (cond ((null? fs) (reverse acc))
+              ((and (pair? (car fs)) (equal? (car (car fs)) '^))
+               (let ((b (cadr (car fs))) (m (caddr (car fs)))
+                     (d (rubi-safe-degree (cadr (car fs)) x)))
+                 (if (and (integer? m) (> m 0)
+                          (or (equal? d 1) (and quad (equal? d 2))))
+                     (loop (cdr fs) (cons (cons b m) acc))
+                     #f)))
+              (else
+               (let ((d (rubi-safe-degree (car fs) x)))
+                 (if (or (equal? d 1) (and quad (equal? d 2)))
+                     (loop (cdr fs) (cons (cons (car fs) 1) acc))
+                     #f))))))))
 
-; список (множитель . кратность) -> базис (множитель степень): f, f^2, ... по каждому множителю
-(define (rubi-apart-basis facs)
+; список (множитель . кратность) -> базис (множитель степень степень-множителя): f, f^2, ... по каждому
+(define (rubi-apart-basis facs x)
   (let loop ((fs facs) (acc '()))
     (if (null? fs)
         (reverse acc)
-        (let ((f (car (car fs))) (m (cdr (car fs))))
+        (let ((f (car (car fs))) (m (cdr (car fs)))
+              (d (rubi-safe-degree (car (car fs)) x)))
           (let inner ((k 1) (a acc))
             (if (> k m) (loop (cdr fs) a)
-                (inner (+ k 1) (cons (list f k) a))))))))
+                (inner (+ k 1) (cons (list f k d) a))))))))
 
 (define (rubi-nth-or-0 l i)
   (if (or (< i 0) (>= i (length l))) 0 (nth l i)))
@@ -3637,15 +4357,17 @@
         l
         (if (pair? l) (car l) l))))
 
-; разложение рациональной функции на простейшие по линейным множителям
-(define (rubi-apart u x)
-  (let* ((num (expand (numer u)))
+; разложение рациональной функции на простейшие; quad — учитывать квадратные множители
+; (числитель A+B*x). Без quad — только линейные множители (прежнее поведение).
+(define (rubi-apart u x &rest more)
+  (let* ((quad (and (pair? more) (car more)))
+         (num (expand (numer u)))
          (den (expand (denom u)))
-         (facs (rubi-den-factors den x)))
+         (facs (rubi-den-factors den x quad)))
     (if (not facs)
         u
-        (let* ((basis (rubi-apart-basis facs))
-               (n (length basis))
+        (let* ((basis (rubi-apart-basis facs x))
+               (n (foldl + 0 (map (lambda (bk) (caddr bk)) basis)))
                (vars (let loop ((i 1) (acc '()))
                        (if (> i n) (reverse acc)
                            (loop (+ i 1)
@@ -3655,7 +4377,16 @@
                (dens (map (lambda (bk)
                             (try (poly-quotient den (list '^ (car bk) (cadr bk)) x)
                                  (lambda (err) #f)))
-                          basis)))
+                          basis))
+               (slots (let loop ((bs basis) (vs vars) (acc '()))
+                        (if (null? bs) (reverse acc)
+                            (if (equal? (caddr (car bs)) 1)
+                                (loop (cdr bs) (cdr vs) (cons (list (car vs)) acc))
+                                (loop (cdr bs) (cdr (cdr vs)) (cons (list (car vs) (cadr vs)) acc))))))
+               (entries (let loop ((bs basis) (ds dens) (ss slots) (acc '()))
+                          (if (null? bs) (reverse acc)
+                              (loop (cdr bs) (cdr ds) (cdr ss)
+                                    (cons (list (car ds) (car ss) (caddr (car bs))) acc))))))
           (if (member? #f dens)
               u
               (let* ((rc (rubi-coefficient-list r x))
@@ -3663,9 +4394,13 @@
                       (let loop ((j 0) (acc '()))
                         (if (>= j n)
                             (reverse acc)
-                            (let ((lhs (cons '+ (rubi-zip2 (lambda (v d)
-                                                             (simplify (list '* v (rubi-coeff-at d x j))))
-                                                           vars dens))))
+                            (let ((lhs (cons '+ (map (lambda (en)
+                                                       (let ((d (car en)) (sl (cadr en)) (dg (caddr en)))
+                                                         (if (equal? dg 1)
+                                                             (simplify (list '* (car sl) (rubi-coeff-at d x j)))
+                                                             (simplify (list '+ (list '* (car sl) (rubi-coeff-at d x j))
+                                                                             (list '* (cadr sl) (rubi-coeff-at d x (- j 1))))))))
+                                                     entries))))
                               (loop (+ j 1)
                                     (cons (list '= lhs (rubi-nth-or-0 rc j)) acc))))))
                      (sol (try (solve eqs vars) (lambda (err) #f))))
@@ -3678,10 +4413,14 @@
                       (if (not (every? (lambda (v) (val v)) vars))
                           u
                           (let ((terms
-                                 (rubi-zip2 (lambda (bk v)
-                                              (simplify (list '/ (val v)
-                                                              (list '^ (car bk) (cadr bk)))))
-                                            basis vars)))
+                                 (rubi-zip2 (lambda (bk sl)
+                                              (let ((denom (list '^ (car bk) (cadr bk))))
+                                                (if (equal? (caddr bk) 1)
+                                                    (simplify (list '/ (val (car sl)) denom))
+                                                    (simplify (list '/ (list '+ (val (car sl))
+                                                                              (list '* (val (cadr sl)) x))
+                                                                    denom)))))
+                                            basis slots)))
                             (simplify (cons '+ (cons q terms)))))))))))))
 
 ; SmartApart: ядра, не зависящие от x (не атомы, не целые степени/суммы/произведения),
@@ -3730,13 +4469,194 @@
 (define (rubi-smart-apart u x)
   (let ((kernels (rubi-kernel-list u x)))
     (if (null? kernels)
-        (rubi-apart u x)
+        (rubi-apart u x *rubi-expand-general*)
         (let* ((alst (let loop ((ks kernels) (i 1) (acc '()))
                        (if (null? ks) (reverse acc)
                            (loop (cdr ks) (+ i 1)
                                  (cons (list (car ks)
                                              (string->symbol (string-append "rubi-g" (to-string i))))
                                        acc)))))
-               (t (rubi-apart (rubi-kernel-subst u x alst) x))
+               (t (rubi-apart (rubi-kernel-subst u x alst) x *rubi-expand-general*))
                (r (rubi-ungensym t x alst)))
           (if r r u)))))
+
+; --- RUBI.CASE.2.8: ExpandExpression целиком (IUF.m:3780-3798) ---
+; Порядок ветвей — как в первоисточнике:
+;   1) ExpandAlgebraicFunction, если u алгебраическая и не рациональная функция;
+;   2) SmartApart[u,x];
+;   3) SmartApart[RationalFunctionFactors[u,x],x,x] + NonrationalFunctionFactors;
+;   4) Expand[u,x], затем Expand[u];
+; между ветвями результат приводится ExpandCleanup (CollectReciprocals + SimplifyTerm + UnifySum).
+; Вызывается только при *rubi-expand-general* = #t.
+
+; RationalFunctionFactors[u,x] — IUF.m:1593-1598 (Map по множителям сохраняет голову Times).
+; Times в исходнике Rubi автоматически убирает 1 (OneIdentity); в порте (* 1 z) оставался списком
+; и ExpandIntegrand[RFF] не видел в нём степень-знаменатель (9.3 #46 на t_1_3_2/167).
+(define (rubi-times-of fs)
+  (let ((gs (filter (lambda (g) (not (equal? g 1))) fs)))
+    (cond ((null? gs) 1) ((null? (cdr gs)) (car gs)) (else (cons '* gs)))))
+(define (rubi-rational-function-factors u x)
+  (if (rubi-productq u)
+      (rubi-times-of (map (lambda (f) (if (rubi-rational-function-q f x) f 1)) (cdr u)))
+      (if (rubi-rational-function-q u x) u 1)))
+
+; NonrationalFunctionFactors[u,x] — IUF.m:1606-1611.
+(define (rubi-nonrational-function-factors u x)
+  (if (rubi-productq u)
+      (rubi-times-of (map (lambda (f) (if (rubi-rational-function-q f x) 1 f)) (cdr u)))
+      (if (rubi-rational-function-q u x) 1 u)))
+
+; ExpandAlgebraicFunction[u,x] — IUF.m:3980-3988. Возвращает сумму или 0 (первоисточник: v=... или 0).
+;   u_Plus*v_                -> Map[#*v&,u]             (Not[FreeQ[u,x]])
+;   u_Plus^n_*v_ (IGtQ[n,0]) -> Map[#*v&, Expand[u^n,x]] (SumQ[Expand[u^n,x]])
+(define (rubi-expand-algebraic-function u x)
+  (if (rubi-productq u)
+      (let* ((fs (cdr u))
+             ; первая клауза: множитель-сумма, не свободный от x
+             (si (let loop ((l fs) (i 0))
+                   (cond ((null? l) #f)
+                         ((and (rubi-sumq (car l)) (not (rubi-freeq (car l) x))) i)
+                         (else (loop (cdr l) (+ i 1)))))))
+        (if si
+            (let ((s (nth fs si))
+                  (v (rubi-ei-prod-of (rubi-remove-nth fs si))))
+              (cons '+ (map (lambda (t) (simplify (list '* t v))) (cdr s))))
+            ; вторая клауза: (Plus)^n * v, n — целое > 0
+            (let ((pp (let loop ((l fs) (i 0))
+                        (cond ((null? l) #f)
+                              ((and (pair? (car l)) (equal? (car (car l)) '^)
+                                    (equal? (length (car l)) 3)
+                                    (rubi-sumq (cadr (car l)))
+                                    (integer? (caddr (car l))) (> (caddr (car l)) 0)
+                                    (not (rubi-freeq (cadr (car l)) x)))
+                               (list i (cadr (car l)) (caddr (car l))))
+                              (else (loop (cdr l) (+ i 1)))))))
+              (if pp
+                  (let* ((i (car pp)) (base (cadr pp)) (n (caddr pp))
+                         (v (rubi-ei-prod-of (rubi-remove-nth fs i)))
+                         (w (try (rubi-expand-expression (list '^ base n) x) (lambda (err) #f))))
+                    (if (rubi-sumq w)
+                        (cons '+ (map (lambda (t) (simplify (list '* t v))) (cdr w)))
+                        0))
+                  0))))
+      0))
+
+; ExpandExpression[u,x] — IUF.m:3780-3798.
+(define (rubi-expand-expression-general u x)
+  (let ((v (if (and (rubi-algebraic-function-q u x) (not (rubi-rational-function-q u x)))
+               (rubi-expand-algebraic-function u x)
+               0)))
+    (if (rubi-sumq v)
+        (rubi-expand-cleanup v x)
+        (let ((v (rubi-smart-apart u x)))
+          (if (rubi-sumq v)
+              (rubi-expand-cleanup v x)
+              (let ((v (rubi-smart-apart (rubi-rational-function-factors u x) x)))
+                (if (rubi-sumq v)
+                    (let ((w (rubi-nonrational-function-factors u x)))
+                      (rubi-expand-cleanup
+                       (cons '+ (map (lambda (t) (simplify (list '* t w))) (cdr v)))
+                       x))
+                    (let ((v (rubi-expand-expression u x)))   ; Expand[u,x]
+                      (if (rubi-sumq v)
+                          (rubi-expand-cleanup v x)
+                          (let ((v (try (simplify (expand u)) (lambda (err) u))))  ; Expand[u]
+                            (if (rubi-sumq v)
+                                (rubi-expand-cleanup v x)
+                                u)))))))))))
+
+
+; ExpandCleanup[u,x] — IUF.m:3810-3817.
+(define (rubi-expand-cleanup u x)
+  (let ((v (rubi-collect-reciprocals u x)))
+    (if (rubi-sumq v)
+        (let ((w (cons '+ (map (lambda (t) (rubi-simplify-term t x)) (cdr v)))))
+          (if (rubi-sumq w) (rubi-unify-sum w x) w))
+        v)))
+
+; SimplifyTerm[u,x] — IUF.m:2168-2171: NormalizeIntegrand[Together[Simplify[u]]].
+(define (rubi-simplify-term u x)
+  (let* ((v (try (simplify u) (lambda (err) u)))
+         (w (try (together v) (lambda (err) v))))
+    (try (rubi-normalize-integrand w x) (lambda (err) w))))
+
+; CollectReciprocals — IUF.m:3824-3832: e/(a+b x)+f/(c+d x) при b c+a d=0
+; сворачивается обратно в дробь со знаменателем a c+b d x^2.
+(define (rubi-recip-linear-parts t x)
+  (if (rubi-productq t)
+      (let loop ((fs (cdr t)) (i 0))
+        (cond ((null? fs) #f)
+              ((and (pair? (car fs)) (equal? (car (car fs)) '^)
+                    (equal? (length (car fs)) 3) (equal? (caddr (car fs)) -1)
+                    (let ((bp (rubi-binomial-parts (cadr (car fs)) x)))
+                      (and bp (equal? (caddr bp) 1))))
+               (let ((bp (rubi-binomial-parts (cadr (car fs)) x)))
+                 (list (rubi-ei-prod-of (rubi-remove-nth fs i)) (car bp) (cadr bp))))
+              (else (loop (cdr fs) (+ i 1)))))
+      #f))
+
+(define (rubi-collect-reciprocals u x)
+  (if (rubi-sumq u)
+      (let* ((ts (cdr u)) (n (length ts)))
+        (let loop ((i 0))
+          (if (or (>= i n) (< n 3))
+              u
+              (let ((pi (rubi-recip-linear-parts (nth ts i) x)))
+                (if pi
+                    (let loop2 ((j (+ i 1)))
+                      (if (>= j n)
+                          (loop (+ i 1))
+                          (let ((pj (rubi-recip-linear-parts (nth ts j) x)))
+                            (if (not pj)
+                                (loop2 (+ j 1))
+                                (let* ((e (car pi)) (a (cadr pi)) (b (caddr pi))
+                                       (f (car pj)) (c (cadr pj)) (d (caddr pj)))
+                                  (cond
+                                    ; EqQ[b c+a d,0] && EqQ[d e+b f,0]
+                                    ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
+                                          (rubi-eqq (list '+ (list '* d e) (list '* b f)) 0))
+                                     (rubi-cr-continue ts i j
+                                                       (list '/ (list '+ (list '* c e) (list '* a f))
+                                                             (list '+ (list '* a c)
+                                                                   (list '* b d (list '^ x 2))))
+                                                       x))
+                                    ; EqQ[b c+a d,0] && EqQ[c e+a f,0]
+                                    ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
+                                          (rubi-eqq (list '+ (list '* c e) (list '* a f)) 0))
+                                     (rubi-cr-continue ts i j
+                                                       (list '/ (list '* (list '+ (list '* d e) (list '* b f)) x)
+                                                             (list '+ (list '* a c)
+                                                                   (list '* b d (list '^ x 2))))
+                                                       x))
+                                    (else (loop2 (+ j 1))))))))))
+                    (loop (+ i 1))))))
+      u))
+
+(define (rubi-cr-continue ts i j newterm x)
+  (let ((others (let loop ((l ts) (k 0) (acc '()))
+                  (cond ((null? l) (reverse acc))
+                        ((or (= k i) (= k j)) (loop (cdr l) (+ k 1) acc))
+                        (else (loop (cdr l) (+ k 1) (cons (car l) acc)))))))
+    (rubi-collect-reciprocals
+     (simplify (cons '+ (cons (simplify newterm) others)))
+     x)))
+
+; UnifySum/UnifyTerms/UnifyTerm — IUF.m:3996-4015: слагаемые с одинаковыми
+; несвободными от x множителями собираются в одно.
+(define (rubi-unify-sum u x)
+  (if (rubi-sumq u)
+      (simplify (cons '+ (rubi-unify-terms (cdr u) x)))
+      (rubi-simplify-term u x)))
+
+(define (rubi-unify-terms lst x)
+  (if (null? lst)
+      '()
+      (rubi-unify-term (car lst) (rubi-unify-terms (cdr lst) x) x)))
+
+(define (rubi-unify-term term lst x)
+  (if (null? lst)
+      (list term)
+      (let ((tmp (try (simplify (list '/ (car lst) term)) (lambda (err) #f))))
+        (if (and tmp (rubi-freeq tmp x))
+            (cons (simplify (list '* (simplify (list '+ 1 tmp)) term)) (cdr lst))
+            (cons (car lst) (rubi-unify-term term (cdr lst) x))))))

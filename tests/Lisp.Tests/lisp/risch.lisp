@@ -865,10 +865,14 @@
   (let ((r (capture-step-log (lambda () (integrate '(atan (exp x)) 'x)) 'full)))
     (assert-equal (step-rules (cadr r)) '(integration risch risch-tower risch-hermite risch-lrt risch-exp-part risch-poly risch-check risch-nonelementary)))
   (conditions-clear)
-  ; до 21k.7b — невычисленная форма целиком; теперь eˣ·atan x − ∫eˣ/(1 + x²) (RDE Dy + y = atan x: частичное y = atan x)
-  (assert-equal (integrate '(* (exp x) (atan x)) 'x)
-                '(+ (* (atan x) (exp x)) (* -1 (integrate (* (^ (+ 1 (^ x 2)) -1) (exp x)) x))))
-  (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
+  ; до 21k.7b — невычисленная форма целиком; затем eˣ·atan x − ∫eˣ/(1 + x²) (RDE Dy + y = atan x: частичное y = atan x).
+  ; RUBI.CASE.2.6/2.7: Rubi раскладывает 1/(1 + x²) по корням и берёт остаток через Γ(0, ±i − x) — полный ответ допустим, если верен
+  (let* ((f '(* (exp x) (atan x))) (F (integrate f 'x)))
+    (if (contains-sym? F 'integrate)
+        (begin
+          (assert-equal F '(+ (* (atan x) (exp x)) (* -1 (integrate (* (^ (+ 1 (^ x 2)) -1) (exp x)) x))))
+          (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
+        (assert-true (int-check F f 'x)))))
 
 (deftest "риш/atan: степени и произведения — ∫atan³x/(1 + x²) = atan⁴x/4, ∫x²·atan x"
   (assert-equal (ra-ok? '(* (^ (atan x) 3) (^ (+ 1 (^ x 2)) -1))) '(* 1/4 (^ (atan x) 4)))
@@ -1789,3 +1793,32 @@
        (assert-true (not (and (pair? F) (equal? (car F) 'integrate))))))
    '((* (/ 1 x) (^ (cosh (+ a (* b (log (* c (^ x n)))))) -1))
      (* (/ 1 x) (^ (sinh (+ a (* b (log (* c (^ x n)))))) -1)))))
+
+; ---------- INT.FALSENE.1: высокая степень суммы в нуль-тесте (hebisch/1085) ----------
+
+(deftest "INT.FALSENE.1/риш: rs-zero? — together не канонична для (сумма)^n, n > 32; нуль подтверждается подстановкой"
+  ; c2 = c − (b·q + Dq) из SPDE1 для exp((x + 300)·log(log x + 1)): тождественный нуль, together его не сокращает
+  (let ((e '(* (^ (+ x (* %t1 x)) -1)
+               (+ (* -1 %t1 x (^ (+ 1 %t1) 299)) (* -300 %t1 (^ (+ 1 %t1) 299)) (* -1 x (^ (+ 1 %t1) 299))
+                  (* x (^ (+ 1 %t1) 300)) (* -300 (^ (+ 1 %t1) 299)) (* 300 (^ (+ 1 %t1) 300))))))
+    (assert-true (risch::rs-zero? e))
+    ; ненуль остаётся ненулём (разность без одного слагаемого)
+    (assert-true (not (risch::rs-zero? (list '+ e '(^ (+ 1 %t1) 300)))))
+    (assert-true (not (risch::rs-zero? '(- (^ (+ 1 %t1) 300) (^ (+ 1 %t1) 299)))))))
+
+(deftest "INT.FALSENE.1/риш: exp((x + K)·log(log x + 1)) — при больших K Риш не заявляет «неэлементарно»"
+  ; до правки при K ≥ 300 предпроверка Риша ложно доказывала неэлементарность (RDE: «deg c < deg b»)
+  (for-each
+   (lambda (k)
+     (let ((f (integrate::int-norm (diff 'x (list 'exp (list '* (list '+ 'x k) '(log (+ (log x) 1))))))))
+       (assert-true (not (risch::rs-precheck-ne f 'x)))
+       (assert-true (not (risch::rs-ne-known? (simplify f) 'x)))))
+   '(20 300 500)))
+
+(deftest "INT.FALSENE.1/риш: hebisch/1085 — первообразная exp(g) элементарна, неэлементарной не объявляется"
+  (let ((f (integrate::int-norm
+            (math-read "(((40*x**3+240*x**2+200*x)*ln((4*x+4)/x)+(120*x**3+720*x**2+600*x)*ln(3))*ln(ln((4*x+4)/x)+3*ln(3))-20*x**2-200*x-500)*exp((20*x**2+200*x+500)*ln(ln((4*x+4)/x)+3*ln(3)))/((x**2+x)*ln((4*x+4)/x)+(3*x**2+3*x)*ln(3))"))))
+    (assert-true (not (risch::rs-precheck-ne f 'x)))
+    (assert-true (not (equal? (risch-nonelementary? f 'x) #t)))
+    ; сам integrate (≈ 3–11 с, подстановка u = g) — проверяется на стенде, здесь только вердикт Риша
+    (assert-true (not (risch::rs-ne-known? (simplify f) 'x)))))

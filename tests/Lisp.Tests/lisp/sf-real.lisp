@@ -87,7 +87,11 @@
   (let ((F '(erf x)))
     (assert-equal (integrate::int-sf-real-final F '(* 2 (^ pi -1/2) (exp (* -1 (^ x 2)))) 'x) F)))
 
-(deftest "sf-real/7: выключатель int-sf-real-on — прежний комплексный ответ Rubi"
+(deftest "sf-real/7: выключатель int-sf-real-on — ответ Rubi как есть, без вещественной формы"
+  ; после RUBI.UTIL.2 ожило правило 2.1 #3 и Rubi отдаёт ExpIntegralEi[Log[x]] — без Γ и без мнимой части
+  ; (раньше ответ был комплексным, с Γ); выключатель возвращает его без переписывания в каноничный li(x)
   (set! integrate::int-sf-real-on #f)
   (let ((F (unwind-protect (integrate '(/ 1 (log x)) 'x) (set! integrate::int-sf-real-on #t))))
-    (assert-true (contains-sym? F 'gamma))))
+    (assert-equal F '(exp_integral_ei (log x)))
+    (assert-true (not (contains-sym? F '%i)))
+    (assert-true (int-check F '(/ 1 (log x)) 'x))))

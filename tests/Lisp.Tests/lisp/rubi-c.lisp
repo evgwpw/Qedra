@@ -35,7 +35,7 @@
 (load (string-append lib-dir "rubi/utils.lisp"))
 
 ; RUBI.SYM.3: форма выбирается явно (см. rubi-ch4.lisp): *rubi-nf* #t — единая форма (автовычисление
-; Mathematica, инертные головы sec/csc/cot), #f — старая (ac-norm сводит их к степеням sin/cos/tan).
+; языка правил Rubi, инертные головы sec/csc/cot), #f — старая (ac-norm сводит их к степеням sin/cos/tan).
 ; Утилиты ведут себя по-разному, поэтому тест проверяет договорённость ТОЙ формы, которую выбирает.
 (define (with-form nf? f)
   (let ((saved *rubi-nf*))
@@ -231,7 +231,8 @@
   (with-form #f
    (lambda () (assert-equal '(^ (sin (+ x (/ pi 2))) -2) (rubi::rubi-simplify-inert '(^ (sec x) 2) 'x))))
   (with-form #t
-   (lambda () (assert-equal '(^ (sec x) 2) (rubi::rubi-simplify-inert '(^ (sec x) 2) 'x)))))
+   ; RUBI.TRIG: в единой форме (rubi-nf) sec^2 — форма ядра cos^-2
+   (lambda () (assert-equal '(^ (cos x) -2) (rubi::rubi-simplify-inert '(^ (sec x) 2) 'x)))))
 
 (deftest "rubi-c: rubi-inert-heads-of — набор голов для пропуска унификации (регрессия пилота C0c)"
   (assert-equal '(sin) (rubi::rubi-inert-heads-of '(* a (^ (sin x) 2))))
@@ -271,6 +272,7 @@
      (assert-equal '(^ (cos x) 3) (rubi::rubi-simplify-inert '(^ (cos x) 3) 'x))
      (assert-equal '(* (^ (sin x) 4) (^ (cos x) 3))
                    (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (^ (cos x) 3)) 'x))
-     (assert-equal '(* (^ (sin x) 4) (sec x)) (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (sec x)) 'x))
+     ; RUBI.TRIG: rubi-nf сводит sec к форме ядра cos^-1 (как math-eval)
+     (assert-equal '(* (^ (sin x) 4) (^ (cos x) -1)) (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (sec x)) 'x))
      ; rubi-nf приводит √u к степени 1/2, cos-форма при этом сохраняется
      (assert-equal '(^ (* a (^ (cos x) 2)) 1/2) (rubi::rubi-simplify-inert '(sqrt (* a (^ (cos x) 2))) 'x)))))

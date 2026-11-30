@@ -85,7 +85,9 @@ let private certificateParam =
     prm "certificate" "certificate" PStringOrBool false
         ("Include a verification of the answer in the 'certificate' field (default false): derivative check for integrate, substitution "
          + "check for solve, equivalence check for simplify/expand/factor/together/apart, ideal membership for groebner, counterexample "
-         + "for equivalent=false. certificate.verified is true, false (also adds a warning), \"numeric\", \"partial\", \"skipped\" or \"timeout\". "
+         + "for equivalent=false. With the 'math' / 'evaluate' tools the last statement may be dsolve, ode_check, pdsolve or pde_check: "
+         + "kind is then \"ode\" or \"pde\" and detail holds the equation, the answer, the residual after substitution and the verdict "
+         + "for every condition. certificate.verified is true, false (also adds a warning), \"numeric\", \"partial\", \"skipped\" or \"timeout\". "
          + "certificate=\"lean\" (integrate) generates a Lean 4 file instead: certificate.kind is \"lean\", certificate.detail.lean_source "
          + "holds the text and certificate.detail.lean.status is generated/passed/failed/not-run. The check counts against timeout_s.")
 
@@ -114,12 +116,12 @@ let tools : ToolSpec list =
             + "assignments 'a := 2', functions 'f(x) := x^2', domain declarations 'x :∈ ℝ', and all CAS functions "
             + "(simplify, expand, factor, diff, integrate, solve, limit, series, ...). result/pretty contain one line per statement; "
             + "print() output goes to 'output'." + responseNote
-        Params = [ prm "code" "code" PString true "Program text, e.g. \"f(x) := x^3 - x; factor(f(x)); solve(f(x) = 0, x)\"."; steps; langParam ] @ hostParams }
+        Params = [ prm "code" "code" PString true "Program text, e.g. \"f(x) := x^3 - x; factor(f(x)); solve(f(x) = 0, x)\"."; steps; langParam; certificateParam ] @ hostParams }
       { Name = "evaluate"; Op = "eval"
         Description =
             "Evaluate Lisp (Scheme-like) code in the persistent session; one or more forms, the value of each is returned "
             + "(one line per form). On error, 'stack' holds the Lisp backtrace." + responseNote
-        Params = [ prm "code" "code" PString true "Lisp code, e.g. \"(integrate '(* x (exp x)) 'x)\"."; steps; langParam ] @ hostParams }
+        Params = [ prm "code" "code" PString true "Lisp code, e.g. \"(integrate '(* x (exp x)) 'x)\"."; steps; langParam; certificateParam ] @ hostParams }
       exprTool "simplify" ("Simplify an expression to canonical form." + responseNote) []
       exprTool "diff" ("Differentiate an expression; the result is simplified." + responseNote)
           [ var "Differentiation variable, e.g. \"x\"."
@@ -256,7 +258,7 @@ let tools : ToolSpec list =
             "Return the on-demand LLM guide (markdown). Without 'topic': the short core (input syntax, how to read the response: status / "
             + "conditions / certificates, which tool when) and the list of topic cards (the same text is the MCP resource lisp://guide). "
             + "With 'topic' (e.g. \"integration\", \"ode\", \"linear-algebra\", \"sums\"): a card with 5-15 functions with exact signatures, "
-            + "runnable examples and pitfalls. A name from other systems (Mathematica, Maple) (\"DSolve\", \"FactorInteger\", \"Eigenvalues\", ...) or a tool "
+            + "runnable examples and pitfalls. A name from other systems (Maple, Maxima), from the original Rubi language (\"DSolve\", \"FactorInteger\", \"Eigenvalues\", ...) or a tool "
             + "name is accepted and returns the right card; topic \"synonyms\" is the whole table. An unknown topic returns an error with "
             + "suggestions. Read the core once before the first calculation."
         Params =
@@ -634,7 +636,7 @@ let private instructions =
     + "Each call has a time limit (timeout_s, default 60 s): status \"timeout\" means the computation was interrupted, "
     + "the session is still usable. Long result/output strings are truncated (see 'warnings', max_chars). "
     + "Call 'guide' once for the short core (also the resource lisp://guide); 'guide' with topic=NAME returns a topic card "
-    + "(a name from other systems (Mathematica, Maple) such as DSolve or FactorInteger is accepted)."
+    + "(a name from other systems (Maple, Maxima) or from the original Rubi language such as DSolve or FactorInteger is accepted)."
 
 let private sandboxNote =
     " Sandbox: files can be loaded (load, load-math) only from the CAS library and directories given with --allow-dir; "

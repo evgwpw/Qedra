@@ -95,8 +95,11 @@ let ``21k.4: integrate 1/log x — ответ li(x) без условия-деф
     // RUBI.CH2: 1/ln x = −Γ(0, −ln x) — неполная гамма получила численное значение, ответ Rubi проверяется
     // (было: «неэлементарен» и невычисленный интеграл, потому что проверять Γ(0, z) было нечем).
     Assert.Equal("answer", r.GetProperty("status").GetString())
-    // INT.SFREAL: −Γ(0, −ln x) при x > 1 комплексно (li(x) + iπ), ответ переписан в вещественную форму li(x)
-    // (Γ(0, z) = −Ei(−z) и Ei(ln x) = li(x) по модулю постоянной iπ); сертификат — производная li(x) = 1/ln x.
+    // RUBI.UTIL.2: $UseGamma определён (False, как в 2.1 …m:4), поэтому правило 2.1 #3 ожило, и Rubi идёт
+    // путём 3.1.1 #5 → 2.1 #3: ExpIntegralEi[Log[x]] (раньше условие Not[TrueQ[$UseGamma]] падало на
+    // неизвестном символе, 2.1 #3 было мёртвым, и ответ приходил Γ-ветвью −Γ(0, −ln x)).
+    // INT.SFREAL переписывает Ei(ln u) → li(u) (DLMF 6.2.8); после RUBI.UTIL.2 форма ответа стала
+    // вещественной ещё до этой ветки, поэтому тождество применяется безусловно (int-sf-real-final, ветка 2).
     Assert.Equal("(li x)", r.GetProperty("result").GetString())
     Assert.True(r.GetProperty("ok").GetBoolean())
     let c = r.GetProperty("certificate")
@@ -279,6 +282,46 @@ let ``22.6: --json — certificate у integrate на языке Lisp и форм
     // math-программа и eval: none
     let m = JsonDocument.Parse(AgentApi.handleJsonRequest ses """{"op":"math","code":"1 + 1","certificate":true}""").RootElement
     Assert.Equal("none", str (m.GetProperty("certificate")) "kind")
+
+// PDE.0: сертификат вызова pde_check / ode_check / dsolve / pdsolve через math — kind pde | ode, подстановка и условия в detail
+[<Fact>]
+let ``PDE.0: math pde_check — kind pde, остаток и вердикт по каждому условию`` () =
+    let s = McpHost.Server()
+    let c = cert s "math" [ "code", el "pde_check(u_t = u_xx, u(x,t) = exp(-4*t)*sin(2*x), u(x,t), u(0,t) = 0, u(pi,t) = 0)" ]
+    Assert.Equal("pde", str c "kind")
+    Assert.Equal("true", verified c)
+    Assert.Equal("0", (detail c "residual").GetString())
+    let conds = detail c "conditions"
+    Assert.Equal(2, conds.GetArrayLength())
+    Assert.Equal("true", conds.[0].GetProperty("verified").GetString())
+    // подделка (нарушено условие и неверный показатель) — verified false и warning
+    let bad = s.Call("math", args [ "code", el "pde_check(u_t = u_xx, u(x,t) = exp(-3*t)*sin(2*x), u(x,t), u(0,t) = 0)"; "certificate", flag true ])
+    let bj = JsonDocument.Parse(ToolResponse.toJson bad).RootElement
+    Assert.Equal("false", verified (bj.GetProperty("certificate")))
+    Assert.Equal("pde", str (bj.GetProperty("certificate")) "kind")
+    // произвольные функции — численно через пробные функции
+    let w = cert s "math" [ "code", el "pde_check(u_tt = c^2*u_xx, u(x,t) = F(x - c*t) + G(x + c*t), u(x,t))" ]
+    Assert.Equal("pde", str w "kind")
+    Assert.Equal("true", verified w)
+
+[<Fact>]
+let ``PDE.0: math ode_check и dsolve — kind ode, остаток и условия в detail`` () =
+    let s = McpHost.Server()
+    let c = cert s "math" [ "code", el "ode_check(y' = 2*y, y = exp(2*x), y(x))" ]
+    Assert.Equal("ode", str c "kind")
+    Assert.Equal("true", verified c)
+    Assert.Equal("0", (detail c "residual").GetString())
+    let d = cert s "math" [ "code", el "dsolve(y' = y, y(x), y(0) = 1)" ]
+    Assert.Equal("ode", str d "kind")
+    Assert.Equal("true", verified d)
+    let sols = detail d "solutions"
+    Assert.Equal(1, sols.GetArrayLength())
+    Assert.Equal("0", sols.[0].GetProperty("residual").GetString())
+    Assert.Equal(1, sols.[0].GetProperty("conditions").GetArrayLength())
+    // pdsolve в PDE.0 ответа не строит: сертификат skipped, kind pde
+    let p = cert s "math" [ "code", el "pdsolve(u_t = u_xx, u(x,t), u(0,t) = 0)" ]
+    Assert.Equal("pde", str p "kind")
+    Assert.Equal("skipped", verified p)
 
 [<Fact>]
 let ``LEAN.L1: certificate lean — kind lean, lean_source и status generated`` () =

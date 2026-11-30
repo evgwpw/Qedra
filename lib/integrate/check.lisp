@@ -9,7 +9,10 @@
 ; точки и параметры — рациональные числа (Шаг 21h): суммы по корням (root-sum) в производной eval-num считает ТОЧНО в ℚ[t]/(Q),
 ; небольшие знаменатели (3/10, а не двоичная дробь 0.3) удерживают размер чисел в этой арифметике
 (define int-test-points '(3/10 47/100 71/100 137/100 11/5))
-(define int-test-params '(17/10 23/10 19/10 31/10 13/10 29/10 11/10 27/10))
+; CHECK.BRANCH: значений 12 — у ответов 9.3 (a, b, c, d, e₁, f, g, h, i) параметров девять, и остаток
+; с не подставленными символами не вычислялся ('skip). Первые восемь значений — прежние (поведение
+; выражений с ≤ 8 параметрами не меняется).
+(define int-test-params '(17/10 23/10 19/10 31/10 13/10 29/10 11/10 27/10 37/10 41/10 43/10 47/10))
 
 ; символы-параметры выражения (не головы функций, не x, не константы pi и %i)
 (define (int-symbols e x)
@@ -34,16 +37,46 @@
                 ((equal? h 'csch) (list '* 2 (list '^ (list '+ (list 'exp u) (list '* -1 (list 'exp (list '* -1 u)))) -1)))
                 ((equal? h 'coth) (let ((p (list 'exp u)) (m (list 'exp (list '* -1 u))))
                                     (list '* (list '+ p m) (list '^ (list '+ p (list '* -1 m)) -1))))
+                ; Ei при мнимом/комплексном аргументе eval-num не вычисляет, а Γ(0, z) — вычисляет. Ei(u) = −Γ(0, −u) + const
+                ; (const — iπ или 0 по полуплоскости), производные совпадают: проверка идёт по F′ против f. После того как
+                ; правило Rubi 2.1 #3 ожило (UTIL.2), ответы с Ei(i·d·x/2) стали 'skip/'bad вместо принятых Γ(0, …) (t_4_1_10, t_4_7_7)
+                ((and (member? h '(Ei exp_integral_ei)) (= (length args) 1) (contains-sym? u '%i))
+                 (list '* -1 (list 'gamma 0 (list '* -1 u))))
                 ((equal? h 'asinh) (list 'log (list '+ u (list '^ (list '+ (list '^ u 2) 1) 1/2))))
                 ((equal? h 'atanh) (list '* 1/2 (list 'log (list '* (list '+ 1 u) (list '^ (list '+ 1 (list '* -1 u)) -1)))))
                 (else (cons h args)))))
       e))
 
+; значения polylog при числовых аргументах: eval-num знает лишь Li₂ (комплексный), а ответы главы 3 —
+; Li₂/Li₃ от отношений; без этого остаток не вычисляется ('skip), и верный ответ отвергается
+(define (int-pl-subst e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'polylog) (= (length e) 3))
+         (let ((v (try (polylog-num (int-pl-subst (cadr e)) (int-pl-subst (caddr e)))
+                       (lambda (err) #f))))
+           (or v e)))
+        (else (cons (car e) (map int-pl-subst (cdr e))))))
 ; |значение| выражения в точке (x = p, параметры — фиксированные числа) или #f
-(define (int-abs-at d x p vals)
-  (try (num-abs (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                          (replace-expr d x p) vals))))
+(define (int-val-at d x p vals)
+  (try (eval-num (int-pl-subst (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
+                                               (replace-expr d x p) vals))))
        (lambda (err) #f)))
+(define (int-abs-at d x p vals)
+  (let ((v (int-val-at d x p vals)))
+    (and v (try (num-abs v) (lambda (err) #f)))))
+
+; числовое значение как пара (re . im) | #f: вещественное, (* c %i), (+ re (* im %i)) — формы eval-num
+(define (int-cx-parts v)
+  (cond ((real-numeric? v) (cons v 0))
+        ((and (op-expr? v) (equal? (car v) '*) (= (length v) 3)
+              (real-numeric? (nth v 1)) (equal? (nth v 2) '%i))
+         (cons 0 (nth v 1)))
+        ((and (op-expr? v) (equal? (car v) '+) (= (length v) 3) (real-numeric? (nth v 1))
+              (op-expr? (nth v 2)) (equal? (car (nth v 2)) '*) (= (length (nth v 2)) 3)
+              (real-numeric? (nth (nth v 2) 1)) (equal? (nth (nth v 2) 2) '%i))
+         (cons (nth v 1) (nth (nth v 2) 1)))
+        (else #f)))
+
 
 ; tol — допуск невязки относительно 1 + |e|; pts — точки.
 ; Состояние: 'ok (невязка мала во всех вычислимых точках, их не меньше двух), 'bad (где-то велика),
@@ -53,27 +86,69 @@
 ; дополнительно — дальние точки int-far-points, где такой множитель мал: расхождение в любой из них — 'bad.
 (define int-far-points '(10 30 -10 -30))
 (define int-far-big 1000000)        ; |e| больше этого во ВСЕХ вычислимых точках — смотреть дальние
-(define (int-numeric-status-at dfe e x tol pts)
+; CHECK.ZERO: допуск tol·(1 + |e|) абсолютный при малом |e|, и «F′ − f мало» там ничего не доказывает: F = 0 проходила как
+; первообразная f ~ 1e-8 (hebisch/4586: e^(e³) ≈ 5·10⁸ в знаменателе, подстановка u давала R = 0). Если |e| < int-weak-f во ВСЕХ
+; вычислимых точках, численное совпадение — слабое свидетельство: статус 'weak, и вызывающий решает точной проверкой (zero-test).
+; int-numeric-status-at (остальные вызывающие) по-прежнему отдаёт 'ok.
+(define int-weak-f 0.0001)
+(define (int-weak-evidence? bs) (and (pair? bs) (every? (lambda (b) (< b int-weak-f)) bs)))
+; CHECK.BRANCH: точки пробных параметров — числа, и у ответов с log(отношение) (Li₂-ответы главы 3:
+; «3.3 #6» и родня) знак отношения e·f − d·g, а с ним ветвь логарифма, зависит от приписанных значений:
+; на одной таблице невязка выходит 2πi·k/(d+e·x) (чисто мнимая), на другой — 0. Вторая таблица значений
+; проверяет те же точки в области, где значения вещественны, и принимает только полное совпадение ('ok).
+(define int-test-params-2 '(31/10 11/10 19/10 13/10 23/10 29/10 17/10 7/10 41/10 43/10 37/10 47/10))
+; точка «выбор ветви»: невязка чисто мнимая (|Re| ≈ 0, |Im| > 0) или нулевая
+(define (int-branch-flag pr)
+  (let ((a (int-cx-parts (car pr))) (b (int-cx-parts (cdr pr))))
+    (and a b
+         (let* ((re (car a)) (im (cdr a))
+                (bm (sqrt (+ (* (car b) (car b)) (* (cdr b) (cdr b))))))
+           (cond ((and (< (abs re) 0.000000001) (> (abs im) 0)) 'imag)
+                 ((and (< (abs im) 0.000000001) (< (abs re) (* 0.000001 (+ 1 bm)))) 'small)
+                 (else #f))))))
+; невязка чисто мнимая (log(a) − log(b) при a, b < 0 отличается на 2πi) в части точек и нулевая в остальных
+; — выбор ветви, а не расхождение производных (подынтегральное там само комплексное, сверять нечего)
+(define (int-branch-signature? vs)
+  (and (>= (length vs) 2)
+       (let ((fl (map int-branch-flag vs)))
+         (and (not (member? #f fl)) (member? 'imag fl)))))
+; один проход по точкам: список (статус значения-в-точках); real-only — точки с комплексным значением
+; любой из сторон не судят (сверка только там, где обе стороны вещественны)
+(define (int-numeric-scan dfe e x tol pts tbl real-only)
   (let* ((ps (int-symbols (list '+ dfe e) x))
-         (vals (map2 list ps int-test-params))
-         (bs '())
-         ; по каждой точке: 'skip (не вычислилось), #t (невязка мала) или #f
-         (rs (filter (lambda (r) (not (equal? r 'skip)))
-                     (map (lambda (p)
-                            (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
-                              (when b (set! bs (cons b bs)))
-                              (if (and a b) (< a (* tol (+ 1 b))) 'skip)))
-                          pts))))
-    (cond ((< (length rs) 2) 'skip)
-          ((not (every? (lambda (r) r) rs)) 'bad)
-          ((and (pair? bs) (every? (lambda (b) (> b int-far-big)) bs)
-                (any? (lambda (p)
-                         ; переполнение double (∞, NaN) — точка не судит: f^(c(a+bx)²) при x = −10 даёт e⁹⁷⁵
-                         (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
-                           (and a b (< a 1e300) (< b 1e300) (not (< a (* tol (+ 1 b)))))))
-                       int-far-points))
-           'bad)
-          (else 'ok))))
+         (vals (map2 list ps tbl))
+         (bs '()) (rs '()) (vs '()))
+    (for-each
+     (lambda (p)
+       (let* ((av (int-val-at dfe x p vals)) (bv (int-val-at e x p vals))
+              (a (and av (try (num-abs av) (lambda (err) #f))))
+              (b (and bv (try (num-abs bv) (lambda (err) #f)))))
+         (if (and a b (or (not real-only) (and (real-numeric? av) (real-numeric? bv))))
+             (begin (set! bs (cons b bs))
+                    (set! vs (cons (cons av bv) vs))
+                    (set! rs (cons (< a (* tol (+ 1 b))) rs))))))
+     pts)
+    (list (cond ((< (length rs) 2) 'skip)
+                ((not (every? (lambda (r) r) rs)) 'bad)
+                ((and (pair? bs) (every? (lambda (b) (> b int-far-big)) bs)
+                      (any? (lambda (p)
+                              ; переполнение double (∞, NaN) — точка не судит: f^(c(a+bx)²) при x = −10 даёт e⁹⁷⁵
+                              (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
+                                (and a b (< a 1e300) (< b 1e300) (not (< a (* tol (+ 1 b)))))))
+                            int-far-points))
+                 'bad)
+                ((int-weak-evidence? bs) 'weak)
+                (else 'ok))
+          vs)))
+(define (int-numeric-status-at dfe e x tol pts)
+  (let ((s (int-numeric-status-w dfe e x tol pts)))
+    (if (equal? s 'weak) 'ok s)))
+(define (int-numeric-status-w dfe e x tol pts)
+  (let* ((r (int-numeric-scan dfe e x tol pts int-test-params #f))
+         (s (car r)))
+    (if (and (equal? s 'bad) (int-branch-signature? (cadr r)))
+        (if (equal? (car (int-numeric-scan dfe e x tol pts int-test-params-2 #t)) 'ok) 'ok s)
+        s)))
 
 ; Шаг INT.BR: вещественное ли значение (допускается мнимый шум дробных степеней)
 (define (int-real-val? v)
@@ -215,7 +290,34 @@
 ; WRONG.2: при гигантском разбросе слагаемых f численную производную F не судим (округление double даёт
 ; ошибку порядка старшего слагаемого); потерю ловит символьный остаток — int-simple-residual-bad?.
 
+; CHECK.DUAL: производная F в точке — дуальными числами (dual-eval-parts, lib/dual.lisp), без шага h и без «скачка» центральной
+; разности: совпадение F′(p) с f(p) до int-dual-tol·(1 + |f|) — 'ok сразу (нет ложных 'bad/'skip у верных ответов, где разность
+; шумела: на 322 эталонах корпуса 9 верных ответов получали 'bad конечной разностью, дуальные — 4). Несовпадение дуальной
+; производной ОТВЕРГАТЬ не может: в double она страдает от сокращения больших слагаемых (log(A + B√P) при A ≈ −B√P:
+; относительная ошибка 1.6e-3 у верного ответа ∫(28−5x)/(x√(4x³−15x²+8x+16)), кручение 7) — при несовпадении (и при отказе
+; dual-eval: голова без производной, полюс) вердикт даёт прежняя центральная разность с проверкой скачка, которая шум видит.
+; Применяется, когда значение F и её производная вещественны (мнимая часть ≤ 1e-9): у комплексных значений eval-num на разрезе
+; даёт ветвь по знаку нуля мнимой части (отрицательное основание из sin(…) и то же число константой дают сопряжённые (−a)^p).
+; *int-dual* #f — выключатель для сравнения «до/после».
+(define *int-dual* #t)
+(define int-dual-tol 0.00001)
+(define (int-dual-real? c) (<= (abs (cdr c)) (* 0.000000001 (+ 1 (abs (car c))))))
+; CHECK.ZERO: 'okw — совпадение при |f| < int-weak-f: допуск 1e-4·(1 + |f|) абсолютный и ничего не доказывает (F = 0 для f ~ 1e-8);
+; такая точка не считается подтверждением (как 'skip), ответ с одними 'okw не получает 'ok
+(define (int-ok-or-weak fv) (if (< (abs (car fv)) int-weak-f) 'okw 'ok))
+(define (int-F-point-dual-ok? F f x p vals)
+  (let ((fv (int-cx-at f x p vals))
+        (dd (try (dual-eval-parts F x p vals) (lambda (err) #f))))
+    (and fv dd (int-dual-real? (car dd)) (int-dual-real? (cdr dd))
+         (<= (abs (- (car (cdr dd)) (car fv))) (* int-dual-tol (+ 1 (abs (car fv)))))
+         (int-ok-or-weak fv))))
+; порядок по стоимости: сначала дешёвая конечная разность (2 eval-num), дуальная производная — только там, где она не дала 'ok
 (define (int-F-point-verdict F f x p vals)
+  (let ((v (int-F-point-verdict-fd F f x p vals)))
+    (if (and *int-dual* (not (equal? v 'ok)) (not (equal? v 'okw)))
+        (or (int-F-point-dual-ok? F f x p vals) v)
+        v)))
+(define (int-F-point-verdict-fd F f x p vals)
   (let* ((h (if (> (abs p) 1/1000) (* (abs p) int-numchk-h) int-numchk-h))
          (fv (int-cx-at f x p vals))
          (fp (and fv (not (equal? h 0)) (int-cx-at F x (+ p h) vals)))
@@ -226,7 +328,7 @@
                (d1 (/ (- (car fp) (car fm)) (* 2 h)))
                (err1 (abs (- d1 (car fv)))))
           (if (<= err1 (* int-numchk-tol scale))
-              'ok
+              (int-ok-or-weak fv)
               (let* ((h2 (/ h 2))
                      (fp2 (int-cx-at F x (+ p h2) vals)) (fm2 (int-cx-at F x (- p h2) vals)))
                 (if (or (not fp2) (not fm2))
@@ -236,7 +338,7 @@
                            (err (abs (- dr (car fv))))
                            (jump (abs (- d1 d2))))
                       (cond ((> jump (* int-numchk-jump scale)) 'skip)   ; скачок F или ветвь: судить нельзя
-                            ((<= err (* int-numchk-tol scale)) 'ok)
+                            ((<= err (* int-numchk-tol scale)) (int-ok-or-weak fv))
                             ((> err (* int-numchk-gross int-numchk-tol scale)) 'gross)
                             (else 'bad))))))))))
 
@@ -256,6 +358,13 @@
   (let ((h (if (> (abs p) 1/1000) (* (abs p) int-numchk-h) int-numchk-h)))
     (= 2 (length (int-real-points-p (list f) x (list (- p h) (+ p h)) params)))))
 (define (int-numchk-points-for-p F f x params)
+  ; RUBI.TRIG: у f с дробной степенью одного тригонометрического семейства (cos^(5/2)·√(b cos)) в точках, где основание
+  ; отрицательно, F и f совпадают лишь с точностью до знака мнимого нуля (ветвь) — берём точки, где все основания > 0
+  (let ((pb (if (and (int-trig-frac-power? f) (int-one-trig-family? f))
+                (int-positive-base-points-ps (int-symbols (list '+ F f) x) f x params)
+                '())))
+    (if (pair? pb) pb (int-numchk-points-for-p* F f x params))))
+(define (int-numchk-points-for-p* F f x params)
   (let ((def (int-numchk-default-points-p f x params)))
     ; точки выбираются по вещественности ПОДЫНТЕГРАЛЬНОГО: ответ F может быть комплексным
     ; (√b при отрицательном параметре), но производная на вещественной области обязана совпасть с f
@@ -328,12 +437,152 @@
                        (else 'mixed))))))))
 (define (int-one-trig-family? e)
   (member? (int-trig-family e) '(sin cos)))
+; RUBI.TRIG: основание b·cos(u): тригонометрическая голова с множителями-параметрами (одни атомы, не x)
+(define (int-trig-base-scaled? b)
+  (or (int-trig-base? b)
+      (and (pair? b) (equal? (car b) '*)
+           (= 1 (length (filter pair? (cdr b))))
+           (every? (lambda (f) (or (pair? f) (and (not (equal? f 'x)) (or (number? f) (symbol? f))))) (cdr b))
+           (int-trig-base? (car (filter pair? (cdr b)))))))
 (define (int-trig-frac-power? e)
   (cond ((op-expr? e)
          (or (and (equal? (car e) '^) (= (length e) 3) (not (integer? (nth e 2)))
-                  (int-trig-base? (nth e 1)))
+                  (int-trig-base-scaled? (nth e 1)))
+             ; RUBI.TRIG: ядро печатает 1/√(cos u) как (sqrt (^ (cos u) -1)): голова sqrt, а не (^ … -1/2)
+             (and (equal? (car e) 'sqrt) (= (length e) 2) (int-trig-base-scaled? (nth e 1)))
              (any? int-trig-frac-power? (cdr e))))
         (else #f)))
+
+; RUBI.TRIG: основания дробных степеней (и sqrt) выражения
+(define (int-frac-bases e)
+  (cond ((not (op-expr? e)) '())
+        ((and (equal? (car e) '^) (= (length e) 3) (not (integer? (nth e 2))))
+         (cons (nth e 1) (int-frac-bases (nth e 1))))
+        ((and (equal? (car e) 'sqrt) (= (length e) 2))
+         (cons (nth e 1) (int-frac-bases (nth e 1))))
+        (else (append-map int-frac-bases (cdr e)))))
+; точки сетки, где ВСЕ основания дробных степеней f положительны (при пробных значениях параметров): там главные
+; значения √ не зависят от знака мнимого нуля и произведения вида cos^(5/2)·√cos равны cos³ без смены ветви;
+; до трёх точек, не меньше двух — иначе '()
+(define (int-positive-base-points dfe f x params)
+  (int-positive-base-points-ps (int-symbols (list '+ dfe f) x) f x params))
+; ps — порядок параметров, как в вызывающей проверке (int-numeric-status-at: символы dfe + f;
+; int-check-F-status-try-loop: символы F + f)
+(define (int-positive-base-points-ps ps f x params)
+  (let* ((bases (int-dedupe (int-frac-bases f)))
+         (vals (map2 list ps params))
+         (ok (filter (lambda (p)
+                       (every? (lambda (b)
+                                 (try (let ((v (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
+                                                                         (replace-expr b x p) vals)))))
+                                        (and (real-numeric? v) (> v 0.000001)))
+                                      (lambda (err) #f)))
+                               bases))
+                     int-numchk-grid))
+         (pos (filter (lambda (p) (> p 0)) ok))
+         (neg (filter (lambda (p) (< p 0)) ok))
+         (pick (append (take pos 2) (take neg 1))))
+    (if (>= (length pick) 2) pick '())))
+(define (int-trig-retry-points dfe F f x)
+  (let ((p (int-positive-base-points dfe f x int-test-params)))
+    (if (null? p) (int-numchk-points-for-p F f x int-test-params) p)))
+
+; RUBI.TRIG.5: перепроверка на точках, где основания положительны, принимала ответы, верные только при cos > 0
+; (4_2_2_1/216, 4_2_3_1/170: прежний ответ sin(c+π/2+dx)^(-5/2)/√(a+a sin) расходился с f в точках оракула стенда,
+; например 170 при A=-0,7, B=-1,5, c=-2,3, d=-1,1, a=-1,9, x=-3,7: F′ = −105,9 при f = −144,4).
+; Оракул берёт параметры любых знаков и точки по всей оси. Поэтому ответ с дробной степенью, принятый только по
+; «удобным» точкам, дополнительно сверяется по модулю производной (см. ниже) на четырёх знаковых наборах параметров
+; и восьми точках двух знаков; любое «bad» → ответ отвергается (движок ищет дальше). Ответы со спецфункциями
+; (эллиптические) не судятся — как в int-check-F-status.
+; RUBI.TRIG.6: сравнение по модулю (TRIG.5) отвергало 226 ответов, которые оракул подтверждал (там, где f комплексно,
+; оракул расхождение не засчитывает). Логика оракула стенда (bench-src/oracle.mjs: judge, decide) перенесена сюда:
+; 13 вещественных точек, наборы параметров (+, −, иррациональный; при неуспехе — сетка 0,1 и набор чередующихся знаков),
+; точная производная int-diff, значения комплексные; расхождение при комплексном f или комплексном F (другая ветвь)
+; не засчитывается; «жёсткое» (f, dF, F вещественны) отвергает набор. Отличие от оракула: точная проверка
+; рационалями не делается, расхождение ≤ 1e-5 считается шумом.
+(define int-or-points '(-3.7 -2.3 -1.23 -0.77 -0.41 -0.13 0.07 0.41 0.77 1.23 1.91 2.67 3.7))
+(define int-or-extra-points
+  (map (lambda (i) (/ (floor (+ 0.5 (* 10000 (+ -4 (* 0.1 i) 0.0137)))) 10000)) (range 81)))
+(define int-or-irr '(1.4142135623730951 0.7853981633974483 0.9060939428196813 0.8660254037844386 1.2599210498948732
+                     0.6931471805599453 1.1447298858494002 0.5772156649015329 1.6180339887498949 0.3010299956639812))
+(define (int-or-base k)
+  (/ (floor (+ 0.5 (* 100 (+ 0.7 (* 0.4 (modulo (* k 7) 5)) (* 0.13 (quotient k 5)))))) 100))
+(define (int-or-sets n)
+  (let ((ks (range n)))
+    (list (map int-or-base ks)
+          (map (lambda (k) (- 0 (int-or-base k))) ks)
+          (map (lambda (k) (+ (nth int-or-irr (modulo k 10)) (* 0.0173 (quotient k 10)))) ks))))
+(define (int-or-alt-set n)
+  (map (lambda (k) (* (if (odd? k) -1 1) (int-or-base k))) (range n)))
+(define *int-trig-wide-check* #t)   ; #f — выключить (для сравнения «до/после» в пробах)
+(define (int-cx-mod c) (sqrt (+ (* (car c) (car c)) (* (cdr c) (cdr c)))))
+; строка точки → 'skip | (match strong low) | ti | tb | noise | hard
+(define (int-or-row fv dv Fv)
+  (if (or (not fv) (not dv))
+      'skip
+      (let* ((av (int-cx-mod fv)) (ad (int-cx-mod dv)))
+        (if (or (> av 1e100) (> ad 1e100))
+            'skip
+            (let* ((sc (if (> av 1) av 1))
+                   (absErr (int-cx-mod (cons (- (car dv) (car fv)) (- (cdr dv) (cdr fv)))))
+                   (err (/ absErr sc)))
+              (cond ((<= err 1e-8)
+                     (list 'match
+                           (or (>= av 1e-2) (and (>= av 1e-200) (<= absErr (* 1e-8 av))))
+                           (<= av 10000)))
+                    ((> (abs (cdr fv)) (* 1e-12 sc)) 'ti)
+                    ((and Fv (> (abs (cdr Fv)) (* 1e-12 (if (> (int-cx-mod Fv) 1) (int-cx-mod Fv) 1)))) 'tb)
+                    ((<= err 1e-5) 'noise)
+                    (else 'hard)))))))
+; набор → (hard realMatch match strong low noise tol tb)
+(define (int-or-tally rows)
+  (let loop ((l rows) (hard 0) (match 0) (strong 0) (low 0) (noise 0) (tol 0) (tb 0))
+    (cond ((null? l) (list hard match match strong low noise tol tb))
+          ((equal? (car l) 'skip) (loop (cdr l) hard match strong low noise tol tb))
+          ((pair? (car l))
+           (let ((r (car l)))
+             (loop (cdr l) hard (+ match 1) (if (nth r 1) (+ strong 1) strong)
+                   (if (and (nth r 1) (nth r 2)) (+ low 1) low) noise tol tb)))
+          ((equal? (car l) 'ti) (loop (cdr l) hard match strong low noise (+ tol 1) tb))
+          ((equal? (car l) 'tb) (loop (cdr l) hard match strong low noise (+ tol 1) (+ tb 1)))
+          ((equal? (car l) 'noise) (loop (cdr l) hard match strong low (+ noise 1) tol tb))
+          (else (loop (cdr l) (+ hard 1) match strong low noise tol tb)))))
+(define (int-or-sum ts i) (foldl (lambda (a t) (+ a (nth t i))) 0 ts))
+; decide оракула: #t — ответ принимается
+(define (int-or-decide tallies)
+  (let ((bad-set (any? (lambda (t) (and (> (nth t 0) 0) (> (nth t 1) 0))) tallies))
+        (clean (filter (lambda (t) (= (nth t 0) 0)) tallies))
+        (failed (filter (lambda (t) (and (> (nth t 0) 0) (= (nth t 1) 0))) tallies)))
+    (if (or bad-set (null? clean))
+        #f
+        (let ((match (int-or-sum clean 2)) (strong (int-or-sum clean 3)) (low (int-or-sum clean 4))
+              (noise (int-or-sum clean 5)) (tol (int-or-sum clean 6)) (tb (int-or-sum clean 7)))
+          (cond ((< low 3) #f)
+                ((and (> noise 0) (or (< strong 7) (> (* noise 4) strong))) #f)
+                ((and (= tol 0) (null? failed) (>= match 7) (>= strong 3)) #t)
+                ((and (= tol 0) (< match 7)) #f)
+                ((and (>= strong 7) (<= tb strong)) #t)
+                ((>= strong 20) #t)
+                (else #f))))))
+(define (int-or-rows F D f x ps pset pts)
+  (let ((vals (map2 list ps pset)))
+    (map (lambda (p) (int-or-row (int-cx-at f x p vals) (int-cx-at D x p vals) (int-cx-at F x p vals))) pts)))
+; #t — оракул принял бы ответ F для f
+(define (int-oracle-accepts? F f x)
+  (let* ((ps (int-symbols f x))
+         (D (int-diff x F))
+         (sets (int-or-sets (length ps)))
+         (rows0 (map (lambda (s) (int-or-rows F D f x ps s int-or-points)) sets)))
+    (or (int-or-decide (map int-or-tally rows0))
+        (let* ((alt (int-or-alt-set (length ps)))
+               (rows1 (append (map2 (lambda (s r) (append r (int-or-rows F D f x ps s int-or-extra-points))) sets rows0)
+                              (list (int-or-rows F D f x ps alt (append int-or-points int-or-extra-points))))))
+          (int-or-decide (map int-or-tally rows1))))))
+(define (int-trig-wide-bad? F f x)
+  (and *int-trig-wide-check*
+       (not (int-ell-answer? F))
+       (not (int-check-special? F))
+       (not (try (int-oracle-accepts? F f x) (lambda (err) #t)))))
 
 ; (int-check-F-status F f x) → 'ok (F′ = f численно), 'bad (F неверна как функция), 'skip (нечем проверить).
 ; 'bad: грубая невязка хотя бы в одной точке либо обычная невязка не меньше чем в двух (точка × набор параметров).
@@ -343,14 +592,38 @@
 ; Ветвящиеся головы ищутся и в f: ответ без корней для f с корнями (√(x−1)·√(1/(x−1)) = −1 при x < 1, а анзац
 ; по нормализованному f давал x + 1) — тоже риск ветви.
 (define (int-check-F-status F f x)
+  (let ((st (int-check-F-status* F f x)))
+    ; RUBI.TRIG.5: принятый по «удобным» точкам ответ с дробной степенью cos/sin — ещё и по всей оси и всем знакам
+    (if (and (not (equal? st 'bad)) (int-trig-frac-power? f) (int-one-trig-family? f)
+             (not (int-ell-answer? F))
+             (try (int-trig-wide-bad? F f x) (lambda (err) #f)))
+        'bad
+        st)))
+(define (int-check-F-status* F f x)
   (if (or (not (int-check-F-on? (list '+ F f))) (int-ell-answer? F))
       'skip
-      (int-check-F-status-try F f x (append int-numchk-params int-numchk-params-neg))))
+      (let ((r1 (try (int-check-F-status-try F f x int-numchk-params) (lambda (err) 'skip))))
+        (cond ((or (equal? r1 'ok) (equal? r1 'bad)) r1)
+              ; 'weak — на положительной группе были частичные совпадения. Отрицательный набор
+              ; может дать полноценный 'ok (нужен heur/subst/ansatz); 'bad там — ложный gross
+              ; верных ответов со спецфункциями, поэтому он не отвергает.
+              ((equal? r1 'weak)
+               (let ((r2 (try (int-check-F-status-try F f x int-numchk-params-neg) (lambda (err) 'skip))))
+                 (if (equal? r2 'ok) 'ok 'skip)))
+              (else
+               (let ((r2 (try (int-check-F-status-try F f x int-numchk-params-neg) (lambda (err) 'skip))))
+                 (cond ((equal? r2 'bad) 'bad)
+                       ((equal? r2 'ok) 'ok)
+                       (else 'skip))))))))
 
-; один набор параметров; 'skip — пробуем следующий (положительный набор не дал вещественных точек)
+; один набор параметров; 'skip — пробуем следующий, 'weak — был частичный ok, но полного ok нет.
+; LOSS.R145.2: при одном 'ok идём дальше по группе (следующий набор может дать ≥ 2 совпадений);
+; 'weak возвращается только после исчерпания всей группы.
 (define (int-check-F-status-try F f x psets)
+  (int-check-F-status-try-loop F f x psets #f))
+(define (int-check-F-status-try-loop F f x psets partial)
   (if (null? psets)
-      'skip
+      (if partial 'weak 'skip)
       (let* ((pset (car psets))
              (ps (int-symbols (list '+ F f) x))
              (pts (int-numchk-points-for-p F f x pset))
@@ -360,11 +633,12 @@
              (vals (map2 list ps pset))
              (rs (map (lambda (p) (int-F-point-verdict F f x p vals)) pts))
              (cnt (lambda (s) (length (filter (lambda (r) (equal? r s)) rs)))))
-        (cond ((< (length pts) 2) (int-check-F-status-try F f x (cdr psets)))
+        (cond ((< (length pts) 2) (int-check-F-status-try-loop F f x (cdr psets) partial))
               ((> (cnt 'gross) 0) 'bad)
               ((>= (cnt 'bad) 2) 'bad)
               ((>= (cnt 'ok) 2) 'ok)
-              (else (int-check-F-status-try F f x (cdr psets)))))))
+              ((>= (cnt 'ok) 1) (int-check-F-status-try-loop F f x (cdr psets) #t))
+              (else (int-check-F-status-try-loop F f x (cdr psets) partial))))))
 
 ; Финальная приёмка (INT.NUMCHK): ответ уходит пользователю — проверить сам F, а не только формальную производную.
 ; Зовётся из int-final (каскад) и rubi-integrate* (Rubi), а НЕ из поиска: на каждый кандидат поиска проверка
@@ -395,9 +669,15 @@
               (int-has-x-inv? (cadr e))) #t)
         (else (any? int-xrecip-branch? (cdr e)))))
 
+(define (int-check-special? e)
+  (cond ((not (pair? e)) #f)
+        ((member? (car e) '(gamma hypergeometric-2f1 hypergeometric_pfq hypergeometric appell-f1
+                            elliptic-f elliptic-e elliptic-pi elliptic-k polylog)) #t)
+        (else (any? int-check-special? (cdr e)))))
+
 (define (int-check-F-final-ok? F f x)
   (and (not (try (int-simple-residual-bad? F f x) (lambda (err) #f)))
-       (let ((st (if (int-xrecip-branch? F)
+       (let ((st (if (and (int-xrecip-branch? F) (null? (int-rootsums F)) (not (int-check-special? F)))
                      (try (int-check-F-status-any-signs F f x) (lambda (err) 'skip))
                      (try (int-check-F-status F f x) (lambda (err) 'skip)))))
          (not (equal? st 'bad)))))
@@ -411,15 +691,63 @@
       (cond ((equal? (simplify dfe) 0) 'simplify)
             ((equal? (try (together dfe) (lambda (err) #f)) 0) 'together)
             ((int-simple-residual-bad? F e0 x) 'bad)
-            (else (let ((st (int-numeric-status-at dfe e x 0.0000001 int-test-points)))
+            (else (let* ((st0 (int-numeric-status-w dfe e x 0.0000001 int-test-points))
+                         ; RUBI.TRIG: как в int-check-rubi-formal — у подынтегральных с дробной степенью одного
+                         ; семейства sin/cos фиксированные точки могут лежать вне области вещественности
+                         ; (cos(a+b x) < 0 при пробных a, b: у F и f комплексные значения расходятся знаком мнимой
+                         ; части); повторяем на точках из области, принимаем только 'ok.
+                         (retried (and (equal? st0 'bad) (int-trig-frac-power? e) (int-one-trig-family? e)
+                                       (equal? (int-numeric-status-at dfe e x 0.0000001
+                                                                      (int-trig-retry-points dfe F e x))
+                                               'ok)
+                                       (not (int-trig-wide-bad? F e x))))
+                         (st (if retried 'ok st0)))
                     ; Шаг INT.BR: точки только x > 0 пропускали ответы, неверные при x < 0 (√(1−x²) = |x|·√(x⁻²−1));
-                    ; где подынтегральное вещественно и при x < 0 — проверяем и там
-                    (if (equal? st 'ok)
-                        (if (and (int-real-on-neg-all? (list e F) x int-neg-near-points)
-                                 (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
-                            'bad
-                            'numeric)
-                        st)))))))
+                    ; где подынтегральное вещественно и при x < 0 — проверяем и там (после перепроверки в области
+                    ; отрицательная точка уже есть)
+                    (cond ((equal? st 'ok)
+                           (if (and (not retried) (int-real-on-neg-all? (list e F) x int-neg-near-points)
+                                    (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
+                               'bad
+                               'numeric))
+                          ; CHECK.ZERO: |f| мал во всех точках — численное совпадение ничего не доказывает (F = 0 для f ~ 1e-8);
+                          ; решает общий тест нуля: 'zero — доказано, 'nonzero — отказ, не решено — проверить нечем
+                          ((equal? st 'weak) (int-weak-resolve dfe e x #t))
+                          ; CHECK.DUAL: численно проверить нечем (меньше двух вычислимых точек) — общий тест нуля (zero-test:
+                          ; точная подстановка целых точек, остаток — const-zero?): 'zero во всех точках — доказано
+                          ((and (equal? st 'skip) (equal? (zero-test dfe #f (list 'time 0.15) 'zero-only) 'zero)) 'together)
+                          (else st))))))))
+; относительная сверка: |F′ − f| ≤ int-rel-tol·|f| в ≥ 2 вычислимых точках (F = 0: невязка = |f|, относительно 1 — не проходит).
+; Дёшево (eval-num), поэтому первой: верные ответы с малой f (e^(−4e₁ + …) в кусках правил Rubi) принимаются без точного теста
+(define int-rel-tol 0.000001)
+(define (int-numeric-rel-ok? dfe e x pts)
+  (let* ((ps (int-symbols (list '+ dfe e) x))
+         (vals (map2 list ps int-test-params))
+         (rs (filter (lambda (r) (not (equal? r 'skip)))
+                     (map (lambda (p)
+                            (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
+                              (if (and a b (> b 0)) (<= a (* int-rel-tol b)) 'skip)))
+                          pts))))
+    (and (>= (length rs) 2) (every? (lambda (r) r) rs))))
+; CHECK.ZERO.2: «F′ ≈ 0 при f ≠ 0» — невязка не меньше половины |f| во ВСЕХ вычислимых точках (F = 0: невязка = |f|)
+(define (int-numeric-gross-everywhere? dfe e x pts)
+  (let* ((ps (int-symbols (list '+ dfe e) x))
+         (vals (map2 list ps int-test-params))
+         (rs (filter (lambda (r) (not (equal? r 'skip)))
+                     (map (lambda (p)
+                            (let ((a (int-abs-at dfe x p vals)) (b (int-abs-at e x p vals)))
+                              (if (and a b (> b 0)) (>= a (* 0.5 b)) 'skip)))
+                          pts))))
+    (and (>= (length rs) 2) (every? (lambda (r) r) rs))))
+; 'weak → 'numeric, если относительно совпало; 'bad, если F′ ≈ 0 при f ≠ 0 везде (hebisch/4586); иначе шум округления у верного ответа
+; (гиперболика при больших |x|: |f| ~ 1e-13…1e-32, невязка ~ 1e-16 абсолютно) — принимаем как раньше ('numeric), точный тест не нужен
+; exact? — ещё и zero-test (0,15 с): каскад integrate; поиск Rubi зовёт проверку на каждом кандидате — там без него (CHECK.ZERO.2: +1 с на задачу)
+(define (int-weak-resolve dfe e x exact?)
+  (cond ((int-numeric-rel-ok? dfe e x int-test-points) 'numeric)
+        ((int-numeric-gross-everywhere? dfe e x int-test-points) 'bad)
+        ((not exact?) 'numeric)
+        (else (let ((z (zero-test dfe #f (list 'time 0.15))))
+                (cond ((equal? z 'zero) 'together) ((equal? z 'nonzero) 'bad) (else 'numeric))))))
 
 ; (int-check F e x) → #t, если d/dx F = e: точно (simplify, together) либо численно
 (define (int-check F e0 x)
@@ -455,28 +783,33 @@
   (let ((diffed (int-diff x F)) (e (simplify e0)))
     (let ((dfe (list '- diffed e)))
       (cond ((equal? (simplify dfe) 0) 'simplify)
-            (else (let* ((st (int-numeric-status-at dfe e x 0.0000001 int-test-points))
+            (else (let* ((st (int-numeric-status-w dfe e x 0.0000001 int-test-points))
                          ; RUBI.GW.ORDER: у подынтегральных с дробными степенями фиксированные точки
                          ; int-test-points (до x = 11/5) могут лежать вне области вещественности
                          ; (cos(x)^(-1/2): cos < 0 при x = 11/5, корень комплексный) — верный ответ
                          ; получал 'bad. Перепроверяем на точках из области (int-numchk-points), но
                          ; принимаем только 'ok: 'skip исходной проверки должен дойти до together
                          ; (ответы 2F1 у INT.TQ иначе отвергались).
-                         (st (let ((st2 (if (and (equal? st 'bad) (int-trig-frac-power? e)
-                                                 (int-one-trig-family? e))
-                                            (int-numeric-status-at dfe e x 0.0000001 (int-numchk-points e x))
-                                            st)))
-                               (if (equal? st2 'ok) 'ok st))))
+                         (retried (and (equal? st 'bad) (int-trig-frac-power? e) (int-one-trig-family? e)
+                                       (equal? (int-numeric-status-at dfe e x 0.0000001 (int-trig-retry-points dfe F e x))
+                                               'ok)
+                                       (not (int-trig-wide-bad? F e x))))
+                         (st (if retried 'ok st)))
                     (cond ((equal? st 'ok)
                            ; Шаг INT.BR (та же логика, что в int-check-how): точки только x > 0 пропускали ответы,
-                           ; неверные при x < 0; где подынтегральное вещественно и при x < 0 — проверяем и там
-                           (if (and (int-real-on-neg-all? (list e F) x int-neg-near-points)
+                           ; неверные при x < 0; где подынтегральное вещественно и при x < 0 — проверяем и там.
+                           ; RUBI.TRIG: после перепроверки на точках из области (retried) отрицательная точка в ней уже
+                           ; есть, а фиксированные -3/10, -47/100 могут лежать вне области (знак ветви cos^(5/2)·√cos)
+                           (if (and (not retried) (int-real-on-neg-all? (list e F) x int-neg-near-points)
                                     (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
                                'bad
                                'numeric))
                           ((and (equal? st 'bad) (not *check-rubi-together-after-bad*)) 'bad)
-                          (else (let ((tg (try (together dfe) (lambda (err) #f))))
-                                  (if (equal? tg 0) 'together (if (equal? st 'skip) 'skip 'bad)))))))))))
+                          ; CHECK.ZERO: |f| мал во всех точках — численное совпадение слабо, решает zero-test
+                          ((equal? st 'weak) (int-weak-resolve dfe e x #f))
+                          ; CHECK.DUAL: together = 0 — первый шаг zero-test; не получилось — точная подстановка целых точек
+                          ; CHECK.ZERO.2: бюджет 0,15 с — поиск Rubi зовёт это на каждом кандидате (2 с на кандидата давали +1,5 с на задачу)
+                          (else (if (equal? (zero-test dfe #f (list 'time 0.15) 'zero-only) 'zero) 'together (if (equal? st 'skip) 'skip 'bad))))))))))
 
 ; (int-check-rubi F e x) → #t, если d/dx F = e: точно либо численно
 (define (int-check-rubi F e0 x)

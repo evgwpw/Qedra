@@ -32,7 +32,10 @@
   (assert-true (not (int-check-rubi nr-a1495 nr-f1495 'x))))
 
 (deftest "int-numchk: верные ответы г-пилот с %i·atanh и с рациональной частью принимаются"
-  (assert-equal (nr-status nr-a235 nr-f235) 'ok)
+  ; nr-a235: при пробных параметрах |f| ≈ 4,5e-6 и 2,8e-7 в двух точках из трёх (sinh⁴(c+dx) велик) — такие
+  ; совпадения CHECK.ZERO.2 считает слабыми ('okw) и подтверждением не берёт, поэтому численно F не судится
+  ; ('skip): при |f| < 1e-4 согласие F′ и f выполняется и для F = 0. Принимает формальная проверка (ниже).
+  (assert-equal (nr-status nr-a235 nr-f235) 'skip)
   (assert-equal (nr-status nr-a49 nr-f49) 'ok)
   (assert-true (int-check-rubi nr-a235 nr-f235 'x))
   (assert-true (int-check-rubi nr-a49 nr-f49 'x)))
