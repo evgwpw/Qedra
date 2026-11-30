@@ -101,7 +101,9 @@
 (deftest "rubi-ch567/7: ответ 0 при ненулевом подынтегральном — вложенный отказ, а не ответ"
   ; -i/2*Int[u] + i/2*Int[u] при Int[u] = unknown сворачивается в 0 (правило 4.1.10 #13, t_6_1_1/38):
   ; такой «ответ» отвергался проверкой после полной работы поиска; теперь это вложенный отказ
-  (assert-equal 'unknown (rubi-integrate (math-read "(c + d*x)^(3/2)*sinh(a + b*x)") 'x))
+  ; исход зависит от бюджета времени (4 с — unknown, 30 с — верный ответ через erf): принимаем оба, но не ложный 0
+  (let* ((f (math-read "(c + d*x)^(3/2)*sinh(a + b*x)")) (r (rubi-integrate f 'x)))
+    (assert-true (or (equal? r 'unknown) (and (not (equal? r 0)) (int-check r f 'x)))))
   ; а ответы, которые дают правила с DerivativeDivides, больше не содержат метки #t
   (let ((r (rubi-integrate (math-read "1/sqrt(a + b*asin(c*x))") 'x)))
     (assert-true (not (equal? r 'unknown)))
