@@ -571,6 +571,92 @@
 (define (he-split-accept f x)
   (let ((F (he-split f x))) (and F (he-accept F f x))))
 
+; ---------- ход 8 (META.2a): тригонометрия под exp/степенью → exp(±i·u) ----------
+; f с sin/cos/tan/… под exp (или в показателе степени): каскад не берёт запись с sin под exp, а после перехода к exp(±i·u)
+; (sin u = (e^(iu) − e^(−iu))/(2i), …) подынтегральное — функция башни exp, и берётся. Тождества точные (определения),
+; поэтому верны при любом знаке x; ответ переводится обратно (e^(i·u) → cos u + i·sin u) и принимается только через he-accept
+; (int-check по ИСХОДНОМУ f и численно, в том числе при x < 0). Если вещественная запись не получилась — комплексная, если проходит проверку.
+; Ход мета-перебора: tools/meta/caps.lisp (cp-exp-form), задача 303 пула META.0.
+(define he-trig-heads '(sin cos tan cot sec csc))
+(define (he-trig-nodes e x)   ; узлы с тригонометрической головой и x в аргументе
+  (cond ((not (op-expr? e)) '())
+        ((and (= (length e) 2) (member? (car e) he-trig-heads) (contains-sym? (cadr e) x)) (list e))
+        (else (su-dedup (foldl append '() (map (lambda (a) (he-trig-nodes a x)) (cdr e)))))))
+(define (he-trigexp-top? e x)   ; есть exp(…trig…) или b^(…trig…)
+  (cond ((not (op-expr? e)) #f)
+        ((and (equal? (car e) 'exp) (= (length e) 2) (pair? (he-trig-nodes (cadr e) x))) #t)
+        ((and (equal? (car e) '^) (= (length e) 3) (pair? (he-trig-nodes (caddr e) x))) #t)
+        (else (any? (lambda (a) (he-trigexp-top? a x)) (cdr e)))))
+(define (he-trig-exp e x)
+  (cond ((not (op-expr? e)) e)
+        ((and (= (length e) 2) (member? (car e) he-trig-heads) (contains-sym? (cadr e) x))
+         (let* ((h (car e)) (u (he-trig-exp (cadr e) x))
+                (p (list 'exp (list '* '%i u))) (m (list 'exp (list '* -1 '%i u)))
+                (dp (list '+ p (list '* -1 m))) (sp (list '+ p m)))
+           (cond ((equal? h 'sin) (list '* (list '^ (list '* 2 '%i) -1) dp))
+                 ((equal? h 'cos) (list '* 1/2 sp))
+                 ((equal? h 'tan) (list '* (list '* -1 '%i) dp (list '^ sp -1)))
+                 ((equal? h 'cot) (list '* '%i sp (list '^ dp -1)))
+                 ((equal? h 'sec) (list '* 2 (list '^ sp -1)))
+                 (else (list '* 2 '%i (list '^ dp -1))))))
+        (else (cons (car e) (map (lambda (a) (he-trig-exp a x)) (cdr e))))))
+; обратно: exp(i·u) → cos u + i·sin u (снизу вверх, чтобы вложенный exp(i·u) под внешним exp стал вещественным)
+(define (he-ei->trig e)
+  (if (not (op-expr? e)) e
+      (let ((e2 (cons (car e) (map he-ei->trig (cdr e)))))
+        (if (and (equal? (car e2) 'exp) (= (length e2) 2) (op-expr? (cadr e2)) (equal? (car (cadr e2)) '*) (member? '%i (cdr (cadr e2))))
+            (let ((u (simplify (cons '* (filter (lambda (t) (not (equal? t '%i))) (cdr (cadr e2)))))))
+              (list '+ (list 'cos u) (list '* '%i (list 'sin u))))
+            e2))))
+(define (he-trigexp f x)
+  (and (he-trigexp-top? f x)
+       (let* ((g (try (simplify (he-trig-exp f x)) (lambda (e) #f)))
+              (try-g (lambda (g1)
+                       (let ((G (try (he-recurse g1 x) (lambda (e) #f))))
+                         (and G
+                              (or (let ((R (try (simplify (expand (he-ei->trig G))) (lambda (e) #f))))
+                                    (and R (not (contains-sym? R '%i)) (he-accept R f x)))
+                                  (he-accept G f x)))))))
+         ; общий знаменатель первым: на 303 каскад берёт together-форму за ≈ 3 с, а сырую — за ≈ 12 с
+         (and g (not (equal? g f))
+              (let ((g2 (try (together g) (lambda (e) #f))))
+                (or (and g2 (try-g g2)) (and (not (equal? g2 g)) (try-g g))))))))
+
+; ---------- ход 9 (META.2a): t = exp(g·x), g — НОД показателей ----------
+; Все exp с x в аргументе линейны: exp(aᵢ·x + dᵢ), aᵢ рациональны (несколько разных показателей с рациональными отношениями,
+; вне башни Риша). g = НОД(aᵢ); exp(aᵢx+dᵢ) = e^dᵢ·t^(aᵢ/g), x = ln(t)/g, dx = dt/(g·t); остальное по x (многочлены, log x, …)
+; переходит в функцию от t и ln t — это берёт каскад. Ответ: t → exp(g·x) (he-accept — проверка по ИСХОДНОМУ f).
+; Ход мета-перебора: cp-exp-states (tools/meta/caps.lisp), задача 315 пула META.0.
+(define (he-exp-lin-a n x)   ; exp(a·x + d), a ≠ 0 рационально, d без x → a, иначе #f
+  (let ((a (try (simplify (int-diff x (cadr n))) (lambda (e) #f))))
+    (and a (member? (type-of a) '(integer rational)) (not (equal? a 0))
+         (let ((d (try (simplify (list '+ (cadr n) (list '* -1 a x))) (lambda (e) #f))))
+           (and d (not (contains-sym? d x)) a)))))
+; линейные exp(a·x + d) на любой глубине (в том числе внутри нелинейного exp(exp x)); нелинейные exp остаются как есть
+(define (he-expsub-nodes e x)
+  (cond ((not (op-expr? e)) '())
+        ((and (equal? (car e) 'exp) (= (length e) 2) (contains-sym? (cadr e) x) (he-exp-lin-a e x)) (list e))
+        (else (su-dedup (foldl append '() (map (lambda (a) (he-expsub-nodes a x)) (cdr e)))))))
+(define (he-expsub f x)
+  (let ((ns (he-expsub-nodes f x)))
+    (and (pair? ns)
+         (let* ((as (map (lambda (n) (he-exp-lin-a n x)) ns))
+                (g (/ (foldl (lambda (acc a) (gcd acc (numer a))) 0 as) (foldl (lambda (acc a) (lcm acc (denom a))) 1 as)))
+                (t he-u)
+                (f1 (foldl (lambda (acc n)
+                             (let ((a (he-exp-lin-a n x)))
+                               (replace-expr acc n (list '* (list 'exp (simplify (list '+ (cadr n) (list '* -1 a x))))
+                                                         (list '^ t (/ a g))))))
+                           f ns))
+                (f2 (replace-expr f1 x (list '/ (list 'log t) g)))
+                (h (try (simplify (list '/ f2 (list '* g t))) (lambda (e) #f))))
+           (and h (not (contains-sym? h x))
+                (let ((G (try (he-recurse h t) (lambda (e) #f))))
+                  ; ln(e^(g·x)) = g·x — тождество для вещественного x (интегрирование по вещественной оси)
+                  (and G (he-accept (replace-expr (replace-expr G t (list 'exp (list '* g x)))
+                                                  (list 'log (list 'exp (list '* g x))) (list '* g x))
+                                    f x))))))))
+
 ; ---------- вход ----------
 ; ступень применима, только если у f есть форма хода (дёшево): g(k·x), exp(n·обратная гиперболическая), гиперболические от
 ; одного w, tan/cot от w, N^x, exp(u(x)) или радикал −1/2 (атангенс-кандидат); на остальных отказах ступень не тратит времени
@@ -582,7 +668,8 @@
 (define (he-applicable? f x)
   (and (= he-depth 0) (= su-depth 0)
        (or (he-old-applicable? f x)
-           (pair? (he-tower-nodes f x)) (pair? (he-euler-nodes f x)) (he-mob-roots f x))))
+           (pair? (he-tower-nodes f x)) (pair? (he-euler-nodes f x)) (he-mob-roots f x)
+           (he-trigexp-top? f x) (pair? (he-expsub-nodes f x)))))
 
 ; журнал ступени: he-cur — ветка, которая работает сейчас (при исчерпании бюджета видно, какая съела время), he-log — ((ветка мс итог) …)
 (define he-cur #f)
@@ -616,5 +703,8 @@
                     ; INT.HEUR.2: у каждого нового хода своя дешёвая проверка формы
                     (and (pair? (he-euler-nodes f x)) (he-branch 'euler lim (lambda () (he-euler f x))))
                     (and (he-mob-roots f x) (he-branch 'mobius lim (lambda () (he-mobius f x))))
-                    (and (pair? (he-tower-nodes f x)) (he-branch 'split lim (lambda () (he-split-accept f x)))))))))
+                    (and (pair? (he-tower-nodes f x)) (he-branch 'split lim (lambda () (he-split-accept f x))))
+                    ; META.2a: после всех прежних ходов; у каждого своя дешёвая проверка формы
+                    (and (he-trigexp-top? f x) (he-branch 'trigexp lim (lambda () (he-trigexp f x))))
+                    (and (pair? (he-expsub-nodes f x)) (he-branch 'expsub lim (lambda () (he-expsub f x)))))))))
     (and (pair? q) (equal? (car q) 'ok) (cadr q))))
