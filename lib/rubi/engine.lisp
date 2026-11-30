@@ -585,11 +585,49 @@
 
 (define (rubi-trace-add rec) (set! *rubi-trace-log* (cons rec *rubi-trace-log*)))
 
+; RUBI.FF.4: журнал ВЛОЖЕННЫХ отказов — где путь обрывается на самом деле. Первый тупик журнала (dead)
+; часто законный и верхний (форма отвергнута условием верхнего уровня), а настоящий отказ — во вложенном
+; Int за шлюзом/правой частью, и в dead он не попадал. Запись:
+;   (dead-nested <глубина> <цепочка правил> <форма> <причина>)
+; глубина — *rubi-depth* в момент тупика (0 — верхняя задача), цепочка — id правил на стеке (новые в голове,
+; ближайшее к тупику — первым), форма — подзадача, причина:
+;   no-candidate                     - к форме не подошёл ни один образец (или все кандидаты уже отвергнуты);
+;   (cond-fail <правило> <конъюнкт>) - образцы подошли, но условия ложны (взят самый дальний конъюнкт);
+;   (rhs-fail <правило> <вид>)       - правило совпало, правая часть дала отказ (error/check/tainted/unknown/…);
+;   budget                           - задача исчерпала бюджет: путь верный, но длинный (кандидат на ускорение).
+; Пишется только при *rubi-trace*; при #f — ни одной лишней ветки (кроме pending-флага в rubi-int-body).
+(define *rubi-trace-rf* (make-hash))     ; выражение -> ((id . вид) ...): отказы правых частей на нём
+(define *rubi-trace-deep* -1)            ; самая глубокая подзадача этого прогона (-1 — не было)
+(define *rubi-trace-deep-rec* #f)        ; (глубина цепочка форма) для неё — источник причины budget
+
+(define (rubi-trace-chain) (map (lambda (k) (car k)) *rubi-stack*))
+(define (rubi-trace-rhs-fail id ne kind)
+  (rubi-trace-add (list 'rhs-fail id (if (equal? kind 'error) (list 'error (substring *rubi-trace-err* 0 (min 70 (string-length *rubi-trace-err*)))) kind) ne))
+  (hash-set! *rubi-trace-rf* ne (cons (cons id kind) (hash-ref *rubi-trace-rf* ne '()))))
+; самый дальний ложный конъюнкт этого выражения (как в tools/rubi/ff-classes.mjs: прогресс по правилу)
+; записи фильтруются по форме (id число-конъюнкта утилита): на синтетических правилах (тесты rubi/D2, rubi/S1)
+; в таблицу попадают пустые элементы, и журнал падал в car; журнал не должен менять исход ни на какой форме.
+(define (rubi-trace-cf-entry? p) (and (pair? p) (pair? (cdr p)) (number? (cadr p))))
+(define (rubi-trace-cf-of ne) (filter rubi-trace-cf-entry? (hash-ref *rubi-trace-cf* ne '())))
+(define (rubi-trace-deepest-cf cf)
+  (let loop ((l (cdr cf)) (b (car cf)))
+    (if (null? l) b (loop (cdr l) (if (> (cadr (car l)) (cadr b)) (car l) b)))))
+(define (rubi-trace-dead-nested ne)
+  (let* ((cf (rubi-trace-cf-of ne))
+         (rf (hash-ref *rubi-trace-rf* ne '()))
+         (why (cond ((and (pair? rf) (pair? (car rf))) (list 'rhs-fail (car (car rf)) (cdr (car rf))))
+                    ((pair? cf) (let ((b (rubi-trace-deepest-cf cf))) (list 'cond-fail (car b) (cadr b))))
+                    (else 'no-candidate))))
+    (rubi-trace-add (list 'dead-nested *rubi-depth* (rubi-trace-chain) ne why))))
+
 (define (rubi-trace-reset)
   (set! *rubi-trace-log* '())
   (set! *rubi-trace-ne* #f)
   (set! *rubi-trace-cf* (make-hash))
-  (set! *rubi-trace-nc* (make-hash)))
+  (set! *rubi-trace-nc* (make-hash))
+  (set! *rubi-trace-rf* (make-hash))
+  (set! *rubi-trace-deep* -1)
+  (set! *rubi-trace-deep-rec* #f))
 
 ; первая утилита rubi:: в конъюнкте (обход в глубину слева направо)
 (define (rubi-trace-util c)
@@ -1638,6 +1676,12 @@
   (let* ((tn (and *rubi-prof* (clock-us)))
          (ne (let ((n0 (rubi-norm-input ne x)))
                (if *rubi-group-free* (rubi-group-free n0 x) n0)))
+         ; RUBI.FF.4: самая глубокая подзадача прогона — по ней ставится причина budget (стек к этому
+         ; моменту уже размотан исключением, поэтому запоминаем на входе, а не при отказе)
+         (_ (if (and *rubi-trace* (> *rubi-depth* *rubi-trace-deep*))
+                (begin (set! *rubi-trace-deep* *rubi-depth*)
+                       (set! *rubi-trace-deep-rec* (list *rubi-depth* (rubi-trace-chain) ne)))
+                #f))
          (_ (if tn (set! *rubi-p-norm* (+ *rubi-p-norm* (- (clock-us) tn))))))
     (cond
       ; RUBI.SYM.2: самоповтор интеграла на текущей цепочке — цикл шлюза/правила, а не задача
@@ -1979,9 +2023,10 @@
   (if (null? cands)
       (begin
         (if *rubi-trace*
-            (let ((cf (hash-ref *rubi-trace-cf* ne '())))
+            (let ((cf (rubi-trace-cf-of ne)))
               (rubi-trace-add (list 'dead ne (hash-ref *rubi-trace-nc* ne 0) (length cf)))
-              (for-each (lambda (c) (rubi-trace-add (list 'cond-fail (car c) (cadr c) (caddr c) ne))) cf)))
+              (for-each (lambda (c) (rubi-trace-add (list 'cond-fail (car c) (cadr c) (caddr c) ne))) cf)
+              (rubi-trace-dead-nested ne)))
         (rubi-fail 'no-rule))
       (let* ((r (car cands))
              (id (nth r 1)) (req (nth r 6))
@@ -2069,7 +2114,7 @@
                           (rubi-note-reason 'nested-unknown)
                           (if *rubi-chk-trace* (set! *rubi-chk-log* (cons (list id ans ne 'tainted) *rubi-chk-log*)))
                           (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
-                          (if *rubi-trace* (rubi-trace-add (list 'rhs-fail id 'tainted ne)))
+                          (if *rubi-trace* (rubi-trace-rhs-fail id ne 'tainted))
                           (hash-set! heads id #t)
                           (rubi-loop* (cdr cands) ne orig x heads xc exps))
                          ((and (not (equal? ans 'unknown))
@@ -2096,7 +2141,7 @@
                                        ans-f)
                                 (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                        (if *rubi-chk-trace* (set! *rubi-chk-log* (cons (list id ans ne) *rubi-chk-log*)))
-                                       (if *rubi-trace* (rubi-trace-add (list 'rhs-fail id 'check ne)))
+                                       (if *rubi-trace* (rubi-trace-rhs-fail id ne 'check))
                                        (hash-set! heads id #t)
                                        (rubi-loop* (cdr cands) ne orig x heads xc exps)))))
                          ; «Первое правило окончательное» (флаг): unknown вложенного Int — окончательный.
@@ -2105,18 +2150,14 @@
                          ; не окончательна и при флаге — совпадение «формально», следующее правило файла может
                          ; дать ответ (4.1.7/454, 4.1.7/466, 1.2.1.6/52).
                          ((equal? ans 'unknown)
-                          (if *rubi-trace* (rubi-trace-add (list 'rhs-fail id 'unknown ne)))
+                          (if *rubi-trace* (rubi-trace-rhs-fail id ne 'unknown))
                           (if (and *rubi-first-rule-final* (not grouped))
                               'unknown
                               (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                      (rubi-loop* (cdr cands) ne orig x heads xc exps))))
                          (#t (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                     (if *rubi-trace*
-                                        (rubi-trace-add (list 'rhs-fail id
-                                                              (if (equal? ans 'rubi-eval-error)
-                                                                  (list 'error (substring *rubi-trace-err* 0 (min 70 (string-length *rubi-trace-err*))))
-                                                                  ans)
-                                                              ne)))
+                                        (rubi-trace-rhs-fail id ne (if (equal? ans 'rubi-eval-error) 'error ans)))
                                     (hash-set! heads id #t)
                                       (rubi-loop* (cdr cands) ne orig x heads xc exps))))))))))))
 
@@ -2306,7 +2347,21 @@
 ; раньше simplify/int-check после поиска шли вне лимита (int-check ложного ответа - до секунд) и стенд убивал
 ; задачу на 5 с. Поиск получает бюджет минус запас на обработку ответа; не уложились - unknown.
 (define rubi-post-reserve 0.4)
+; INT.NAMES.EI: внутри движка символ E — постоянная e (единая форма: exp u -> E^u, правые части правил),
+; I в rubi-normalize-heads — мнимая единица. Пользовательский параметр с таким именем — обычный символ:
+; на входе он переименовывается в свежий (Ep, Ip), в ответе возвращается. Постоянные пользователя — (exp 1), %i.
 (define (rubi-integrate e x)
+  (let* ((hasE (contains-sym? e 'E))
+         (hasI (contains-sym? e 'I))
+         (pe (and hasE (rubi-fresh-sym e "Ep")))
+         (pi2 (and hasI (rubi-fresh-sym e "Ip")))
+         (fwd (append (if hasE (list (cons 'E pe)) '()) (if hasI (list (cons 'I pi2)) '())))
+         (bwd (append (if hasE (list (cons pe 'E)) '()) (if hasI (list (cons pi2 'I)) '()))))
+    (if (null? fwd)
+        (rubi-integrate-1 e x)
+        (let ((r (rubi-integrate-1 (rubi-rename e fwd) (rubi-rename x fwd))))
+          (if (pair? r) (rubi-rename r bwd) r)))))
+(define (rubi-integrate-1 e x)
   (let ((t0 (clock-us)))
     ; RUBI.SYM.3: форма выставляется до rubi-ensure — индекс правил строится уже в ней
     (rubi-form-sync)
@@ -2322,7 +2377,11 @@
             (set! match::ac-id-skip #f)
             (if (and (pair? rr) (equal? (car rr) 'ok))
                 (cadr rr)
-                (rubi-fail 'budget)))))))
+                (begin
+                  ; RUBI.FF.4: внешний таймаут (вся задача) — та же запись, что и у поиска
+                  (if (and *rubi-trace* *rubi-trace-deep-rec*)
+                      (rubi-trace-add (cons 'dead-nested (append *rubi-trace-deep-rec* (list 'budget)))))
+                  (rubi-fail 'budget))))))))
 
 ; Запасная ступень integrate: rubi-integrate со своим бюджетом limit (с); прежний бюджет восстанавливается.
 ; Отказ — #f (не unknown): вызывающему достаточно проверки на ложь.
@@ -2522,7 +2581,11 @@
                 (rubi-int ee ee xx)))))
     (set! match::ac-id-skip #f)
     (if (not (and (pair? rr) (equal? (car rr) 'ok)))
-        (rubi-fail 'budget)
+        (begin
+          ; RUBI.FF.4: задача не уложилась в бюджет — записываем форму самой глубокой подзадачи прогона
+          (if (and *rubi-trace* *rubi-trace-deep-rec*)
+              (rubi-trace-add (cons 'dead-nested (append *rubi-trace-deep-rec* (list 'budget)))))
+          (rubi-fail 'budget))
         (let ((r (cadr rr)))
           (cond ((equal? r 'unknown) 'unknown)
                 ((rubi-tainted? r) (rubi-fail 'tainted))

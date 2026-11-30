@@ -306,8 +306,6 @@
 (load (string-append lib-dir "integrate/hurwitz.lisp"))
 (load (string-append lib-dir "integrate/api.lisp"))
 
-; RUBI.ATAN2: двухаргументный atan (ArcTan[a,b]) — нужен правым частям правил 4.1.5–4.1.7
-(load (string-append lib-dir "atan2.lisp"))
 ; RUBI.1: правила Rubi как данные (утилиты и движок; сами правила грузятся лениво)
 ; RUBI.NF: одна нормальная форма выражения (автовычисление языка правил Rubi) — до утилит и движка
 (load (string-append lib-dir "rubi/nf.lisp"))

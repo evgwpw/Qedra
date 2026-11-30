@@ -288,10 +288,15 @@
                    (or (and (= (length (cddr ip)) (length (cdr e)))
                             (ac-mt-seq (cddr ip) (cdr e) binds ctx k))
                        (and (not (vref ctx 2)) (ac-mt-recip-pow ip e binds ctx k)))
-                   ; единица степени: (^ ?x ?n) против не-степени e — это e^1 (только для необязательного показателя ?n.)
+                   ; единица степени: (^ P ?n.) при ?n = 1 — это P^1, а P^1 в языке правил сворачивается в P,
+                   ; поэтому P сравнивается с e целиком. Для e-степени путь нужен, когда P сам степень:
+                   ; образец (F^(g(e+fx)))^n. правил 2.2/3.5 (и 2.1/8.8) против формы F^(c+dx) — там n = 1 и
+                   ; внутренняя степень F^(g(e+fx)) должна сравниться с e (RUBI.FF.6: без этого правила 2.2 не
+                   ; подходили и подзадачи x·F^(c+dx)/(a+b·F^(c+dx)) упирались в «нет правила»).
                    (and (ac-identities? ctx) (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
-                        (not (and (pair? e) (equal? (car e) '^)))
                         (ac-skippable? ctx (nth (cddr ip) 1) '^)
+                        (or (not (and (pair? e) (equal? (car e) '^)))
+                            (and (pair? (nth (cddr ip) 0)) (equal? (car (nth (cddr ip) 0)) '^)))
                         (ac-mt-seq (cddr ip) (list e 1) binds ctx k))))
               ((equal? tag 'NV)
                ; голова-переменная: F_[...] — голова выражения связывается с ?F

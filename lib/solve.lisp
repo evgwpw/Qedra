@@ -383,13 +383,25 @@
 (define (invert-all ws u v x cx)
   (append-map (lambda (w) (invert u w x cx)) ws))
 
+; x в нескольких частях (x/(x+1) = c, √x + x = c): обращение по одной части невозможно — решаем u − v = 0 как уравнение
+; (дробь — числитель, сумма радикалов — через solve-expression); вложенность ограничена, посторонние корни отсеет проверка
+(define *invert-fallback* 0)
+(define (invert-fallback u v x cx)
+  (if (>= *invert-fallback* 2)
+      (solve-fail u x)
+      (begin
+        (set! *invert-fallback* (+ *invert-fallback* 1))
+        (unwind-protect
+            (solve-expression (simplify (list '- u v)) x cx 4)
+          (set! *invert-fallback* (- *invert-fallback* 1))))))
+
 ; сумма: x только в одном слагаемом
 (define (invert-sum args v x cx)
   (let ((dep (filter (lambda (a) (contains-sym? a x)) args))
         (rest (filter (lambda (a) (x-free? a x)) args)))
     (if (= (length dep) 1)
         (invert (car dep) (simplify (list '- v (cons '+ rest))) x cx)
-        (solve-fail (cons '+ args) x))))
+        (invert-fallback (cons '+ args) v x cx))))
 
 ; произведение: x только в одном множителе, остальные считаются ненулевыми
 (define (invert-prod args v x cx)
@@ -399,7 +411,7 @@
         (begin
           (solve-nonzero-condition (simplify (cons '* rest)) "множитель без неизвестной, на который делится уравнение")
           (invert (car dep) (simplify (list '* v (list '^ (cons '* rest) -1))) x cx))
-        (solve-fail (cons '* args) x))))
+        (invert-fallback (cons '* args) v x cx))))
 
 ; b^n = v (n — целое > 1): корни многочлена z^n - v, затем обращение b
 (define (power-inversion b n v x cx)
@@ -1125,8 +1137,11 @@
         (list->set (filter solution-in-domains? sols)))))
 
 ; (solve уравнение x) — одно уравнение; (solve (list ур ...) (list x ...)) — система
+; Входной язык вычисляет `x = x` в #t (и `1 = 2` в #f) ещё до solve: тождество — вся область значений, противоречие — пусто.
 (define (solve eq x)
-  (cond ((symbol? x) (solve-single eq x))
+  (cond ((and (symbol? x) (equal? eq #t)) (domain-set (constraints-of x)))
+        ((and (symbol? x) (equal? eq #f)) (set))
+        ((symbol? x) (solve-single eq x))
         ((and (list? x) (not (null? x))) (solve-system eq x))
         (else (error "solve: переменная — символ или список символов, получено" x))))
 

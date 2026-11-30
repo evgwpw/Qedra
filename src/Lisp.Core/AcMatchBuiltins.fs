@@ -125,16 +125,25 @@ let rec private mt (c: Ctx) (ip: MNode) (e: LispValue) (binds: (string * LispVal
             match e with
             | LispList (h :: t) when structEqual h head ->
                 let r = if args.Length = t.Length then mtSeq c args 0 t binds k else fls
-                if isTruthy r || c.Exceeded then r else mtRecipPow c head args e binds k
-            | _ ->
-                // единица степени: (^ ?x ?n) против не-степени e — это e^1 (только для необязательного показателя)
-                if c.Ident && (match head with LispSym "^" -> true | _ -> false) && args.Length = 2
-                   && not (match e with LispList (LispSym "^" :: _) -> true | _ -> false)
-                   && skippable c args.[1] "^"
-                then mtSeq c args 0 [ e; LispInteger 1I ] binds k
-                else fls
+                if isTruthy r || c.Exceeded then r
+                else
+                    let r2 = mtRecipPow c head args e binds k
+                    if isTruthy r2 || c.Exceeded then r2 else mtDegOne c head args e binds k
+            | _ -> mtDegOne c head args e binds k
         | NA (op, fixedItems, seg, grp) -> mtAc c op fixedItems seg grp e binds k
         | NBad -> fls
+
+// RUBI.FF.6: единица степени — образец (^ P ?n.) при ?n = 1 даёт P^1, а P^1 в языке правил сворачивается
+// в P, поэтому P сравнивается с e целиком (для e-степени — только когда P сам степень: образец
+// (F^(g(e+fx)))^n. правил 2.2/3.5 против формы F^(c+dx) при n = 1). См. lib/match.lisp, ветка ac-mt.
+and private mtDegOne (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue) binds (k: K) : LispValue =
+    if c.Ident && (match head with LispSym "^" -> true | _ -> false) && args.Length = 2
+       && skippable c args.[1] "^"
+       && (match e with
+           | LispList (LispSym "^" :: _) -> (match args.[0] with NN (LispSym "^", _) -> true | _ -> false)
+           | _ -> true)
+    then mtSeq c args 0 [ e; LispInteger 1I ] binds k
+    else fls
 
 // RUBI.TRIG.4: образец (^ (^ B -1) E) и (^ (* ?d. (^ B -1)) E) — запись `Csc[u]^n_` в форме ядра (csc u = sin(u)^-1) —
 // сопоставляется со степенью (^ T m): B с T, E с -m (?d. — с 1). Запасной путь, после обычного разбора; см. lib/match.lisp ac-recip-pow

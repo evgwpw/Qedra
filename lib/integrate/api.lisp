@@ -933,7 +933,7 @@
        (let ((r (with-step ('heur "Приём по структуре" (int-form f x)
                                   :comment "запасная стратегия: e^(обратная функция) заменена алгебраическим выражением или сделана подстановка x = φ(t) обратной функцией; ответ проверен дифференцированием и численно"
                                   :after (lambda (v) (if v (int-p v) "")))
-                  (int-guard-raw (lambda () (int-heur f x))))))
+                  (int-guard-raw (lambda () (int-heur f x 'gated))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r))))
 
 ; INT.ANSATZ.6: невычисленные остатки частичного ответа F (каждый (integrate g x)) — анзац; все взяты — подставить
@@ -1193,14 +1193,23 @@
                 G)
                (else F)))))))
 
+; частичный ответ каскада: в ответе остался невычисленный интеграл (не доказанный отказ — для него int-ne-proved? гасит ступени)
+(define (int-partial-open? G)
+  (and (pair? G) (int-guard-raw (lambda () (int-has-integrate? G)))))
+
 (define (integrate e &rest more)
   (let* ((args (int-parse-args e more)) (f (car args)) (x (cadr args)) (lims (cdr (cdr args))))
     (cond ((not (symbol? x)) (error "integrate: переменная интегрирования — символ"))
           ((object? f) (let ((r (try-method 'integrate (list f) (list f x)))) (if r (car r) (list 'integrate f x))))
           ((null? lims) (int-sf-real-final
                          (or (let ((P (int-param-integrate f x))) (and P (int-refine-by-rubi P f x)))
-                             (let ((F (int-antiderivative f x)))
-                               (or (and F (int-rubi-complete (int-ansatz-complete (int-refine-by-rubi F f x) f x) f x))
+                             (let* ((F (int-antiderivative f x))
+                                    (G (and F (int-rubi-complete (int-ansatz-complete (int-refine-by-rubi F f x) f x) f x))))
+                               (or (and G (not (int-partial-open? G)) G)
+                                   ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
+                                   ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,
+                                   ; а частичный ответ возвращается, только если и они отказали
+                                   (and G (or (int-blake-fallback f x) (int-subst-fallback f x) (int-heur-fallback f x) G))
                                    (int-rubi-fallback (int-pre-trig f) x)
                                    (int-hz-fallback f x)
                                    (int-blake-fallback f x)
