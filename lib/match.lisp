@@ -293,11 +293,15 @@
                    ; образец (F^(g(e+fx)))^n. правил 2.2/3.5 (и 2.1/8.8) против формы F^(c+dx) — там n = 1 и
                    ; внутренняя степень F^(g(e+fx)) должна сравниться с e (RUBI.FF.6: без этого правила 2.2 не
                    ; подходили и подзадачи x·F^(c+dx)/(a+b·F^(c+dx)) упирались в «нет правила»).
-                   (and (ac-identities? ctx) (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
-                        (ac-skippable? ctx (nth (cddr ip) 1) '^)
-                        (or (not (and (pair? e) (equal? (car e) '^)))
-                            (and (pair? (nth (cddr ip) 0)) (equal? (car (nth (cddr ip) 0)) '^)))
-                        (ac-mt-seq (cddr ip) (list e 1) binds ctx k))))
+                   ; RUBI.FF.7: обратная степень (^ (^ B -1) ?n) против НЕ степени — голое B это B^1, ?n = -1
+                   ; (то же в F#: AcMatchBuiltins.fs mtRecipPow). Только образцы, где основание — обратная
+                   ; степень (проверка внутри ac-mt-recip-pow), поэтому прочих правил это не касается.
+                   (or (and (not (vref ctx 2)) (ac-mt-recip-pow ip e binds ctx k))
+                       (and (ac-identities? ctx) (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
+                            (ac-skippable? ctx (nth (cddr ip) 1) '^)
+                            (or (not (and (pair? e) (equal? (car e) '^)))
+                                (and (pair? (nth (cddr ip) 0)) (equal? (car (nth (cddr ip) 0)) '^)))
+                            (ac-mt-seq (cddr ip) (list e 1) binds ctx k)))))
               ((equal? tag 'NV)
                ; голова-переменная: F_[...] — голова выражения связывается с ?F
                (and (pair? e)
@@ -321,18 +325,38 @@
                  ((and (ac-node-optional? y) (ac-recip-pow-ip? x)) (list (nth (cddr x) 0) (cadr y)))
                  (else #f))))
         (else #f)))
+; RUBI.FF.7: сведение обратной степени с НЕ-степенью включаем только для тригонометрических оснований
+; (sin/cos/tan — обратные к csc/sec/cot) И только когда выражение — сам тригонометрический узел
+; (`sin u`, `cos u`, `tan u`): у исходника повод ровно такой (`(d*Csc[u])^n` при n = -1 есть d*Sin[u]).
+; Произведения и суммы (например (a+b*Cos[u])^-2*Cos[u]^(5/2)) не трогаем: RUBI.FF.9 — на них
+; вырождение открывало правила 4.5.x и путь уходил в перебор (t_4_2_2_1/580 перестала браться
+; за 20 с; до правки — 19 с и ответ с EllipticPi).
+(define (ac-recip-trig-base? ip)
+  (cond ((and (equal? (car ip) 'N) (member? (cadr ip) '(sin cos tan))) #t)
+        ((equal? (car ip) 'A) (any? ac-recip-trig-base? (caddr ip)))
+        (else #f)))
+(define (ac-recip-trig-expr? e)
+  (and (pair? e) (member? (car e) '(sin cos tan))))
+
 (define (ac-mt-recip-pow ip e binds ctx k)
-  (and (equal? (cadr ip) '^) (= (length (cddr ip)) 2) (= (length e) 3) (equal? (car e) '^)
+  ; RUBI.FF.7: выражение может быть НЕ степенью: голое T — это T^1, образец (^ (^ B -1) ?n) сопоставляется с ним
+  ; при n = -1 (в исходнике Rubi `(d*Csc[u])^n` при n = -1 — это d*Sin[u]; так приходят подзадачи
+  ; (a+b/sin)^p*sin^k правил 4.5.1.2/4.5.7). Зеркало FF.6: там вырождалась степень степени при n = 1,
+  ; здесь — обратная степень при m = 1. Точность сохраняется: (1/B)^(-1) = B тождественно.
+  (and (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
        (let ((rb (ac-recip-base (nth (cddr ip) 0))))
          (and rb
-              (let* ((m (caddr e))
+              (let* ((epow (and (pair? e) (equal? (car e) '^) (= (length e) 3)))
+                     (eb (if epow (cadr e) e))
+                     (m (if epow (caddr e) 1))
                      (neg (cond ((number? m) (- 0 m))
                                 ((and (pair? m) (equal? (car m) '*) (= (length m) 3) (equal? (cadr m) -1)) (caddr m))
                                 (else (list '* -1 m)))))
-                (ac-mt (car rb) (cadr e) binds ctx
-                       (lambda (b)
-                         (let ((kk (lambda (b2) (ac-mt (nth (cddr ip) 1) neg b2 ctx k))))
-                           (if (cadr rb) (ac-bind (cadr rb) 1 b kk) (kk b))))))))))
+                (and (or epow (and (ac-recip-trig-base? (car rb)) (ac-recip-trig-expr? e)))
+                 (ac-mt (car rb) eb binds ctx
+                        (lambda (b)
+                          (let ((kk (lambda (b2) (ac-mt (nth (cddr ip) 1) neg b2 ctx k))))
+                            (if (cadr rb) (ac-bind (cadr rb) 1 b kk) (kk b)))))))))))
 
 (define (ac-mt-seq ips es binds ctx k)
   (if (null? ips)

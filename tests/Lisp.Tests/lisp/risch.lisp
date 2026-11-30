@@ -862,8 +862,10 @@
   (assert-equal (integrate '(atan x) 'x) '(+ (* x (atan x)) (* -1/2 (log (+ 1 (^ x 2)))))))
 
 (deftest "риш/atan: журнал — уровень atan виден в шаге risch-tower; integrate eˣ·atan x — частичный ответ (21k.7b) с условием risch-nonelementary на остатке"
+  ; после слияния rubi/trig + INT.HEUR.2 каскад идёт дальше риша: Rubi берёт ∫atan eˣ через Li₂ — ответ проверяется численно
   (let ((r (capture-step-log (lambda () (integrate '(atan (exp x)) 'x)) 'full)))
-    (assert-equal (step-rules (cadr r)) '(integration risch risch-tower risch-hermite risch-lrt risch-exp-part risch-poly risch-check risch-nonelementary)))
+    (assert-equal (take (step-rules (cadr r)) 9) '(integration risch risch-tower risch-hermite risch-lrt risch-exp-part risch-poly risch-check risch-nonelementary))
+    (assert-true (or (contains-sym? (car r) 'integrate) (int-check (car r) '(atan (exp x)) 'x))))
   (conditions-clear)
   ; до 21k.7b — невычисленная форма целиком; затем eˣ·atan x − ∫eˣ/(1 + x²) (RDE Dy + y = atan x: частичное y = atan x).
   ; RUBI.CASE.2.6/2.7: Rubi раскладывает 1/(1 + x²) по корням и берёт остаток через Γ(0, ±i − x) — полный ответ допустим, если верен
@@ -1384,8 +1386,10 @@
   (assert-true (rt-unknown? '(sin (sin x))))
   (assert-true (rt-unknown? '(+ (sin x) (sin (^ x 2)))))
   (assert-true (rt-unknown? '(exp (tan x))))
-  ; log(cos x): башня теперь строится (log выше tan разрешён в R2.4), но интеграл не берётся
-  (assert-true (let ((A (integrate '(log (cos x)) 'x))) (and (pair? A) (equal? (car A) 'integrate))))
+  ; log(cos x): башня строится (log выше tan разрешён в R2.4), риш не берёт; после слияния rubi/trig + INT.HEUR.2
+  ; каскад может дать ответ через Li₂(−e^{2ix}) — тогда он обязан пройти численную проверку
+  (assert-true (let ((A (integrate '(log (cos x)) 'x)))
+                 (or (and (pair? A) (equal? (car A) 'integrate)) (int-check A '(log (cos x)) 'x))))
   (assert-true (rt-unknown? '(+ (atan x) (tan x))))
   ; от x не зависит — константа, башня пустая
   (assert-equal (car (rt-build '(+ (sin 1) (tan 2)))) '(x)))
