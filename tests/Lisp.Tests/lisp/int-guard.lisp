@@ -64,6 +64,13 @@
          (F (math-eval (string-append "integrate(" s ", x)"))))
     (if (ig-not-integral? F) (assert-true (int-check F (math-eval s) 'x)) #t)))
 
+(deftest "int-guard/8: int-check — верный ответ с огромной константой e^(2·e^10) принимается, подделки — нет"
+  ; INT.CHECK.CONST: в точках проверки константа переполняется; запасной путь — константы-атомы без x как параметры
+  (let ((f (math-eval "(-18*x-54)*exp(exp(10))^2/x^7/exp(x+exp(2))^2")))
+    (assert-true (int-check '(* 9 (^ x -6) (exp (+ (* -2 x) (* -2 (exp 2)) (* 2 (exp 10))))) f 'x))
+    (assert-true (not (int-check '(* 8 (^ x -6) (exp (+ (* -2 x) (* -2 (exp 2)) (* 2 (exp 10))))) f 'x)))
+    (assert-true (not (int-check '(* 9 (^ x -6) (exp (+ (* -2 x) (* -2 (exp 2)) (* 2 (exp 10)) 1))) f 'x)))))
+
 (deftest "int-guard/6: iv-exp — большой показатель отвергается ошибкой, средний считается с округлением"
   (assert-true (try (begin (iv-exp (iv 1000000 1000000)) #f) (lambda (e) #t)))
   (let ((X (iv-exp (iv 2000 2000))))
