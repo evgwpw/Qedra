@@ -414,6 +414,15 @@ let private asinKahan (z: Complex) : Complex =
 let private acosKahan (z: Complex) : Complex =
     if z.Imaginary = 0.0 && abs z.Real > 1.0 then cN (Math.PI / 2.0) - asinKahan z else Complex.Acos z
 
+// EVALNUM.NEGZERO: atanh на разрезе (вещественный |x| > 1) = ½[ln(1+x) − ln(1−x)] с мнимой частью аргумента +0:
+// x > 1 → ½ln|(1+x)/(1−x)| − iπ/2, x < −1 → … + iπ/2 (e^atanh x = √(1+x)/√(1−x), как в правилах интегрирования).
+// Знак не зависит от −0.0, возникающего внутри деления Complex. Это соглашение (формула ½[ln(1+x) − ln(1−x)] на разрезе):
+// главное значение стандарта C и большинства систем даёт здесь +iπ/2; на вещественной прямой (|x| < 1) разницы нет.
+let private atanhC (z: Complex) : Complex =
+    if z.Imaginary = 0.0 && abs z.Real > 1.0 then
+        Complex(0.5 * Math.Log (abs ((1.0 + z.Real) / (1.0 - z.Real))), (if z.Real > 0.0 then -Math.PI / 2.0 else Math.PI / 2.0))
+    else cN 0.5 * Complex.Log ((Complex.One + z) / (Complex.One - z))
+
 // результат гиперболической функции: нерегулярный (полюс, ±∞) — не число
 let private hypFin (z: Complex) : Complex option =
     if Double.IsFinite z.Real && Double.IsFinite z.Imaginary then Some z else None
@@ -932,7 +941,13 @@ let rec appellF1C (a: Complex) (b1: Complex) (b2: Complex) (c: Complex) (x: Comp
     elif a.Imaginary = 0.0 && c.Imaginary = 0.0 && a.Real > 0.0 && c.Real > a.Real then quad ()
     else None
 
+// EVALNUM.NEGZERO: деление/унарный минус комплексного (x, +0) дают мнимую часть −0.0, и log/дробная степень/atanh берут
+// сопряжённую ветвь (log(2/(−1.6)) = ln|z| − iπ при log(−1.25) = ln|z| + iπ). Вещественный результат — мнимая часть +0:
+// нормализуем один раз на каждом узле дерева (главная ветвь вещественного числа).
 let rec numEvalEnv (env: Map<string, Complex>) (v: LispValue) : Complex option =
+    numEvalEnvRaw env v |> Option.map (fun z -> if z.Imaginary = 0.0 && Double.IsNegative z.Imaginary then Complex(z.Real, 0.0) else z)
+
+and numEvalEnvRaw (env: Map<string, Complex>) (v: LispValue) : Complex option =
     let numEval = numEvalEnv env
     match v with
     | LispInteger n -> Some (Complex(double n, 0.0))
@@ -1017,7 +1032,7 @@ let rec numEvalEnv (env: Map<string, Complex>) (v: LispValue) : Complex option =
             // (Complex не имеет Asinh/Acosh/Atanh — те же формулы, что для asinh/acosh/atanh выше, от 1/z)
             | "acoth", [z] ->
                 let w = Complex.One / z
-                hypFin (cN 0.5 * Complex.Log ((Complex.One + w) / (Complex.One - w)))
+                hypFin (atanhC w)
             | "asech", [z] ->
                 let w = Complex.One / z
                 hypFin (Complex.Log (w + Complex.Sqrt (w + Complex.One) * Complex.Sqrt (w - Complex.One)))
@@ -1033,18 +1048,31 @@ let rec numEvalEnv (env: Map<string, Complex>) (v: LispValue) : Complex option =
             | "csch", [z] -> hypFin (Complex.One / Complex.Sinh z)
             | "asinh", [z] -> Some (if z.Imaginary = 0.0 then Complex(Math.Asinh z.Real, 0.0) else Complex.Log (z + Complex.Sqrt (z * z + Complex.One)))
             | "acosh", [z] -> hypFin (if z.Imaginary = 0.0 && z.Real >= 1.0 then Complex(Math.Acosh z.Real, 0.0) else Complex.Log (z + Complex.Sqrt (z + Complex.One) * Complex.Sqrt (z - Complex.One)))
-            | "atanh", [z] -> hypFin (if z.Imaginary = 0.0 && abs z.Real < 1.0 then Complex(Math.Atanh z.Real, 0.0) else cN 0.5 * Complex.Log ((Complex.One + z) / (Complex.One - z)))
+            | "atanh", [z] -> hypFin (if z.Imaginary = 0.0 && abs z.Real < 1.0 then Complex(Math.Atanh z.Real, 0.0) else atanhC z)
             // A3′.3: эллиптические интегралы Лежандра (комплексные аргументы — для кубики x³+1)
+            // EVALNUM.NEGZERO: формула Карлсона верна лишь при |Re φ| ≤ π/2; сводим φ = φ₀ + n·π,
+            // F(φ) = F(φ₀) + 2n·K, E(φ) = E(φ₀) + 2n·E(k) (K, E — полные)
             | "elliptic-f", [phi; k] ->
-                let s = Complex.Sin phi
-                let c = Complex.Cos phi
-                Some (s * carlsonRfC (c * c) (Complex.One - k * k * s * s) Complex.One)
+                let n = Math.Round (phi.Real / Math.PI)
+                let phi0 = phi - cN (n * Math.PI)
+                let s = Complex.Sin phi0
+                let c = Complex.Cos phi0
+                let f0 = s * carlsonRfC (c * c) (Complex.One - k * k * s * s) Complex.One
+                if n = 0.0 then Some f0
+                else Some (f0 + cN (2.0 * n) * carlsonRfC Complex.Zero (Complex.One - k * k) Complex.One)
             | "elliptic-e", [phi; k] ->
-                let s = Complex.Sin phi
-                let c = Complex.Cos phi
+                let n = Math.Round (phi.Real / Math.PI)
+                let phi0 = phi - cN (n * Math.PI)
+                let s = Complex.Sin phi0
+                let c = Complex.Cos phi0
                 let m = k * k
-                Some (s * carlsonRfC (c * c) (Complex.One - m * s * s) Complex.One
-                      - (m / cN 3.0) * s * s * s * carlsonRdC (c * c) (Complex.One - m * s * s) Complex.One)
+                let e0 = s * carlsonRfC (c * c) (Complex.One - m * s * s) Complex.One
+                         - (m / cN 3.0) * s * s * s * carlsonRdC (c * c) (Complex.One - m * s * s) Complex.One
+                if n = 0.0 then Some e0
+                else
+                    let ec = carlsonRfC Complex.Zero (Complex.One - m) Complex.One
+                             - (m / cN 3.0) * carlsonRdC Complex.Zero (Complex.One - m) Complex.One
+                    Some (e0 + cN (2.0 * n) * ec)
             | "elliptic-pi", [n; phi; k] ->
                 if n.Imaginary = 0.0 && phi.Imaginary = 0.0 && k.Imaginary = 0.0 then
                     Some (Complex(ellipticPiNum n.Real phi.Real k.Real, 0.0))

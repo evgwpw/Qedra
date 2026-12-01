@@ -43,7 +43,9 @@
                 ((and (member? h '(Ei exp_integral_ei)) (= (length args) 1) (contains-sym? u '%i))
                  (list '* -1 (list 'gamma 0 (list '* -1 u))))
                 ((equal? h 'asinh) (list 'log (list '+ u (list '^ (list '+ (list '^ u 2) 1) 1/2))))
-                ((equal? h 'atanh) (list '* 1/2 (list 'log (list '* (list '+ 1 u) (list '^ (list '+ 1 (list '* -1 u)) -1)))))
+                ; EVALNUM.NEGZERO: ½[ln(1+u) − ln(1−u)], а не ½ln((1+u)/(1−u)): при |u| > 1 (разрез) знак мнимой части
+                ; тот же, что у eval-num atanh и у e^atanh u = √(1+u)/√(1−u) (правила интегрирования); у log дроби он другой
+                ((equal? h 'atanh) (list '* 1/2 (list '+ (list 'log (list '+ 1 u)) (list '* -1 (list 'log (list '+ 1 (list '* -1 u)))))))
                 (else (cons h args)))))
       e))
 
