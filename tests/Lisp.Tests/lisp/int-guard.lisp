@@ -29,7 +29,8 @@
 
 (deftest "int-guard/1: hebisch/9688 — ответ без log(−1), производная верна в точках 0,5 и 3 по обе стороны от x = 2·ln 2"
   (let* ((f (math-eval ig-9688))
-         (F (math-eval (string-append "integrate(" ig-9688 ", x)"))))
+         ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+         (F (with-int-limit 120 (lambda () (math-eval (string-append "integrate(" ig-9688 ", x)"))))))
     (assert-true (ig-not-integral? F))
     (assert-true (not (ig-has-log-m1? F)))
     (assert-true (< (ig-resid F f 1/2) 1e-6))

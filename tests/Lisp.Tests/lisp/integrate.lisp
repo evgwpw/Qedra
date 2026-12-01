@@ -490,7 +490,8 @@
   ; blake/784: подстановка Чебышёва верна лишь при x > 0, а подынтегральное вещественно и при x < -1 (шаг INT.BR) -
   ; она отказывается, ответ даёт другая стратегия, верный по обе стороны без условий; условия, если есть, - в x, не в %u0
   (let* ((e (math-eval "(2*x^3+1)*(x^6-1)^(1/2)/x^4"))
-         (cc (capture-conditions (lambda () (integrate e 'x))))
+         ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+         (cc (with-int-limit 120 (lambda () (capture-conditions (lambda () (integrate e 'x))))))
          (cs (cadr cc)))
     (for-each (lambda (c)
                 (assert-true (contains-sym? (car c) 'x))

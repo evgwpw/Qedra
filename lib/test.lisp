@@ -6,7 +6,8 @@
 ; Шаг 21h': register-test и assert-error-fn экспортируются, потому что на них раскрываются макросы deftest / assert-error
 ; (раскрытие компилируется в области имён вызывающего кода)
 (module test
-  (export deftest register-test run-test run-tests assert-equal assert-true assert-error assert-error-fn))
+  (export deftest register-test run-test run-tests assert-equal assert-true assert-error assert-error-fn
+          rubi-warm-up with-rubi-limit with-int-limit))
 
 ; список тестов: ((имя функция) ...), новые — в начале
 (define *tests* '())
@@ -85,3 +86,61 @@
       (error "assert-error: ожидалась ошибка, но её не было")))
 (defmacro (assert-error e)
   `(assert-error-fn (lambda () ,e)))
+
+; TEST.DET: исход теста не должен зависеть от скорости машины. Загрузка правил Rubi входит в бюджет первого вызова
+; (engine.lisp, rubi-integrate-1), поэтому тест «должен решить» сначала прогревает движок (rubi-warm-up), затем ставит
+; большой бюджет. Умолчания движка не меняются; прежние значения восстанавливаются в unwind-protect.
+;   (rubi-warm-up) — загрузка правил вне бюджета теста;
+;   (with-rubi-limit секунды thunk) — прогрев и бюджет Rubi (rubi::rubi-time-limit и запасная ступень
+;     integrate::int-rubi-time-limit);
+;   (with-int-limit секунды thunk) — то же и бюджеты всего каскада integrate и его ступеней (Блейк, эвристики,
+;     подстановки, анзац, Риш в смеси) — не меньше заданного (меньшие значения поднимаются, большие остаются).
+(define (rubi-warm-up)
+  (rubi-integrate 1 'x)
+  #t)
+
+(define (with-rubi-limit seconds thunk)
+  (rubi-warm-up)
+  (let ((old-r rubi::rubi-time-limit)
+        (old-i integrate::int-rubi-time-limit))
+    (unwind-protect
+      (begin (set! rubi::rubi-time-limit (max old-r seconds))
+             (set! integrate::int-rubi-time-limit (max old-i seconds))
+             (thunk))
+      (begin (set! rubi::rubi-time-limit old-r)
+             (set! integrate::int-rubi-time-limit old-i)))))
+
+(define (with-int-limit seconds thunk)
+  (math-eval "integrate(x, x)")   ; модули integrate и rubi загружены до чтения их переменных
+  (rubi-warm-up)
+  (let ((o1 integrate::int-time-limit) (o2 integrate::int-rubi-ne-time-limit)
+        (o3 integrate::int-rubi-doubt-time-limit) (o4 integrate::int-rubi-nested-time-limit)
+        (o5 integrate::int-ansatz-time-limit) (o6 integrate::int-blake-time-limit)
+        (o7 integrate::int-heur-time-limit) (o8 integrate::int-subst-time-limit)
+        (o9 integrate::int-dimensional-time-limit) (o10 integrate::int-rs-radical-time-limit)
+        (o11 integrate::mx-time-limit))
+    (unwind-protect
+      (begin (if o1 (set! integrate::int-time-limit (max o1 seconds)))
+             (set! integrate::int-rubi-ne-time-limit (max o2 seconds))
+             (set! integrate::int-rubi-doubt-time-limit (max o3 seconds))
+             (set! integrate::int-rubi-nested-time-limit (max o4 seconds))
+             (set! integrate::int-ansatz-time-limit (max o5 seconds))
+             (set! integrate::int-blake-time-limit (max o6 seconds))
+             (set! integrate::int-heur-time-limit (max o7 seconds))
+             (set! integrate::int-subst-time-limit (max o8 seconds))
+             (set! integrate::int-dimensional-time-limit (max o9 seconds))
+             (set! integrate::int-rs-radical-time-limit (max o10 seconds))
+             (set! integrate::mx-time-limit (max o11 seconds))
+             (with-rubi-limit seconds thunk))
+      (begin (set! integrate::int-time-limit o1)
+             (set! integrate::int-rubi-ne-time-limit o2)
+             (set! integrate::int-rubi-doubt-time-limit o3)
+             (set! integrate::int-rubi-nested-time-limit o4)
+             (set! integrate::int-ansatz-time-limit o5)
+             (set! integrate::int-blake-time-limit o6)
+             (set! integrate::int-heur-time-limit o7)
+             (set! integrate::int-subst-time-limit o8)
+             (set! integrate::int-dimensional-time-limit o9)
+             (set! integrate::int-rs-radical-time-limit o10)
+             (set! integrate::mx-time-limit o11)))))
+

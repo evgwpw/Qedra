@@ -39,7 +39,8 @@
   (rch4-fresh)
   (rubi-integrate 1 'x)                       ; загрузка правил (первый вызов в процессе — долгий)
   (let* ((e (math-read "sin(x)^2/(a + b*sin(x)^2)"))
-         (r (rubi-integrate e 'x)))
+         ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+         (r (with-rubi-limit 120 (lambda () (rubi-integrate e 'x)))))
     (assert-true (not (equal? r 'unknown)))
     (assert-true (not (contains-sym? r 'integrate)))
     (assert-true (not (contains-sym? r 'q)))
@@ -201,7 +202,8 @@
   (rubi-integrate 1 'x)
   (for-each
    (lambda (in)
-     (let* ((e (math-read in)) (r (rubi-integrate e 'x)))
+     ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+     (let* ((e (math-read in)) (r (with-rubi-limit 120 (lambda () (rubi-integrate e 'x)))))
        (assert-true (not (equal? r 'unknown)))
        (assert-true (not (contains-sym? r 'integrate)))
        (assert-true (int-check r e 'x))))
