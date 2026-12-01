@@ -269,6 +269,7 @@ step-title steps-call with-step
 
 [test — Lisp-тесты; lisp-only] каркас Lisp-тестов; в языке примеры проверяет DocExamples
 assert-equal assert-error assert-error-fn assert-true register-test run-test run-tests
+rubi-warm-up with-rubi-limit with-int-limit
 
 [mathlang — входной язык; lisp-only] механика Lisp: в языке это оператор, синтаксис или значение другого типа
 load-math math-eval math-eval-tree math-reset
