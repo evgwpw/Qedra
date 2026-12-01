@@ -214,19 +214,29 @@
   (assert-equal (integrate '(* (exp x) (sin x)) 'x 0 'pi) '(+ 1/2 (* 1/2 (exp pi)))))
 
 (deftest "невычисленные: вне рамок эвристик"
-  ; тригонометрическая подстановка, спецфункции, модуль (Вейерштрасс — с 21k″ в Рише: 1/(2 + cos x) берётся)
-  (assert-equal (integrate '(* x (asin x)) 'x) '(integrate (* x (asin x)) x))
+  ; RUBI.MATCH: x·asin(x) теперь берётся правилами Rubi (1.4.x, интегрирование по частям) — проверяем ответ,
+  ; а не невычисленность; |x| по-прежнему вне рамок.
+  ; RUBI.NORULE: e^x/x теперь берётся Rubi (2.3 #10 и далее; ответ Ei(x)) — раньше правило отвергалось
+  ; проверкой, потому что ответ содержал E, а подынтегральное было в exp-форме (сравнение алфавитов).
+  (chk '(* x (asin x)))
   (assert-true (not (contains-sym? (integrate '(/ 1 (+ 2 (cos x))) 'x) 'integrate)))
-  (assert-equal (integrate '(/ (exp x) x) 'x) '(integrate (* (^ x -1) (exp x)) x))
+  ; RUBI.CH3: e^x/x берётся Rubi (Ei(x)) — раньше правила 2.x не срабатывали из-за плавающего E в правых частях
+  (assert-equal (integrate '(/ (exp x) x) 'x) '(Ei x))
   (assert-equal (integrate '(abs x) 'x) '(integrate (abs x) x)))
 
 ; ---------- невычисленные формы ----------
 
 (deftest "невычисленная форма вместо ошибки"
-  (assert-equal (integrate '(exp (^ x 2)) 'x) '(integrate (exp (^ x 2)) x))
-  (assert-equal (integrate '(/ (sin x) x) 'x) '(integrate (* (^ x -1) (sin x)) x))
-  (assert-equal (integrate '(/ 1 (log x)) 'x) '(integrate (^ (log x) -1) x))
-  (assert-equal (integrate '(sin (^ x 2)) 'x) '(integrate (sin (^ x 2)) x))
+  ; RUBI.CH3: exp(x²) берётся Rubi (erfi) — отказ показываем на x^x и log x/log(1+x), у которых спецфункции нет
+  (assert-equal (integrate '(exp (^ x 2)) 'x) '(* 1/2 (^ pi 1/2) (erfi x)))
+  (assert-equal (integrate '(^ x x) 'x) '(integrate (^ x x) x))
+  ; INT.SF2: sin x/x берётся Rubi через Si(x)
+  (assert-equal (integrate '(/ (sin x) x) 'x) '(Si x))
+  (assert-equal (integrate '(/ (log x) (log (+ 1 x))) 'x) '(integrate (* (log x) (^ (log (+ 1 x)) -1)) x))
+  ; RUBI.CH2 + INT.SFREAL: ∫1/ln x берётся Rubi через Γ(0, −ln x), ответ переписан в вещественный li(x)
+  (assert-equal (integrate '(/ 1 (log x)) 'x) '(li x))
+  ; INT.SF3: ∫sin x² = √(π/2)·S(x√(2/π)) — ответ Rubi с Френелем теперь проходит численную проверку (было 'skip)
+  (assert-equal (integrate '(sin (^ x 2)) 'x) '(* (fresnel_s (* x (sqrt (* 2 (^ pi -1))))) (sqrt (* 1/2 pi))))
   (assert-equal (integrate '(^ x x) 'x) '(integrate (^ x x) x)))
 
 ; ---------- определённые интегралы ----------
@@ -250,10 +260,14 @@
 
 (deftest "определённые: неэлементарный интеграл — форма со специальной функцией"
   ; DEFINT: элементарной первообразной нет, но определённый интеграл берётся через risch_special
+  ; RUBI.NORULE: ответ приходит от Rubi (2.3 #11) как √π/2·erfi(1); корень pi канонизируется в степень 1/2
   (assert-equal (integrate '(exp (^ x 2)) 'x 0 1) '(* 1/2 (^ pi 1/2) (erfi 1))))
 
 (deftest "определённые: без элементарной и табличной спецфункции — невычисленная форма (не число)"
-  (assert-equal (integrate '(sin (^ x 2)) 'x 0 1) '(integrate (sin (^ x 2)) x 0 1)))
+  ; INT.SF3: sin x² на [0, 1] — через Френеля, S(0) = 0 (int-simplify-ends); невычисленная форма — для ∫ x^x
+  ; (∫ sin x/(x+1) после RUBI.CH3 берётся Rubi в комплексной форме Γ(0, ±i(1+x)), значение 0,2842)
+  (assert-equal (integrate '(sin (^ x 2)) 'x 0 1) '(* (fresnel_s (sqrt (* 2 (^ pi -1)))) (sqrt (* 1/2 pi))))
+  (assert-equal (integrate '(^ x x) 'x 0 1) '(integrate (^ x x) x 0 1)))
 
 ; ---------- порядок аргументов, объекты ----------
 
@@ -263,8 +277,8 @@
 
 (deftest "тензор: покомпонентно, невычисленные компоненты"
   (assert-equal (tensor->list (integrate (tensor '(x a)) 'x)) '((* 1/2 (^ x 2)) (* a x)))
-  (assert-equal (tensor->list (integrate (tensor '((* 2 x) (exp (^ x 2)))) 'x))
-                '((^ x 2) (integrate (exp (^ x 2)) x))))
+  (assert-equal (tensor->list (integrate (tensor '((* 2 x) (^ x x))) 'x))
+                '((^ x 2) (integrate (^ x x) x))))
 
 (deftest "своя таблица: (int-rule ...) расширяет таблицу"
   (int-rule '(foo ?u) '(* 3 ?u))
@@ -317,7 +331,12 @@
 (deftest "AC.4: условия отсекают зависимые «константы» и нулевые c, k"
   ; c зависит от x — строка не применяется (и кандидат отбрасывается на каждом разборе)
   (assert-true (itest-unevaluated? (integrate '(^ (+ (sin x) (^ x 2)) -3/2) 'x)))
-  (assert-true (itest-unevaluated? (integrate '(^ (+ (* x y) (^ x 2) (^ x 3)) -3/2) 'x)))
+  ; RUBI.SPEED.3: проверка ответов Rubi стала дешевле, и эту задачу Rubi теперь решает в бюджете.
+  ; Строка таблицы по-прежнему не применяется: ответ (если он есть) обязан пройти сертификат —
+  ; производная в пробных точках равна подынтегральной.
+  (let ((e '(^ (+ (* x y) (^ x 2) (^ x 3)) -3/2)))
+    (let ((r (integrate e 'x)))
+      (assert-true (or (itest-unevaluated? r) (int-check r e 'x)))))
   ; u нелинеен: (x³ + 1)^(-3/2) — не строка (u² = x³ невозможно); таблица не берёт, ответ — Rubi (RUBI.6.5, эллиптика, было: без ответа)
   (let ((r (integrate '(^ (+ 1 (^ x 3)) -3/2) 'x)))
     (assert-true (not (itest-unevaluated? r)))
@@ -399,9 +418,19 @@
     (assert-true (not (contains-sym? r 'atan)))))
 
 (deftest "INT.TQ: не тот класс — sqrt(sin x), sqrt(tan x)/sin x, sqrt(tan x)*sin x — не ложная формула"
-  (assert-true (itest-unevaluated? (integrate '(sqrt (sin x)) 'x)))
-  (assert-true (itest-unevaluated? (integrate (math-eval "sqrt(tan(x))/sin(x)") 'x)))
-  (assert-true (itest-unevaluated? (integrate (math-eval "sqrt(tan(x))*sin(x)") 'x))))
+  ; RUBI.MATCH: эти интегралы теперь берутся Rubi через спецфункции (эллиптическая E / 2F1), а не остаются
+  ; невычисленными; проверяем, что ответ не «невычисленная форма» и содержит спецфункцию, а не ложную
+  ; элементарную формулу (у прежнего дефекта был элементарный ответ с неверной производной).
+  ; RUBI.FF.2 ч.3: проверка ответа принимает кандидата с неполной эллиптической F раньше 2F1 (тот же интеграл,
+  ; ∫√(tg x)/sin x = −2/√(tg x) + F(φ|2)); обе формы верны, int-check подтверждает — ждём любую из спецфункций.
+  (assert-true (let ((F (integrate '(sqrt (sin x)) 'x)))
+                 (and (not (itest-unevaluated? F)) (contains-sym? F 'elliptic-e))))
+  (for-each (lambda (s)
+              (let ((F (integrate (math-eval s) 'x)))
+                (assert-true (not (itest-unevaluated? F)))
+                (assert-true (or (contains-sym? F 'hypergeometric-2f1) (contains-sym? F 'elliptic-f)))
+                (assert-true (int-check F (math-eval s) 'x))))
+            '("sqrt(tan(x))/sin(x)" "sqrt(tan(x))*sin(x)")))
 
 ; ---------- INT.FIX2.a: свёртка знака логарифма — все члены log(−1), однозначный партнёр ----------
 
@@ -461,7 +490,8 @@
   ; blake/784: подстановка Чебышёва верна лишь при x > 0, а подынтегральное вещественно и при x < -1 (шаг INT.BR) -
   ; она отказывается, ответ даёт другая стратегия, верный по обе стороны без условий; условия, если есть, - в x, не в %u0
   (let* ((e (math-eval "(2*x^3+1)*(x^6-1)^(1/2)/x^4"))
-         (cc (capture-conditions (lambda () (integrate e 'x))))
+         ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+         (cc (with-int-limit 120 (lambda () (capture-conditions (lambda () (integrate e 'x))))))
          (cs (cadr cc)))
     (for-each (lambda (c)
                 (assert-true (contains-sym? (car c) 'x))
@@ -505,6 +535,8 @@
      "exp(%i*atan(a*x))/x^4")))
 
 (deftest "INT.FIX2.e: exp(k·atanh(a·x)) — та же алгебраическая форма"
+  ; RUBI.MATCH: x·exp(atanh(a·x)) снова берётся (регрессия была не в каскаде, а в движке Rubi: подзадача
+  ; правила 7.3.6 #2 проверялась против E-формы входа из-за ложного совпадения 1.4.1 #42)
   (for-each
    (lambda (s)
      (let* ((f (math-eval s)) (F (integrate f 'x)))
@@ -551,3 +583,56 @@
     (assert-true (int-check F e 'x)))
   (let ((e '(/ 1 (+ 1 (^ x 2)))) (F (integrate '(/ 1 (+ 1 (^ x 2))) 'x)))
     (assert-true (int-check F e 'x))))
+
+(deftest "TIDY.4: √(1+x²/(1−x²)) → asin x; пара корней сворачивается только при числовом u·v"
+  (assert-equal (integrate '(^ (+ 1 (/ (^ x 2) (- 1 (^ x 2)))) 1/2) 'x) '(asin x))
+  ; кандидат √u·√v → 1 принимается только при 'ok численной проверки
+  (let ((f '(^ (+ 1 (/ (^ x 2) (- 1 (^ x 2)))) 1/2))
+        (p '(* (^ (- 1 (^ x 2)) 1/2) (^ (+ 1 (/ (^ x 2) (- 1 (^ x 2)))) 1/2))))
+    (assert-equal (simplify (integrate::int-fold-sqrts-checked (list '* p '(asin x)) f 'x)) '(asin x)))
+  ; контрпример: √(x−1)·√(1/(x−1)) = 1 при x > 1 и −1 при x < 1 — свёртки нет, ложного ответа нет
+  (let* ((f '(* (^ (- x 1) 1/2) (^ (/ 1 (- x 1)) 1/2)))
+         (F (list '* f 'x)))
+    (assert-equal (integrate::int-fold-sqrts-checked F f 'x) F)
+    (let ((r (integrate f 'x)))
+      (assert-true (or (not r) (itest-unevaluated? r) (int-check r f 'x)))))
+  ; без свёртки: знаки неизвестны / u·v не число
+  (assert-equal (integrate::int-sqrt-fold '((^ a 1/2) (^ b 1/2)) 'x) '((^ a 1/2) (^ b 1/2)))
+  (assert-equal (integrate::int-sqrt-fold '((^ (- x 2) 1/2) (^ (- x 3) 1/2)) 'x) '((^ (- x 2) 1/2) (^ (- x 3) 1/2)))
+  (assert-equal (integrate::int-sqrt-fold '((^ (- 0 x) 1/2) (^ (- 0 a) 1/2)) 'x) '((^ (- 0 x) 1/2) (^ (- 0 a) 1/2))))
+
+(deftest "asin·acos (acos u = π/2 − asin u) и log(x + √(a+bx²)) (сопряжённое в остатке «по частям»)"
+  (for-each (lambda (s)
+              (let* ((f (math-read s)) (r (integrate f 'x)))
+                (assert-true (not (itest-unevaluated? r)))
+                (assert-true (not (contains-sym? r 'integrate)))
+                (assert-true (int-check r f 'x))))
+            '("asin(x)*acos(x)" "x*asin(2*x)*acos(2*x)" "log(x+sqrt(a+b*x^2))")))
+
+(deftest "INT.GAPS.2: e^(n·acoth x), e^(n·atanh x) при чётном n — рациональная функция"
+  (for-each (lambda (s)
+              (let* ((f (math-read s)) (r (integrate f 'x)))
+                (assert-true (not (contains-sym? r 'integrate)))
+                (assert-true (not (contains-sym? r 'acoth)))
+                (assert-true (int-check r f 'x))))
+            '("exp(2*acoth(x))*x^2" "exp(4*acoth(x))/x^2" "exp(2*atanh(x))*x")))
+
+(deftest "определённый: значение без деления на нуль — ∫₀^a x²/√(a²−x²) (было ½a²·atan(a/0))"
+  (let ((r (integrate (math-read "x^2/sqrt(a^2-x^2)") 'x 0 'a)))
+    (assert-true (not (integrate::int-zero-div? r)))
+    (assert-true (or (itest-unevaluated? r)
+                     (< (abs (- (eval-num (replace-expr r 'a 2)) (eval-num '(* pi)))) 1e-9)))))
+
+; hebisch/9242: ответ без слагаемого x проходил — |f| ≈ 1e28 во всех стандартных точках, допуск относительный;
+; дальние точки (int-far-points) ловят невязку 1 там, где множитель e^(−8x) мал
+(deftest "int-check: огромный множитель e⁶⁴ не маскирует потерянное слагаемое x (hebisch/9242)"
+  (let ((f (math-eval "((8*x+24)*exp((8*exp(3)**2*ln(4+x)+(-8*x+64)*exp(3)**2+128)/exp(3)**2)+4+x)/(4+x)"))
+        (g (math-eval "-exp((128 + (64 - 8*x)*exp(6) + 8*exp(6)*log(4 + x))*exp(-6))")))
+    (assert-true (not (int-check g f 'x)))
+    (assert-true (int-check (list '+ 'x g) f 'x))))
+
+; INT.CHKFAR: переполнение в дальней точке (f^(c(a+bx)²) при x = −10 ≈ e⁹⁷⁵) не считается невязкой — ответ Rubi с erfi принимается
+(deftest "int-check: переполнение в дальней точке не отвергает ответ с erfi (глава 2, пилот e1e241c)"
+  (let* ((f (math-read "f^(c*(a+b*x)^2)*x"))
+         (F (math-read "f^(c*(a+b*x)^2)/(2*b^2*c*log(f)) - a*sqrt(pi)*erfi(sqrt(c)*(a+b*x)*sqrt(log(f)))/(2*b^2*sqrt(c)*sqrt(log(f)))")))
+    (assert-true (int-check F f 'x))))

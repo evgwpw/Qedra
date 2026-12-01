@@ -45,7 +45,7 @@ let ``22.6: integrate — kind derivative, верно символьно; опр
     let inf = cert s "integrate" [ "expr", el "exp(-x)"; "var", el "x"; "from", el "0"; "to", el "inf" ]
     Assert.Equal("definite", str inf "kind")
     Assert.Equal("true", verified inf)
-    let unk = cert s "integrate" [ "expr", el "x*asin(x)"; "var", el "x" ]   // 21k.5: exp(x^2), 21k″: sin(x)/x — nonelementary; asin вне Риша
+    let unk = cert s "integrate" [ "expr", el "abs(x)"; "var", el "x" ]   // 21k.5: exp(x^2), 21k″: sin(x)/x — nonelementary; |x| вне рамок
     Assert.Equal("skipped", verified unk)
     Assert.Equal("derivative", str unk "kind")
 
@@ -85,30 +85,40 @@ let ``22.6: флаг выключен или не задан — certificate nul
     Assert.Equal(JsonValueKind.Object, (j """{"op":"integrate","code":"x","var":"x","certificate":"true"}""").GetProperty("certificate").ValueKind)
     Assert.Equal("error", (j """{"op":"integrate","code":"x","var":"x","certificate":5}""").GetProperty("status").GetString())
 
-// Шаг 21k.4: алгоритм Риша доказал неэлементарность — status nonelementary, условие risch-nonelementary, сертификат kind nonelementary;
-// частичный ответ — answer с предупреждением; exp-уровень — unknown
+// Шаг 21k.4: Риш доказал неэлементарность — status nonelementary, условие risch-nonelementary, сертификат kind nonelementary;
+// exp-уровень — unknown. RUBI.CH2: 1/ln x теперь решается через Γ(0, −ln x) (ответ проверен), см. ниже.
 [<Fact>]
-let ``21k.4: integrate 1/log x — status nonelementary, note, conditions, сертификат nonelementary; log(log x) — частичный answer`` () =
+let ``21k.4: integrate 1/log x — ответ li(x) без условия-дефекта; log(log x) — частичный answer`` () =
     let s = McpHost.Server()
     let call (kvs: (string * JsonElement) list) = JsonDocument.Parse(ToolResponse.toJson (s.Call("integrate", args kvs))).RootElement
     let r = call [ "expr", el "1/log(x)"; "var", el "x"; "certificate", flag true ]
-    Assert.Equal("nonelementary", r.GetProperty("status").GetString())
-    Assert.Equal("(integrate (^ (log x) -1) x)", r.GetProperty("result").GetString())
-    Assert.Contains("неэлементарен", r.GetProperty("note").GetString())
-    Assert.Equal("(risch-nonelementary (integrate (^ (log x) -1) x))", r.GetProperty("conditions").[0].GetProperty("sexpr").GetString())
+    // RUBI.CH2: 1/ln x = −Γ(0, −ln x) — неполная гамма получила численное значение, ответ Rubi проверяется
+    // (было: «неэлементарен» и невычисленный интеграл, потому что проверять Γ(0, z) было нечем).
+    Assert.Equal("answer", r.GetProperty("status").GetString())
+    // RUBI.UTIL.2: $UseGamma определён (False, как в 2.1 …m:4), поэтому правило 2.1 #3 ожило, и Rubi идёт
+    // путём 3.1.1 #5 → 2.1 #3: ExpIntegralEi[Log[x]] (раньше условие Not[TrueQ[$UseGamma]] падало на
+    // неизвестном символе, 2.1 #3 было мёртвым, и ответ приходил Γ-ветвью −Γ(0, −ln x)).
+    // INT.SFREAL переписывает Ei(ln u) → li(u) (DLMF 6.2.8); после RUBI.UTIL.2 форма ответа стала
+    // вещественной ещё до этой ветки, поэтому тождество применяется безусловно (int-sf-real-final, ветка 2).
+    Assert.Equal("(li x)", r.GetProperty("result").GetString())
     Assert.True(r.GetProperty("ok").GetBoolean())
     let c = r.GetProperty("certificate")
-    Assert.Equal("nonelementary", str c "kind")
-    Assert.Equal("skipped", verified c)
-    Assert.Contains("неэлементарен", (detail c "reason").GetString())
+    Assert.Equal("derivative", str c "kind")
+    Assert.True((verified c) = "true")
+    Assert.Equal("0", (detail c "residual").GetString())
+    // ложного условия-дефекта нет: ответ через спецфункцию, а не «элементарная первообразная»
+    let conds = r.GetProperty("conditions")
+    Assert.True(conds.ValueKind = JsonValueKind.Null || conds.GetArrayLength() = 0)
     let p = call [ "expr", el "log(log(x))"; "var", el "x" ]
     Assert.Equal("answer", p.GetProperty("status").GetString())
     Assert.Contains("integrate", p.GetProperty("result").GetString())
     Assert.Equal(JsonValueKind.Array, p.GetProperty("warnings").ValueKind)
     // 21k.5: exp-уровень — RDE Dy + 2xy = 1 без решения: exp(x²) доказанно неэлементарен
-    let e = call [ "expr", el "exp(x^2)"; "var", el "x" ]
+    // RUBI.CH3: exp(x²) после доказательства берётся Rubi (erfi) — доказанный отказ показываем на exp(eˣ)
+    // RUBI.STUBS: exp(eˣ) берётся Rubi (Ei(eˣ)) — доказанный отказ показываем на x^x
+    let e = call [ "expr", el "x^x"; "var", el "x" ]
     Assert.Equal("nonelementary", e.GetProperty("status").GetString())
-    Assert.Equal("(risch-nonelementary (integrate (exp (^ x 2)) x))", e.GetProperty("conditions").[0].GetProperty("sexpr").GetString())
+    Assert.Equal("(risch-nonelementary (integrate (^ x x) x))", e.GetProperty("conditions").[0].GetProperty("sexpr").GetString())
     // алгебраика вне R3 — по-прежнему «не знаю»; sqrt(log x) — смешанный случай R3.2 (s² = log x, ∫2s²e^{s²}ds) — неэлементарен
     let u = call [ "expr", el "sqrt(x + log(x))"; "var", el "x" ]
     Assert.Equal("unknown", u.GetProperty("status").GetString())
@@ -272,6 +282,46 @@ let ``22.6: --json — certificate у integrate на языке Lisp и форм
     // math-программа и eval: none
     let m = JsonDocument.Parse(AgentApi.handleJsonRequest ses """{"op":"math","code":"1 + 1","certificate":true}""").RootElement
     Assert.Equal("none", str (m.GetProperty("certificate")) "kind")
+
+// PDE.0: сертификат вызова pde_check / ode_check / dsolve / pdsolve через math — kind pde | ode, подстановка и условия в detail
+[<Fact>]
+let ``PDE.0: math pde_check — kind pde, остаток и вердикт по каждому условию`` () =
+    let s = McpHost.Server()
+    let c = cert s "math" [ "code", el "pde_check(u_t = u_xx, u(x,t) = exp(-4*t)*sin(2*x), u(x,t), u(0,t) = 0, u(pi,t) = 0)" ]
+    Assert.Equal("pde", str c "kind")
+    Assert.Equal("true", verified c)
+    Assert.Equal("0", (detail c "residual").GetString())
+    let conds = detail c "conditions"
+    Assert.Equal(2, conds.GetArrayLength())
+    Assert.Equal("true", conds.[0].GetProperty("verified").GetString())
+    // подделка (нарушено условие и неверный показатель) — verified false и warning
+    let bad = s.Call("math", args [ "code", el "pde_check(u_t = u_xx, u(x,t) = exp(-3*t)*sin(2*x), u(x,t), u(0,t) = 0)"; "certificate", flag true ])
+    let bj = JsonDocument.Parse(ToolResponse.toJson bad).RootElement
+    Assert.Equal("false", verified (bj.GetProperty("certificate")))
+    Assert.Equal("pde", str (bj.GetProperty("certificate")) "kind")
+    // произвольные функции — численно через пробные функции
+    let w = cert s "math" [ "code", el "pde_check(u_tt = c^2*u_xx, u(x,t) = F(x - c*t) + G(x + c*t), u(x,t))" ]
+    Assert.Equal("pde", str w "kind")
+    Assert.Equal("true", verified w)
+
+[<Fact>]
+let ``PDE.0: math ode_check и dsolve — kind ode, остаток и условия в detail`` () =
+    let s = McpHost.Server()
+    let c = cert s "math" [ "code", el "ode_check(y' = 2*y, y = exp(2*x), y(x))" ]
+    Assert.Equal("ode", str c "kind")
+    Assert.Equal("true", verified c)
+    Assert.Equal("0", (detail c "residual").GetString())
+    let d = cert s "math" [ "code", el "dsolve(y' = y, y(x), y(0) = 1)" ]
+    Assert.Equal("ode", str d "kind")
+    Assert.Equal("true", verified d)
+    let sols = detail d "solutions"
+    Assert.Equal(1, sols.GetArrayLength())
+    Assert.Equal("0", sols.[0].GetProperty("residual").GetString())
+    Assert.Equal(1, sols.[0].GetProperty("conditions").GetArrayLength())
+    // pdsolve в PDE.0 ответа не строит: сертификат skipped, kind pde
+    let p = cert s "math" [ "code", el "pdsolve(u_t = u_xx, u(x,t), u(0,t) = 0)" ]
+    Assert.Equal("pde", str p "kind")
+    Assert.Equal("skipped", verified p)
 
 [<Fact>]
 let ``LEAN.L1: certificate lean — kind lean, lean_source и status generated`` () =

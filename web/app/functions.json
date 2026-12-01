@@ -296,6 +296,22 @@
   "example": null
  },
  {
+  "name": "floor",
+  "signature": "floor(u)",
+  "template": "floor(▢)",
+  "summary": "целая часть ⌊u⌋: число или постоянная — целое, иначе форма floor(x)",
+  "topic": "Арифметика и элементарные функции",
+  "example": "floor(7/2)"
+ },
+ {
+  "name": "ceiling",
+  "signature": "ceiling(u)",
+  "template": "ceiling(▢)",
+  "summary": "потолок ⌈u⌉: наименьшее целое ≥ u; от выражения с символом — форма ceiling(x)",
+  "topic": "Арифметика и элементарные функции",
+  "example": "ceiling(7/2)"
+ },
+ {
   "name": "simplify",
   "signature": "simplify(e)",
   "template": "simplify(▢)",
@@ -1624,6 +1640,78 @@
   "example": null
  },
  {
+  "name": "pdsolve",
+  "signature": "pdsolve(уравнение, u(x,t), условия…, [x, 0, L], [t, 0, inf])",
+  "template": "pdsolve(▢, u(x,t), условия…, [x, 0, L], [t, 0, inf])",
+  "summary": "диспетчер: классификация, доказуемая несовместность условий (inconsistent)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "pde_classify",
+  "signature": "pde_classify(уравнение, u(x,t))",
+  "template": "pde_classify(▢, u(x,t))",
+  "summary": "число переменных, порядок, линейность, квазилинейность, однородность, постоянные коэффициенты",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "pde_canonical",
+  "signature": "pde_canonical(уравнение, u(x,y))",
+  "template": "pde_canonical(▢, u(x,y))",
+  "summary": "канонический вид уравнения 2-го порядка с постоянными коэффициентами: тип, замена, уравнение",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "pde_check",
+  "signature": "pde_check(уравнение, u(x,t) = ответ, u(x,t), условия…, область…)",
+  "template": "pde_check(▢, u(x,t) = ответ, u(x,t), условия…, область…)",
+  "summary": "сертификат чужого ответа: true (остаток после подстановки точно 0, условия выполнены)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville",
+  "signature": "sturm_liouville(уравнение, X(x), условия…, [x, a, b])",
+  "template": "sturm_liouville(▢, X(x), условия…, [x, a, b])",
+  "summary": "задача Штурма–Лиувилля: собственные значения, функции и нормы",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville_check",
+  "signature": "sturm_liouville_check(уравнение, X(x), φ, λ, условия…, [x, a, b])",
+  "template": "sturm_liouville_check(▢, X(x), φ, λ, условия…, [x, a, b])",
+  "summary": "сертификат подстановкой собственной функции в уравнение и условия: true (точно)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "bessel_zero",
+  "signature": "bessel_zero(ν, k)",
+  "template": "bessel_zero(▢, k)",
+  "summary": "k-й положительный нуль функции Бесселя J_ν; от дробного ν (0.0) — число",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "eigen_root",
+  "signature": "eigen_root(уравнение, k)",
+  "template": "eigen_root(▢, k)",
+  "summary": "k-й положительный корень уравнения по mu — символьная голова",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "eigen_root_num",
+  "signature": "eigen_root_num(уравнение, k)",
+  "template": "eigen_root_num(▢, k)",
+  "summary": "число: k-й положительный корень уравнения по mu (сканирование и бисекция, полюса tan отбрасываются)",
+  "topic": "ОДУ",
+  "example": null
+ },
+ {
   "name": "ode_numeric",
   "signature": "ode_numeric(уравнение, y(x), [x, a, b], y(x0) = v, y'(x0) = w, …)",
   "template": "ode_numeric(▢, y(x), [x, a, b], y(x0) = v, y'(x0) = w, …)",
@@ -2216,6 +2304,14 @@
   "example": null
  },
  {
+  "name": "zeta",
+  "signature": "zeta(s, a)",
+  "template": "zeta(▢, a)",
+  "summary": "дзета Гурвица Σ (k + a)^(−s); ζ(s, 1) = ζ(s), от float — число, d/da = −s·ζ(s+1, a)",
+  "topic": "Спецфункции",
+  "example": "zeta(2, 2.5)"
+ },
+ {
   "name": "union",
   "signature": "union(A, B)",
   "template": "union(▢, B)",
@@ -2270,6 +2366,62 @@
   "summary": "объявить свойства символа (домен или интервал) — то же, что x :∈ D",
   "topic": "Множества, интервалы, логика",
   "example": null
+ },
+ {
+  "name": "quantity",
+  "signature": "quantity(v, \"ед\")",
+  "template": "quantity(▢, \"ед\")",
+  "summary": "величина: quantity(9.8, \"m/s^2\"); единица — выражение над именами единиц (\"kg*m/s^2\", \"kW*h\")…",
+  "topic": "Множества, интервалы, логика",
+  "example": "quantity(9.8, \"m/s^2\")"
+ },
+ {
+  "name": "convert",
+  "signature": "convert(q, \"ед\")",
+  "template": "convert(▢, \"ед\")",
+  "summary": "значение q в единице \"ед\" (точно, дробями); разные размерности — ошибка",
+  "topic": "Множества, интервалы, логика",
+  "example": null
+ },
+ {
+  "name": "convert_temperature",
+  "signature": "convert_temperature(v, \"откуда\", \"куда\")",
+  "template": "convert_temperature(▢, \"откуда\", \"куда\")",
+  "summary": "температуры: \"degC\", \"degF\", \"K\" (аффинный перевод, не через convert)",
+  "topic": "Множества, интервалы, логика",
+  "example": "convert_temperature(100, \"degC\", \"K\")"
+ },
+ {
+  "name": "dimension_check",
+  "signature": "dimension_check(\"формула\", [\"имя = ед\", …])",
+  "template": "dimension_check(▢, [\"имя = ед\", …])",
+  "summary": "проверка формулы: ok: <размерность> или mismatch: <где>: <d1> и <d2>; неизвестное имя или операция…",
+  "topic": "Множества, интервалы, логика",
+  "example": "dimension_check(\"T = 2*pi*l\", [\"T = s\", \"l = m\"])"
+ },
+ {
+  "name": "pi_groups",
+  "signature": "pi_groups([\"v1\", …], [\"v1 = ед\", …] [, [\"повтор\", …]])",
+  "template": "pi_groups(▢, …], [\"v1 = ед\", …] [, [\"повтор\", …]])",
+  "summary": "независимые безразмерные произведения (π-теорема); третий аргумент — классический метод с…",
+  "topic": "Множества, интервалы, логика",
+  "example": "pi_groups([\"l\", \"g\", \"T\"], [\"l = m\", \"g = m/s^2\", \"T = s\"])"
+ },
+ {
+  "name": "pi_groups_check",
+  "signature": "pi_groups_check([\"v1\", …], […], группы)",
+  "template": "pi_groups_check(▢, …], […], группы)",
+  "summary": "сертификат: группы безразмерны, независимы, их число = n − ранг",
+  "topic": "Множества, интервалы, логика",
+  "example": null
+ },
+ {
+  "name": "dimensional_solve",
+  "signature": "dimensional_solve(\"T\", [\"l\", …], […])",
+  "template": "dimensional_solve(▢, [\"l\", …], […])",
+  "summary": "T = C·∏vᵃ, если группа одна, иначе (= (Phi π1 …) 0)",
+  "topic": "Множества, интервалы, логика",
+  "example": "dimensional_solve(\"T\", [\"l\", \"g\"], [\"l = m\", \"g = m/s^2\", \"T = s\"])"
  },
  {
   "name": "puiseux",

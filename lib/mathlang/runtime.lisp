@@ -49,13 +49,16 @@
           m-loop-limit-error m-loop-catch m-elem m-elem1 m-simp m-call-lisp m-and-finish m-or-finish
           m-rel-slow m-make-vector m-items m-fold-items m-iter-run m-it-iterate
           m-groebner m-normal-form m-eliminate m-crt m-binomial m-gamma m-psi m-harmonic m-bernoulli m-rf m-ff m-comb-arity m-polylog m-lambert-w
-          m-diff m-solve m-sqrt m-abs m-subst m-print m-set-loop-limit m-first m-rest m-last
+          m-diff m-solve m-sqrt m-abs m-floor m-ceiling m-zeta m-subst m-print m-set-loop-limit m-first m-rest m-last
           m-reverse m-append m-dimension m-position
           m-interval m-certified-roots m-certified-integral m-certified-sum
           m-cfinite m-cf-term m-cf-terms m-cf-prove m-cf-gf m-guess-recurrence
           m-denest m-radsimp m-puiseux m-piecewise-rest m-inverse m-ode-check
           m-wedge m-extd m-pullback m-hodge m-interior m-grad m-div m-curl m-laplacian m-potential m-vector-potential
           m-form-potential m-integrate-form
+          ; ML.AUDIT: обёртки единиц и размерностей (приватные, вызываются через m-aliases)
+          m-un-quantity m-un-convert m-un-convert-temperature m-un-dimension-check
+          m-un-pi-groups m-un-pi-groups-check m-un-dimensional-solve
           m-integrate m-integrate-change m-line-integral m-arc-length m-surface-integral m-surface-area
           m-region m-rect-region m-triangle-region m-disk-region m-annulus-region m-integrate-region
           m-green-check m-stokes-check m-gauss-check
@@ -311,7 +314,7 @@
 
 ; переопределения имён: язык использует соглашения Derive (diff(выражение, x)), а Lisp-функции — свои
 ; запись: (имя функция-обёртка); обёртка получает список вычисленных аргументов
-(define m-aliases '((diff m-diff) (solve m-solve) (sqrt m-sqrt) (abs m-abs) (subst m-subst)
+(define m-aliases '((diff m-diff) (solve m-solve) (sqrt m-sqrt) (abs m-abs) (floor m-floor) (ceiling m-ceiling) (zeta m-zeta) (subst m-subst)
                     (print m-print) (set_loop_limit m-set-loop-limit)
                     (first m-first) (rest m-rest) (last m-last) (reverse m-reverse) (append m-append)
                     (dimension m-dimension) (position m-position)
@@ -419,7 +422,14 @@
                     (integral_pv m-integral-pv) (integral_keyhole m-integral-keyhole) (integral_trig m-integral-trig)
                     (integral_residues_check m-integral-residues-check)
                     ; WASM.6a Д2: inverse([[…]]) — обратная матрица в языке
-                    (inverse m-inverse)))
+                    (inverse m-inverse)
+                    ; ML.AUDIT: единицы и размерности (модуль units) — единица, формула и имена переменных
+                    ; приходят строками ("m/s^2", "T = 2*pi*sqrt(l/g)", "l"), см. m-un-* в конце файла
+                    (quantity m-un-quantity) (convert m-un-convert)
+                    (convert_temperature m-un-convert-temperature)
+                    (dimension_check m-un-dimension-check)
+                    (pi_groups m-un-pi-groups) (pi_groups_check m-un-pi-groups-check)
+                    (dimensional_solve m-un-dimensional-solve)))
 
 ; имена Lisp-функций с «-» в языке пишутся с «_» (минус — вычитание): poly_gcd(a, b) → (poly-gcd a b)
 (define m-renames '(; преобразования Лапласа, Z и Фурье (TR.1–TR.3): имена с «_» во входном языке
@@ -468,6 +478,13 @@
                       (pythagorean_triples pythagorean-triples)
                       ; ODE.0: сертификат решения ОДУ (WASM.6a Д4: в языке y и y' читаются по-разному — обёртка сводит их)
                       (ode_check m-ode-check) (dsolve math-dsolve)
+                      ; PDE.0: проверка чужого ответа УрЧП; u_t, u_xx, u(x, 0) = f(x) разбирает сам pdsolve/pdsolve-check
+                      (pde_check pdsolve-check) (pde_classify pde-classify)
+                      ; PDE.3: канонический вид уравнения 2-го порядка (характеристики и Даламбер — внутри pdsolve)
+                      (pde_canonical pde-canonical)
+                      ; PDE.1: Штурм–Лиувилль, нули Бесселя, корни трансцендентных уравнений
+                      (sturm_liouville sturm-liouville) (sturm_liouville_check sturm-liouville-check)
+                      (bessel_zero bessel-zero) (eigen_root eigen-root) (eigen_root_num eigen-root-num)
                       ; WEB.PLOT: численное решение задачи Коши, график решения ОДУ, поле направлений
                       (ode_numeric ode-numeric) (plot_ode plot-ode) (plot_direction_field plot-direction-field)
                        ; A3.1: плоские алгебраические кривые — особые точки и род
@@ -477,7 +494,13 @@
 ; (штрихи y′ по t уже поставлены читателем). Если x встречается в аргументах — без замены.
 (define (m-tree-has? s e)
   (cond ((equal? e s) #t) ((pair? e) (or (m-tree-has? s (car e)) (m-tree-has? s (cdr e)))) (else #f)))
-(define (math-dsolve eq yx &rest args)
+; ODE.NAMES: y'(x) при переменной x читается как (at D (= x x)), а (= x x) вычисляется в #t: (at D #t) → D
+(define (m-strip-at-true e)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'at) (= (length e) 3) (equal? (caddr e) #t)) (m-strip-at-true (cadr e)))
+        (else (map m-strip-at-true e))))
+(define (math-dsolve eq0 yx &rest args0)
+  (let ((eq (m-strip-at-true eq0)) (args (map m-strip-at-true args0)))
   (if (and (pair? yx) (pair? (cdr yx)) (null? (cddr yx)) (symbol? (cadr yx)) (not (equal? (cadr yx) 'x))
            (not (m-tree-has? 'x (cons eq (cons yx args)))))
       (let* ((v (cadr yx))
@@ -485,7 +508,7 @@
                                     (cons (subst (list v 'x) yx)
                                           (map (lambda (a) (subst (list v 'x) a)) args))))))
         (subst (list 'x v) r))
-      (apply dsolve (cons eq (cons yx args)))))
+      (apply dsolve (cons eq (cons yx args))))))
 
 (define (m-lisp-name h)
   (let ((r (get h 'm-rename))) (if (null? r) h r)))
@@ -585,8 +608,8 @@
         (else e)))
 
 ; ode_check(уравнение, решение, y(x)) — уравнение и решение приводятся к (y x)
-(define (m-ode-check eq sol yx)
-  (let ((y (and (pair? yx) (car yx))))
+(define (m-ode-check eq0 sol0 yx)
+  (let ((y (and (pair? yx) (car yx))) (eq (m-strip-at-true eq0)) (sol (m-strip-at-true sol0)))
     (if (and (symbol? y) (symbol? (cadr yx)))
         (dsolve-check (m-y-fun eq y yx) (m-y-fun sol y yx) yx)
         (dsolve-check eq sol yx))))
@@ -707,6 +730,31 @@
       (error "abs: ожидается один аргумент")
       (let ((a (car vals)))
         (if (number? a) (abs a) (m-simp (list 'abs a))))))
+
+; INT.FLOOR: floor(u), ceiling(u). Число (целое, дробь, float) — целое значение; постоянное выражение (sqrt(2), pi, …) —
+; через eval-num, если значение не вблизи целого (иначе форма остаётся: округление double не решает); иначе невычисленная
+; форма (floor u) с упрощениями floor(floor u) = floor u, floor(ceiling u) = ceiling u, floor(n + u) = n + floor(u) (n целое)
+(define (m-round-const head a)
+  (let ((n (try (eval-num a) (lambda (er) #f))))
+    (if (and n (number? n) (equal? (type-of n) 'float))
+        (let ((r (if (equal? head 'floor) (floor n) (ceiling n))))
+          (if (> (min (abs (- n (floor n))) (abs (- (ceiling n) n))) 0.000000001) r #f))
+        #f)))
+
+(define (m-round-head head vals)
+  (if (not (= (length vals) 1))
+      (error (string-append (to-string head) ": ожидается один аргумент"))
+      (let ((a (car vals)))
+        (cond ((and (number? a) (member? (type-of a) '(integer rational float))) (if (equal? head 'floor) (floor a) (ceiling a)))
+              ((not (pair? a)) (or (m-round-const head a) (m-simp (list head a))))
+              ((member? (car a) '(floor ceiling)) a)
+              ((and (equal? (car a) '+) (any? integer? (cdr a)))
+               (let ((ints (filter integer? (cdr a))) (rest (filter (lambda (t) (not (integer? t))) (cdr a))))
+                 (m-simp (list '+ (apply + ints)
+                               (m-round-head head (list (if (null? (cdr rest)) (car rest) (cons '+ rest))))))))
+              (else (or (m-round-const head a) (m-simp (list head a))))))))
+(define (m-floor vals) (m-round-head 'floor vals))
+(define (m-ceiling vals) (m-round-head 'ceiling vals))
 
 ; ---------- diff, solve ----------
 
@@ -1020,6 +1068,15 @@
 (define (m-lambert-w vals)
   (m-comb-arity "lambert_w" vals 1 1)
   (m-sf-num 'lambert_w vals lambert-w-num))
+
+; ZETA.HURWITZ: zeta(s) (Римана) и zeta(s, a) (Гурвица); ζ(s, 1) = ζ(s); от float — число (eval-num), иначе форма
+(define (m-zeta vals)
+  (cond ((= (length vals) 1) (m-simp (list 'zeta (car vals))))
+        ((= (length vals) 2)
+         (if (equal? (cadr vals) 1)
+             (m-simp (list 'zeta (car vals)))
+             (m-sf-num 'zeta vals hz-zeta-num)))
+        (else (error "zeta: ожидается zeta(s) или zeta(s, a)"))))
 
 (define (m-binomial vals)
   (m-comb-arity "binomial" vals 2 2)
@@ -1543,3 +1600,80 @@
       (error "integrate_form: ожидается integrate_form(форма, [переменные], [φ…], [t, a, b] …)")
       (integrate-form (form (car vals) (m-tolist (cadr vals)))
                       (make-chain (m-tolist (caddr vals)) (map m-tolist (cdr (cdr (cdr vals))))))))
+
+; ---------- шаг ML.AUDIT: единицы и размерности (модуль units) во входном языке ----------
+; Всё, что задаёт единицу, формулу или имя переменной, приходит СТРОКОЙ и разбирается math-read: символы
+; m, s, T — обычные имена языка, и их значения не должны влиять на разбор единиц.
+(define (m-un-need who n vals what)
+  (if (not (= (length vals) n)) (error (string-append who ": ожидается " what)) #t))
+
+(define (m-un-expr who v)
+  (cond ((string? v) (try (math-read v) (lambda (err) (error (string-append who ": не разбирается: " v)))))
+        ((or (symbol? v) (number? v)) v)
+        (else (error (string-append who ": ожидается строка, например \"m/s^2\"")))))
+
+; "degC" → degC: единица температуры должна остаться символом
+(define (m-un-sym who v)
+  (let ((e (m-un-expr who v)))
+    (if (symbol? e) e (error (string-append who ": ожидается имя единицы строкой, например \"K\"")))))
+
+; переменные: ["l", "g", "T"] → (l g T)
+(define (m-un-vars who v)
+  (map (lambda (it)
+         (let ((e (m-un-expr who it)))
+           (if (symbol? e) e (error (string-append who ": ожидается имя переменной строкой: " it)))))
+       (try (m-items v) (lambda (err) (error (string-append who ": ожидается вектор имён [\"l\", \"g\"]"))))))
+
+; размерности: ["T = s", "l = m"] → ((T . s) (l . m))
+(define (m-un-env who v)
+  (map (lambda (it)
+         (let ((e (m-un-expr who it)))
+           (if (and (pair? e) (equal? (car e) '=) (= (length e) 3))
+               (cons (cadr e) (caddr e))
+               (error (string-append who ": размерность задаётся равенством \"T = s\": " it)))))
+       (try (m-items v) (lambda (err) (error (string-append who ": ожидается вектор строк [\"T = s\", …]"))))))
+
+(define (m-un-quantity vals)
+  (m-un-need "quantity" 2 vals "quantity(значение, \"единица\")")
+  (quantity (car vals) (m-un-expr "quantity" (cadr vals))))
+
+(define (m-un-convert vals)
+  (m-un-need "convert" 2 vals "convert(величина, \"единица\")")
+  (convert (car vals) (m-un-expr "convert" (cadr vals))))
+
+(define (m-un-convert-temperature vals)
+  (m-un-need "convert_temperature" 3 vals "convert_temperature(значение, \"откуда\", \"куда\")")
+  (convert-temperature (car vals) (m-un-sym "convert_temperature" (cadr vals))
+                       (m-un-sym "convert_temperature" (nth vals 2))))
+
+; ответ — строка: «ok: <размерность>» или «mismatch: <где>: <d1> и <d2>»
+(define (m-un-dimension-check vals)
+  (m-un-need "dimension_check" 2 vals "dimension_check(\"формула\", [\"T = s\", …])")
+  (let ((r (dimension-check (m-un-expr "dimension_check" (car vals))
+                            (m-un-env "dimension_check" (cadr vals)))))
+    (if (equal? (car r) 'ok)
+        (string-append "ok: " (dimension->string (cadr r)))
+        (string-append "mismatch: " (to-string (cadr r)) ": "
+                       (dimension->string (caddr r)) " и " (dimension->string (nth r 3))))))
+
+(define (m-un-pi-groups vals)
+  (if (or (< (length vals) 2) (> (length vals) 3))
+      (error "pi_groups: ожидается pi_groups([\"l\", …], [\"T = s\", …] [, [\"l\", …]])"))
+  (let* ((vars (m-un-vars "pi_groups" (car vals)))
+         (env (m-un-env "pi_groups" (cadr vals)))
+         (gs (if (= (length vals) 3)
+                 (pi-groups vars env :repeating (m-un-vars "pi_groups" (nth vals 2)))
+                 (pi-groups vars env))))
+    (m-list->vector gs)))
+
+(define (m-un-pi-groups-check vals)
+  (m-un-need "pi_groups_check" 3 vals "pi_groups_check([переменные], [\"T = s\", …], группы)")
+  (pi-groups-check (m-un-vars "pi_groups_check" (car vals))
+                   (m-un-env "pi_groups_check" (cadr vals))
+                   (m-items (nth vals 2))))
+
+(define (m-un-dimensional-solve vals)
+  (m-un-need "dimensional_solve" 3 vals "dimensional_solve(\"T\", [\"l\", …], [\"l = m\", …])")
+  (dimensional-solve (m-un-expr "dimensional_solve" (car vals))
+                     (m-un-vars "dimensional_solve" (cadr vals))
+                     (m-un-env "dimensional_solve" (nth vals 2))))

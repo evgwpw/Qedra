@@ -215,8 +215,17 @@
                    (try (and (polynomial? a (rs-tower-x (car st)))
                              (>= (degree a (rs-tower-x (car st))) 1))
                         (lambda (err) #f))))
-         (fs2 (if neg (cons (list (simplify (list '* c (car (car fs)))) (cadr (car fs))) (cdr fs)) fs))
-         (r (rs-log-factors st fs2 (list (rs-log-const (if neg 1 c))))))
+         ; INT.GUARD.1: c < 0 и не-многочленный аргумент (дробь, ядро башни внутри): разбиение log(a) = log(−1) + Σ mᵢ·log pᵢ
+         ; верно лишь по модулю 2πi (знаки pᵢ не доказаны), а при непостоянном множителе перед log (x²·log(−1)) ответ
+         ; верен только на части вещественной оси (hebisch/9688: log(P/(2·ln 2 − x)) → log P − log(x − 2·ln 2) + log(−1)).
+         ; Логарифм остаётся ЦЕЛЫМ — одним уровнем башни с производной a′/a (тождество ветвей не нужно).
+         ; только для дроби с x в знаменателе (log(cos x) и прочие без такого знаменателя идут прежним путём)
+         (whole (and (pair? fs) (not neg) (rational-number? c) (< c 0)
+                     (try (>= (degree (denom a) (rs-tower-x (car st))) 1) (lambda (err) #f))))
+         (fs2 (cond (neg (cons (list (simplify (list '* c (car (car fs)))) (cadr (car fs))) (cdr fs)))
+                    (whole (list (list a 1)))
+                    (else fs)))
+         (r (rs-log-factors st fs2 (list (rs-log-const (if (or neg whole) 1 c))))))
     (rs-st-map (car r) k (cadr r))))
 
 ; ---------- 4. экспоненты: структурная теорема ----------

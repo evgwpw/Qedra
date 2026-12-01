@@ -31,6 +31,18 @@ let mutable private slots : Slot[] = Array.zeroCreate 1024
 // Текущая глубина стека (число кадров); eval/apply запоминают её на входе и восстанавливают при выходе
 let mutable depth : int = 0
 
+// Шаг STEPS.COUNT.1: счётчики «шагов» — детерминированная мера работы (не зависит от машины, Debug/Release, нагрузки).
+// Только запись на горячем пути (одно сложение в статическое поле); чтение и сброс — builtin step-count*.
+//   stepEval    — вызовы функций Lisp (пользовательских; хвостовые и через apply/map тоже)
+//   stepBuiltin — вызовы builtin-ов (быстрый вход car/+/… и обычный)
+//   stepMatch   — тики AC-сопоставителя (AcMatchBuiltins.tick)
+//   stepWeight  — вес тяжёлых builtin-ов: 45 × число узлов аргументов (Evaluator.weighted)
+// Счётчики общие на процесс (как depth): интерпретатор однопоточный; «на вычисление» — сбросом и разностью.
+let mutable stepEval : int64 = 0L
+let mutable stepBuiltin : int64 = 0L
+let mutable stepMatch : int64 = 0L
+let mutable stepWeight : int64 = 0L
+
 // Логический лимит глубины (set-max-depth)
 let mutable maxDepth : int = 100000
 

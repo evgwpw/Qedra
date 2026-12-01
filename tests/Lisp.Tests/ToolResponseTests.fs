@@ -48,18 +48,20 @@ let ``ToolResponse: answer — новые поля и прежние ok/result/p
 [<Fact>]
 let ``ToolResponse: unknown — невычисленная форма integrate, limit, sum`` () =
     let s = AgentApi.makeSession ()
-    // 21k.5: exp(x^2), 21k″: sin(x)/x доказанно неэлементарны (status nonelementary) — для unknown берётся x·asin(x) (обратная тригонометрия вне Риша)
-    let r = math s "integrate(x*asin(x), x)"
+    // 21k.5: exp(x^2), 21k″: sin(x)/x доказанно неэлементарны (status nonelementary) — для unknown берётся |x| (модуль вне рамок)
+    let r = math s "integrate(abs(x), x)"
     Assert.Equal("unknown", str r "status")
     Assert.True(r.GetProperty("ok").GetBoolean())
-    Assert.Equal("(integrate (* x (asin x)) x)", str r "result")
+    Assert.Equal("(integrate (abs x) x)", str r "result")
     Assert.Contains("невычисленная форма", str r "note")
     Assert.Equal("unknown", str (math s "limit(sin(1/x), x, 0)") "status")
     Assert.Equal("unknown", str (math s "sum(1/k^3, k, 1, inf)") "status")
     // op integrate (Lisp-запрос) — то же правило
-    Assert.Equal("unknown", str (call s "{\"op\":\"integrate\",\"code\":\"(* x (asin x))\",\"var\":\"x\"}") "status")
+    Assert.Equal("unknown", str (call s "{\"op\":\"integrate\",\"code\":\"(abs x)\",\"var\":\"x\"}") "status")
     // невычисленная форма внутри ответа — answer с предупреждением
-    let p = math s "x + integrate(exp(t^2), t)"
+    // RUBI.CH3: exp(t^2) берётся Rubi (erfi) — невычисленная форма на exp(exp(t))
+    // RUBI.STUBS: и exp(exp(t)) берётся Rubi (Ei) — невычисленная форма на t^t
+    let p = math s "x + integrate(t^t, t)"
     Assert.Equal("answer", str p "status")
     Assert.Equal<string list>([ "результат содержит невычисленную форму integrate(...)" ], strs p "warnings")
     // неизвестная функция пользователя — не «не знаю», а ответ
@@ -180,7 +182,7 @@ let ``ToolResponse: JSON без \u-экранирования кириллицы
 
 [<Fact>]
 let ``WASM.JSON: интеграл с отказом — status unknown, note`` () =
-    let r = math (AgentApi.makeSession ()) "integrate(((a+b*(log(c*((d+e1*(x^(1/2)))^n))))^2)/(x^3), x)"
+    let r = math (AgentApi.makeSession ()) "integrate(sin(sin(x)), x)"
     Assert.Equal("unknown", str r "status")
     Assert.False(isNull r "note")
 
@@ -197,7 +199,7 @@ let ``WASM.JSON: ответ совпадает с Lisp --json на 5 приме�
         [ "integrate(x^2, x)"                                              // answer
           // unknown: быстрый отказ; тяжёлый пример упирался в бюджеты стратегий (INT.FIX3) — ответ зависел от скорости машины
           "integrate(sin(sin(x)), x)"
-          "integrate(exp(x^2), x)"                                         // nonelementary
+          "integrate(x^x, x)"                                              // nonelementary
           "1 +"                                                            // error
           "trc :∈ ℝ; solve(trc^2 + 1 = 0, trc)" ]                                      // solve без решений
         |> List.map (fun c -> JsonSerializer.Serialize({| op = "math"; code = c |}))

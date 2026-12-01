@@ -324,7 +324,7 @@ let truncationNote (sel: Selection) : string option =
 let keyRulePrefixes = [ "alg-"; "mx-"; "gn-"; "pc-"; "sum-"; "gosper-"; "abramov-"; "zeilb-"; "rsolve-"; "cf-";
                         "lt-"; "ld-"; "tz-"; "tf-"; "di-"; "gal-"; "dn-"; "dio-"; "pell-"; "sq-"; "sos-";
                         "ode-classify"; "ode-check"; "ode-refuse"; "ode-fo-"; "ode-ex-";
-                        "ode-lo-"; "ode-eu-"; "ode-re-"; "ode-ca-"; "ode-sy-"; "ode-se-"; "kovacic"; "risch" ]
+                        "ode-lo-"; "ode-eu-"; "ode-re-"; "ode-ca-"; "ode-sy-"; "ode-se-"; "kovacic"; "risch"; "pde-" ]
 let isKeyRule (rule: string) : bool = keyRulePrefixes |> List.exists (fun p -> rule.StartsWith(p, StringComparison.Ordinal))
 
 // ключевые потомки на любой глубине (неключевые промежуточные рамки пропускаются, их ключевые дети поднимаются)

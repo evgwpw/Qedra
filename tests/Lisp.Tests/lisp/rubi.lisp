@@ -19,8 +19,24 @@
   (set! rubi::*rubi-ord* 0)
   (for-each (lambda (f) (load (string-append lib-dir "rubi/rules/" f ".lisp"))) rubi-real-files)
   (set! rubi::*rubi-rules* (reverse rubi::*rubi-rules*))
+  ; RUBI.NF.ON: под единой формой (#t) образцы правил берутся из <файл>.nf.lisp — как в боевой загрузке
+  ; (rubi-rules-nf-data + rubi-apply-nf-overrides). Без этого тесты грузили старые образцы и под #t
+  ; получали unknown (∫1/(x+y) dy и др.): форма входа не совпадала с образцом.
+  (if *rubi-nf*
+      (begin
+        (for-each rubi::rubi-load-nf-file rubi-real-files)
+        (rubi::rubi-apply-nf-overrides)))
   (rubi::rubi-build-index)
   (set! rubi::*rubi-loaded* #t))
+
+; RUBI.NF.ON: часть тестов ниже записана под старую форму утилит — выполняем их с #f и возвращаем флаг.
+(define (with-form nf? f)
+  (let ((saved *rubi-nf*))
+    (set! *rubi-nf* nf?)
+    (ac-trig-recip! (not nf?))
+    (let ((r (unwind-protect (f) (set! *rubi-nf* saved))))
+      (ac-trig-recip! (not saved))
+      r)))
 
 (deftest "rubi: правило применяется и ответ проверяется"
   (rubi-test-setup (list (list "первое" '(/ 1 x) '() '(log (quote x)))))
@@ -28,7 +44,12 @@
 
 (deftest "rubi: непроверенная правая часть отвергается"
   (rubi-test-setup (list (list "подделка" '(/ 1 x) '() '(^ (quote x) 2))))
-  (assert-equal (rubi-integrate '(/ 1 x) 'x) 'unknown))
+  ; RUBI.NF.ON: под #t движок сам берёт верный ответ из базовой таблицы (log x) и поддельную правую часть
+  ; не использует; под #f правило — единственный путь и ответ unknown. Проверяем суть: x² не вернулся,
+  ; а если ответ есть — он проходит численную проверку.
+  (let ((r (rubi-integrate '(/ 1 x) 'x)))
+    (assert-true (not (equal? (simplify r) (simplify '(^ x 2)))))
+    (assert-true (or (equal? r 'unknown) (int-check r '(/ 1 x) 'x)))))
 
 (deftest "rubi: рекурсия правила останавливается стеком"
   ; аргумент вложенного Int — данные: без quote движок получил бы ошибку вычисления, а не цикл
@@ -103,7 +124,10 @@
   (assert-equal (rubi::rubi-coefficient (quote (^ x 1/2)) (quote x) 1) 0)
   (assert-equal (rubi::rubi-member-q (quote (a b)) (quote b)) #t)
   (assert-equal (rubi::rubi-independent-q (quote a) (quote x)) #t)
-  (assert-equal (rubi::rubi-half-integer-q 3/2 1) #t))
+  ; RUBI.UTIL.2: HalfIntegerQ[u__] по IUF.m:79–80 — КАЖДЫЙ аргумент полуцелый
+  ; (было (a b) = «a−b = 1/2»; тогда HalfIntegerQ[3/2, 1] ошибочно давал #t)
+  (assert-equal (rubi::rubi-half-integer-q 3/2 1) #f)
+  (assert-equal (rubi::rubi-half-integer-q 3/2 5/2) #t))
 
 ; П3 карточки 3: три задачи корпуса дают ответ и журнал шагов с правилом Rubi
 (deftest "rubi/3: три задачи t_1_1_1 с журналом шагов"
@@ -315,9 +339,10 @@
   ; вызванная заглушка попадает в счётчик, а профиль её отдаёт
   (rubi-real-setup)
   (rubi-integrate '(/ 1 x) 'x)
-  (let ((before (hash-ref rubi::*rubi-stub-calls* 'rubi-function-of-exponential-q 0)))
-    (rubi::rubi-function-of-exponential-q 'x 'x)
-    (assert-equal (hash-ref rubi::*rubi-stub-calls* 'rubi-function-of-exponential-q 0)
+  ; (RUBI.STUBS: настоящих заглушек в порте не осталось — счётчик проверяется на искусственной)
+  (let ((before (hash-ref rubi::*rubi-stub-calls* 'rubi-test-stub 0)))
+    (assert-equal (rubi::rubi-stub 'rubi-test-stub) #f)
+    (assert-equal (hash-ref rubi::*rubi-stub-calls* 'rubi-test-stub 0)
                   (+ before 1)))
   (let ((d (begin (rubi-integrate '(/ 1 x) 'x) (rubi::rubi-prof-data))))
     (assert-true (pair? (assoc 'tries d)))
@@ -481,6 +506,37 @@
   (assert-equal #t (rubi::rubi-linearq (quote (+ 1 (* (^ a -1) b x))) (quote x)))
   (assert-equal #f (rubi::rubi-linearq (quote (+ 1 (* (^ a -1) b (^ x 2)))) (quote x))))
 
+; TEST.DET.2: rubi/S7 один раз в r47 и r52 упал в CI Qedra (локально зелёный) — причина не найдена. Проверки ниже те же, но при
+; падении ошибка несёт состояние, по которому следующее падение различимо: какая из двух частей, что показал путь Lisp (не F#),
+; повтор, условия, размер ac-cache, флаги; для второй части — время и бюджет Rubi.
+(define (s7-state)
+  (string-append "ac-id-skip=" (to-string match::ac-id-skip) " ac-native=" (to-string match::*ac-native*)
+                 " trig-recip=" (to-string (ac-trig-recip)) " ac-cache=" (to-string (length match::ac-cache))
+                 " rule-names=" (to-string (length match::ac-cache-rules)) " rubi-nf=" (to-string *rubi-nf*)
+                 " rubi-time-limit=" (to-string rubi::rubi-time-limit)))
+(define (s7-identity-count pat e)
+  (let* ((cc (capture-conditions (lambda () (ac-match-all pat e 100000 :identities #t))))
+         (r (car cc)))
+    (if (and (pair? r) (not (null? r)))
+        (length r)
+        (let* ((again (ac-match-all pat e 100000 :identities #t))
+               (nat match::*ac-native*)
+               (lisp (begin (set! match::*ac-native* #f)
+                            (unwind-protect (ac-match-all pat e 100000 :identities #t)
+                                            (set! match::*ac-native* nat)))))
+          (error (string-append "S7-диагностика (часть ac-match): 0 решений; результат " (to-string r)
+                                "; повтор: " (to-string (if (list? again) (length again) again))
+                                "; путь Lisp: " (to-string (if (list? lisp) (length lisp) lisp))
+                                "; условия: " (to-string (cadr cc)) "; " (s7-state)))))))
+(define (s7-rubi f)
+  (let* ((t0 (clock-us))
+         (r (rubi-integrate f (quote x)))
+         (ms (quotient (- (clock-us) t0) 1000)))
+    (if (equal? r (quote unknown))
+        (error (string-append "S7-диагностика (часть rubi-integrate): unknown за " (to-string ms) " мс; правил "
+                              (to-string (length rubi::*rubi-rules*)) "; " (s7-state)))
+        r)))
+
 (deftest "rubi/S7: (u^p)^q, пары u/-u, (b*x^n)^p, пропуск переменной при :identities"
   (assert-equal (rubi::rubi-collapse-pow (quote (^ (^ (+ a x) 1/2) -1))) (quote (^ (+ a x) -1/2)))
   ; нецелое q: (u^2)^(1/2) не сворачивается
@@ -490,18 +546,24 @@
   ; без пары — выражение не меняется
   (assert-equal (rubi::rubi-pair-neg-bases (quote (* x (^ (+ a (* b x)) 1/2) (^ (+ c (* d x)) -1/2))) (quote x))
                 (quote (* x (^ (+ a (* b x)) 1/2) (^ (+ c (* d x)) -1/2))))
-  ; по умолчанию ac-match не находит (a=1, v=u); с флагом — находит; результаты по умолчанию не менялись
+  ; по умолчанию ac-match не находит (a=1, v=u); с флагом — находит; результаты по умолчанию не менялись.
+  ; RUBI.NF.ON: это договорённость старой формы (ac-trig-recip), под #t она другая — проверяем явно с #f.
+  (with-form #f
+   (lambda ()
   (let ((pat (quote (* (^ (* ?a ?v) ?m) (^ (* ?b ?v) ?n))))
         (e (quote (* (^ (+ a x) 1/2) (^ (* -1 (+ a x)) -1/2)))))
     (assert-equal 0 (length (ac-match-all pat e 100000 :identities #t)))
     (set! match::ac-id-skip #t)
-    (assert-true (> (length (ac-match-all pat e 100000 :identities #t)) 0))
+    (assert-true (> (s7-identity-count pat e) 0))
     (set! match::ac-id-skip #f)
     (assert-equal 0 (length (ac-match-all pat e 100000 :identities #t)))
     ; без :identities флаг ничего не меняет
     (set! match::ac-id-skip #t)
     (assert-equal (ac-match-all (quote (+ ?a ?b)) (quote (+ x y)))  (begin (set! match::ac-id-skip #f) (ac-match-all (quote (+ ?a ?b)) (quote (+ x y))))))
-  (assert-equal #f match::ac-id-skip)
+    (assert-equal #f match::ac-id-skip)))
+  ; RUBI.NF.ON: ниже — старые образцы правил (.lisp) и договорённость формы #f; под #t они уже другие.
+  (with-form #f
+   (lambda ()
   (set! rubi::*rubi-rules* (quote ()))
   (set! rubi::*rubi-ord* 0)
   (for-each (lambda (f) (load (string-append lib-dir "rubi/rules/" f ".lisp")))
@@ -510,12 +572,12 @@
   (rubi::rubi-build-index)
   (set! rubi::*rubi-loaded* #t)
   ; sqrt(a+bx)/sqrt(-a-bx) и sqrt(c*x^2)
-  (let ((r (rubi-integrate (quote (* x (sqrt (+ a (* b x))) (^ (sqrt (+ (* -1 a) (* -1 b x))) -1))) (quote x))))
+  (let ((r (s7-rubi (quote (* x (sqrt (+ a (* b x))) (^ (sqrt (+ (* -1 a) (* -1 b x))) -1))))))
     (assert-true (not (equal? r (quote unknown)))))
   (let* ((f (quote (* x (sqrt (* c (^ x 2))) (^ (+ a (* b x)) -1))))
-         (r (rubi-integrate f (quote x))))
+         (r (s7-rubi f)))
     (assert-true (not (equal? r (quote unknown))))
-    (assert-true (int-check r f (quote x)))))
+    (assert-true (int-check r f (quote x)))))))
 
 (deftest "rubi/S8: деление многочленов без броска, множество голов, файлы правил с готовыми именами"
   ; коэффициент c^-1 — для poly-* не многочлен; RUBI.C1: деление своим длинным делением (раньше запасное значение
@@ -567,7 +629,7 @@
   (assert-equal #f (rubi::rubi-sum-simpler-q (quote m) 1))
   (assert-equal #t (rubi::rubi-sum-simpler-q (quote (+ k -2)) 1))
   (assert-equal #f (rubi::rubi-sum-simpler-q (quote (+ k 1)) 1))
-  ; IntPart/FracPart: усечение к нулю (Mathematica IntegerPart/FractionalPart), не floor
+  ; IntPart/FracPart: усечение к нулю (IntegerPart/FractionalPart исходника Rubi), не floor
   (assert-equal -1 (rubi::rubi-int-part -3/2))
   (assert-equal -1/2 (rubi::rubi-frac-part -3/2))
   (assert-equal 3 (rubi::rubi-int-part 7/2))
@@ -749,7 +811,7 @@
     (assert-true (member? '(dead (^ x 3) 1 1) log))
     (assert-true (member? '(seen (^ x 3)) log))))
 
-; RUBI.D3: Plus во Flat (Mathematica) - `a_ + b_.*x_^2` берёт все x-свободные слагаемые как a_
+; RUBI.D3: Plus во Flat (исходник Rubi) - `a_ + b_.*x_^2` берёт все x-свободные слагаемые как a_
 (deftest "rubi/D3: x-свободные слагаемые суммы группируются во вложенную сумму"
   (assert-equal '(^ (+ (+ c (* -1 a d)) (* b (^ x 2))) -1/2)
                 (rubi::rubi-group-free '(^ (+ c (* -1 a d) (* b (^ x 2))) -1/2) 'x))
@@ -757,7 +819,7 @@
   (assert-equal '(+ c (* b x)) (rubi::rubi-group-free '(+ c (* b x)) 'x))
   (assert-equal '(+ c d) (rubi::rubi-group-free '(+ c d) 'x)))
 
-; RUBI.E1: Mathematica EllipticF/E/Pi принимают параметр m = k^2, наши elliptic-f/e/pi - модуль k
+; RUBI.E1: EllipticF/E/Pi исходника Rubi принимают параметр m = k^2, наши elliptic-f/e/pi - модуль k
 (deftest "rubi/E1: перевод параметра m эллиптических функций в модуль k"
   (assert-equal '(elliptic-f p 2) (rubi::rubi-ell-convert '(elliptic-f p 4)))
   (assert-equal '(* 3 (elliptic-e p 0)) (rubi::rubi-ell-convert '(* 3 (elliptic-e p 0))))

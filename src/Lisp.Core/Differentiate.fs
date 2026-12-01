@@ -101,11 +101,16 @@ let private funcRule (op: string) : (string * string * string * string) option =
     | "erfc" -> Some ("diff-special", "Производная специальной функции", "erfc({u})", "−2/√π·e^(−{u}²)")
     | "erfi" -> Some ("diff-special", "Производная специальной функции", "erfi({u})", "2/√π·e^({u}²)")
     | "Ei" -> Some ("diff-special", "Производная специальной функции", "Ei({u})", "e^{u}/{u}")
+    // SF.CH2: ExpIntegralEi правил Rubi (голова exp_integral_ei) — та же производная, что у Ei
+    | "exp_integral_ei" -> Some ("diff-special", "Производная специальной функции", "Ei({u})", "e^{u}/{u}")
     | "li" -> Some ("diff-special", "Производная специальной функции", "li({u})", "1/ln({u})")
-    | "Si" -> Some ("diff-special", "Производная специальной функции", "Si({u})", "sin({u})/{u}")
-    | "Ci" -> Some ("diff-special", "Производная специальной функции", "Ci({u})", "cos({u})/{u}")
-    | "Shi" -> Some ("diff-special", "Производная специальной функции", "Shi({u})", "sinh({u})/{u}")
-    | "Chi" -> Some ("diff-special", "Производная специальной функции", "Chi({u})", "cosh({u})/{u}")
+    | "Si" | "sin_integral" -> Some ("diff-special", "Производная специальной функции", "Si({u})", "sin({u})/{u}")
+    // INT.SF3: интегралы Френеля (нормировка πt²/2)
+    | "fresnel_s" -> Some ("diff-special", "Производная специальной функции", "S({u})", "sin(π{u}²/2)")
+    | "fresnel_c" -> Some ("diff-special", "Производная специальной функции", "C({u})", "cos(π{u}²/2)")
+    | "Ci" | "cos_integral" -> Some ("diff-special", "Производная специальной функции", "Ci({u})", "cos({u})/{u}")
+    | "Shi" | "sinh_integral" -> Some ("diff-special", "Производная специальной функции", "Shi({u})", "sinh({u})/{u}")
+    | "Chi" | "cosh_integral" -> Some ("diff-special", "Производная специальной функции", "Chi({u})", "cosh({u})/{u}")
     // Шаг 21l.0: комбинаторные головы
     | "gamma" -> Some ("diff-special", "Производная специальной функции", "Γ({u})", "Γ({u})·ψ({u})")
     | "psi" -> Some ("diff-special", "Производная специальной функции", "ψ({u})", "ψ({u}, 1)")
@@ -352,20 +357,39 @@ and private diffOp (x: string) (op: string) (args: LispValue list) : LispValue =
     | "erfc", [u] -> chain (binop "-" (num 0) (binop "*" (binop "/" (num 2) (binop "^" (LispSym "pi") (binop "/" (num 1) (num 2)))) (f "exp" (binop "-" (num 0) (binop "^" u (num 2)))))) u
     | "erfi", [u] -> chain (binop "*" (binop "/" (num 2) (binop "^" (LispSym "pi") (binop "/" (num 1) (num 2)))) (f "exp" (binop "^" u (num 2)))) u
     | "Ei", [u] -> chain (binop "/" (f "exp" u) u) u
+    // SF.CH2: у правил Rubi ответ печатается головой exp_integral_ei (utils.lisp:2157) — производная как у Ei
+    | "exp_integral_ei", [u] -> chain (binop "/" (f "exp" u) u) u
     | "li", [u] -> chain (binop "/" (num 1) (f "log" u)) u
-    | "Si", [u] -> chain (binop "/" (f "sin" u) u) u
-    | "Ci", [u] -> chain (binop "/" (f "cos" u) u) u
-    | "Shi", [u] -> chain (binop "/" (f "sinh" u) u) u
-    | "Chi", [u] -> chain (binop "/" (f "cosh" u) u) u
+    // INT.SF2: головы Rubi sin_integral/cos_integral/sinh_integral/cosh_integral (utils.lisp:2277) — те же производные
+    | ("Si" | "sin_integral"), [u] -> chain (binop "/" (f "sin" u) u) u
+    | ("Ci" | "cos_integral"), [u] -> chain (binop "/" (f "cos" u) u) u
+    // INT.SF3: S′ = sin(πu²/2), C′ = cos(πu²/2) (DLMF 7.2.7)
+    | "fresnel_s", [u] -> chain (f "sin" (binop "*" (binop "/" (LispSym "pi") (num 2)) (binop "^" u (num 2)))) u
+    | "fresnel_c", [u] -> chain (f "cos" (binop "*" (binop "/" (LispSym "pi") (num 2)) (binop "^" u (num 2)))) u
+    // INT.SF3: E_n′(z) = −E_(n−1)(z) (DLMF 8.19.13), n — целая константа; E₀ = e^(−z)/z ⇒ E₀′ = −e^(−z)(1+z)/z²
+    | ("exp_integral_e" | "expint"), [LispInteger n; u] when n >= 1I && n <= 60I ->
+        chain (binop "-" (num 0) (lst [LispSym "exp_integral_e"; LispInteger (n - 1I); u])) u
+    | ("exp_integral_e" | "expint"), [LispInteger n; u] when n = 0I ->
+        chain (binop "-" (num 0) (binop "/" (binop "*" (f "exp" (binop "-" (num 0) u)) (binop "+" (num 1) u)) (binop "^" u (num 2)))) u
+    | ("Shi" | "sinh_integral"), [u] -> chain (binop "/" (f "sinh" u) u) u
+    | ("Chi" | "cosh_integral"), [u] -> chain (binop "/" (f "cosh" u) u) u
 
     // --- Шаг 21l.0: комбинаторные головы ---
     // d/dx Γ(u) = Γ(u)·ψ(u)
     | "gamma", [u] -> chain (binop "*" (f "gamma" u) (f "psi" u)) u
+    // SF.CH2: d/dz Γ(a, z) = −z^(a−1)·e^(−z) — неполная гамма из ответов правил 2.1/2.2 (a не зависит от x)
+    | "gamma", [a; u] when not (mentions x a) ->
+        chain (binop "-" (num 0) (binop "*" (binop "^" u (binop "-" a (num 1))) (f "exp" (binop "-" (num 0) u)))) u
     // d/dx ψ(u) = ψ(u, 1) (полигамма 1-го порядка)
     | "psi", [u] -> chain (lst [LispSym "psi"; u; num 1]) u
     // d/dx ψ(u, m) = ψ(u, m+1) (m — целая константа)
     | "psi", [u; k] when (match k with LispInteger n -> n >= 0I && n <= 99I | _ -> false) ->
         chain (lst [LispSym "psi"; u; binop "+" k (num 1)]) u
+    // RUBI.CH8: poly_gamma(n, u)′ = poly_gamma(n+1, u); ζ(s, u)′ = −s·ζ(s+1, u) (Гурвиц; s не зависит от x) — головы правил 8.6/8.7
+    | "poly_gamma", [LispInteger n; u] when n >= 0I && n <= 99I ->
+        chain (lst [LispSym "poly_gamma"; LispInteger (n + 1I); u]) u
+    | "zeta", [s; u] when not (mentions x s) ->
+        chain (binop "-" (num 0) (binop "*" s (lst [LispSym "zeta"; binop "+" s (num 1); u]))) u
     // d/dx H(u) = ψ(u+1) + γ (γ — константа Эйлера; вводим символ euler-gamma, правило задаётся в lib/rules.lisp)
     | "harmonic", [u] -> chain (binop "+" (f "psi" (binop "+" u (num 1))) (LispSym "euler-gamma")) u
     // factorial: d/dx u! = Γ(u+1)·ψ(u+1)
@@ -420,6 +444,14 @@ and private diffOp (x: string) (op: string) (args: LispValue list) : LispValue =
             binop "*" (binop "/" (binop "*" a b2) c)
                       (lst [LispSym op; a1; b1; binop "+" b2 (num 1); c1; u; v])
         binop "+" (binop "*" dxu (diffRaw x u)) (binop "*" dyv (diffRaw x v))
+
+    // --- INT.SF4: atan2(y, x) = arg(x + iy): d = (x·y′ − y·x′)/(x² + y²); mods(a, b) = a − b·round(a/b):
+    // d = a′ − round(a/b)·b′ (кусочно-постоянный множитель; вне точек разрыва); signum — в списке кусочно-постоянных ---
+    | "atan2", [yy; xx] ->
+        binop "/" (binop "-" (binop "*" xx (diffRaw x yy)) (binop "*" yy (diffRaw x xx)))
+                  (binop "+" (binop "^" xx (num 2)) (binop "^" yy (num 2)))
+    | "mods", [a; b] ->
+        binop "-" (diffRaw x a) (binop "*" (f "round" (binop "/" a b)) (diffRaw x b))
 
     // --- A3′.3: эллиптические интегралы (производная по φ; модуль k считается постоянным) ---
     // d/dφ F(φ,k) = 1/√(1 − k²sin²φ)
@@ -477,7 +509,7 @@ and private diffOp (x: string) (op: string) (args: LispValue list) : LispValue =
         else chain (lst [LispSym "deriv"; fs; binop "+" k (num 1); u]) u
 
     // --- Кусочно-постоянные (производная 0 почти всюду) и корни по связанной переменной ---
-    | ("sign" | "floor" | "ceiling" | "round" | "truncate" | "root-of"), _ -> num 0
+    | ("sign" | "signum" | "floor" | "ceiling" | "round" | "truncate" | "root-of"), _ -> num 0
 
     // --- ODE.0: неизвестная функция одного аргумента, зависящего от x ---
     // f(u) → f′(u)·u′ (цепное правило через deriv). Для f(x) производная остаётся

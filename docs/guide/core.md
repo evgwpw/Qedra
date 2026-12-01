@@ -42,6 +42,7 @@ Pass `certificate: true` (tools `integrate`, `solve`, `simplify`, `expand`, `fac
 | `counterexample` | `equivalent` returned `false`: `detail.point` and the two values prove it |
 | `ideal_membership` | `groebner`: every input polynomial reduces to 0 by the basis (input is inside the ideal of the basis only) |
 | `sum`, `recurrence` | `sum`: direct summation at integer points agrees (`"numeric"`); a returned recurrence is checked against direct sums (`true`) |
+| `ode`, `pde` | `math`/`evaluate` with `certificate: true` when the last call is `dsolve`, `ode_check`, `pdsolve` or `pde_check`: `detail` has the equation, the answer, the residual after substitution and the verdict of every condition |
 | `nonelementary` | `integrate` with `status: nonelementary`: a proof by Risch/Liouville, not an independent check (`verified: "skipped"`) |
 | `none` | no check exists (`diff`, `limit`, `series`, `math`, ...) |
 
@@ -85,9 +86,10 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `algebra`: `simplify`, `expand`, `factor`, `together`, `apart`, `trigsimp`, `combsimp`, radicals, pattern matching, user rules.
 * `solve`: `solve` for equations and systems, `solve-check`, `root-of`, real roots, resultants.
 * `calculus`: `diff`, `limit` (Gruntz), `series`, `taylor`; Lisp argument order.
-* `integration`: `integrate`, definite integrals, Risch verdicts (`nonelementary`), special functions, `int-check`.
+* `integration`: `integrate`, definite integrals, Risch verdicts (`nonelementary`), special functions, `int-check`, `int-check-how` (чем доказано: `simplify`/`together`/`numeric`), `int-check-rubi`, `int-check-rubi-how` (порядок проверки для движка Rubi: `simplify` → численно → `together`), `int-num`.
 * `definite`: improper definite integrals (`definite-integral`, `definite-convergence`, `definite-check`): residues, Jordan, tables, proven divergence, certificates.
 * `ode`: `dsolve` (general solution and Cauchy problem), `dsolve-check`, solution record accessors.
+* `pde`: partial differential equations: classification (type, order, linearity), checking a given answer `pdsolve-check` (`u = F(x - ct) + G(x + ct)`, conditions), tool `math` with `pde_check`.
 * `variational`: calculus of variations: Euler-Lagrange, Euler-Poisson and PDE equations, Beltrami and other first integrals, natural boundary conditions, Noether.
 * `transforms`: Laplace transform and its inverse (`laplace`, `inverse-laplace`), `laplace-check`, `convolve`, `heaviside`, `dirac`; ODEs, systems and Volterra equations by Laplace (`laplace-dsolve`, `laplace-dsolve-system`, `laplace-volterra`), transfer functions (`transfer-function`, `stable?`).
 * `ztransform`: Z-transform and inverse (`ztransform`, `inverse-ztransform`, `ztransform-check`), linear recurrences by Z (`zsolve`, `zsolve-check`).
@@ -107,6 +109,6 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `domains`: declarations, intervals, finite sets, three-valued logic.
 * `steps`: step-by-step solutions, reading the step tree.
 * `units`: quantities with units, `convert`, `dimension-check`, Buckingham pi groups, `dimensional-solve`.
-* `synonyms`: names from other systems (Mathematica, Maple) mapped to our functions and topics.
+* `synonyms`: names from other systems (Maple, Maxima) and from the original Rubi language mapped to our functions and topics.
 
 An unknown name returns suggestions and the full list.

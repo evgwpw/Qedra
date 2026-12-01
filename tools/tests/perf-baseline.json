@@ -1,0 +1,280 @@
+{
+ "note": "база канарейки скорости: tools/tests/perf-canary.mjs --save; сравнение — по отношению к метроному (fib 25) того же прогона",
+ "taken": "2026-12-01",
+ "host": "win32 RGM-VD-10CF-802",
+ "sha": "3245106d",
+ "reps": 1,
+ "metronome_ms": 20,
+ "tasks": {
+  "heur: exp(acot x)/(a x^2+a)^3": {
+   "status": "answer",
+   "ms": 1528,
+   "cpu": 1953,
+   "eval": 1168118,
+   "builtins": 4752792,
+   "match": 31700,
+   "steps": 14094370,
+   "tries": 2617
+  },
+  "int-guard/1: hebisch/9688": {
+   "status": "answer",
+   "ms": 4838,
+   "cpu": 5093,
+   "eval": 3868538,
+   "builtins": 16162489,
+   "match": 111596,
+   "steps": 49221623,
+   "tries": 3560
+  },
+  "integrate: blake/784": {
+   "status": "answer",
+   "ms": 2010,
+   "cpu": 2406,
+   "eval": 1790433,
+   "builtins": 6426739,
+   "match": 17612,
+   "steps": 32036634,
+   "tries": 999
+  },
+  "mixed: e^x/((e^x-2)sqrt(e^3x+1))": {
+   "status": "unknown",
+   "ms": 687,
+   "cpu": 703,
+   "eval": 984255,
+   "builtins": 4029109,
+   "match": 44571,
+   "steps": 10906315,
+   "tries": 3277
+  },
+  "mixed: 1/(e^x sqrt(e^3x+1))": {
+   "status": "answer",
+   "ms": 479,
+   "cpu": 500,
+   "eval": 921659,
+   "builtins": 3888929,
+   "match": 16047,
+   "steps": 10759255,
+   "tries": 1111
+  },
+  "mixed: e^{x+1}": {
+   "status": "answer",
+   "ms": 740,
+   "cpu": 765,
+   "eval": 1397234,
+   "builtins": 5729445,
+   "match": 18898,
+   "steps": 15223482,
+   "tries": 1111
+  },
+  "rubi-ch4/3: sin^2/(a+b sin^2)": {
+   "status": "answer",
+   "ms": 567,
+   "cpu": 593,
+   "eval": 347808,
+   "builtins": 1443335,
+   "match": 13537,
+   "steps": 4239900,
+   "tries": 1253
+  },
+  "rubi-ch4/8: sqrt((a+bx)/(c+dx))": {
+   "status": "answer",
+   "ms": 151,
+   "cpu": 156,
+   "eval": 254269,
+   "builtins": 940370,
+   "match": 2290,
+   "steps": 1529029,
+   "tries": 109
+  },
+  "rubi-ch567/7: 1/sqrt(a+b asin(cx))": {
+   "status": "answer",
+   "ms": 356,
+   "cpu": 375,
+   "eval": 447122,
+   "builtins": 1901567,
+   "match": 18870,
+   "steps": 2929069,
+   "tries": 1470
+  },
+  "sf-real/3b: sinh(a+bx)/(c+dx)": {
+   "status": "answer",
+   "ms": 716,
+   "cpu": 859,
+   "eval": 1123470,
+   "builtins": 4447693,
+   "match": 56652,
+   "steps": 9023740,
+   "tries": 5602
+  },
+  "sf2/7: sinh^2(a+bx)/(c+dx)^2": {
+   "status": "answer",
+   "ms": 920,
+   "cpu": 921,
+   "eval": 1360192,
+   "builtins": 5281221,
+   "match": 68158,
+   "steps": 13984541,
+   "tries": 6404
+  },
+  "independent/bronstein_problems/3": {
+   "status": "answer",
+   "ms": 1740,
+   "cpu": 1703,
+   "eval": 884450,
+   "builtins": 3435428,
+   "match": 7537,
+   "steps": 15529445,
+   "tries": 455
+  },
+  "hebisch/343": {
+   "status": "answer",
+   "ms": 3010,
+   "cpu": 3015,
+   "eval": 3489868,
+   "builtins": 12740685,
+   "match": 0,
+   "steps": 55632868,
+   "tries": 455
+  },
+  "blake/186": {
+   "status": "answer",
+   "ms": 2808,
+   "cpu": 2937,
+   "eval": 1503036,
+   "builtins": 5312602,
+   "match": 54413,
+   "steps": 55577016,
+   "tries": 2478
+  },
+  "mit_bee/288": {
+   "status": "answer",
+   "ms": 1741,
+   "cpu": 1796,
+   "eval": 1140895,
+   "builtins": 4307934,
+   "match": 0,
+   "steps": 24381994,
+   "tries": 2478
+  },
+  "rubi/t_1_1_1_3/498": {
+   "status": "answer",
+   "ms": 3533,
+   "cpu": 3515,
+   "eval": 8253357,
+   "builtins": 33805850,
+   "match": 500670,
+   "steps": 57661202,
+   "tries": 147
+  },
+  "rubi/t_2_3/631": {
+   "status": "answer",
+   "ms": 4146,
+   "cpu": 4156,
+   "eval": 1444782,
+   "builtins": 5233002,
+   "match": 25041,
+   "steps": 52821840,
+   "tries": 1562
+  },
+  "rubi/t_3_1_4/81": {
+   "status": "answer",
+   "ms": 3506,
+   "cpu": 3484,
+   "eval": 5663718,
+   "builtins": 18505377,
+   "match": 208508,
+   "steps": 42605528,
+   "tries": 2721
+  },
+  "rubi/t_4_1_10/71": {
+   "status": "answer",
+   "ms": 3408,
+   "cpu": 3406,
+   "eval": 2838403,
+   "builtins": 10703012,
+   "match": 53059,
+   "steps": 43963849,
+   "tries": 3353
+  },
+  "rubi/t_5_1_4/2": {
+   "status": "answer",
+   "ms": 3632,
+   "cpu": 3843,
+   "eval": 4759748,
+   "builtins": 18454658,
+   "match": 56724,
+   "steps": 52525225,
+   "tries": 2700
+  },
+  "rubi/t_6_1_7/36": {
+   "status": "answer",
+   "ms": 5091,
+   "cpu": 5078,
+   "eval": 3199874,
+   "builtins": 13273274,
+   "match": 287711,
+   "steps": 61623249,
+   "tries": 3396
+  },
+  "rubi/t_7_1_4/45": {
+   "status": "answer",
+   "ms": 2453,
+   "cpu": 2421,
+   "eval": 1200698,
+   "builtins": 4639367,
+   "match": 28452,
+   "steps": 29797492,
+   "tries": 2324
+  },
+  "rubi/t_8_9/60": {
+   "status": "answer",
+   "ms": 3633,
+   "cpu": 3656,
+   "eval": 3342936,
+   "builtins": 13070880,
+   "match": 144170,
+   "steps": 48546821,
+   "tries": 11162
+  },
+  "rubi/t_4_2_2_1/580": {
+   "status": "answer",
+   "ms": 4625,
+   "cpu": 4578,
+   "eval": 9470909,
+   "builtins": 39849189,
+   "match": 648568,
+   "steps": 60548886,
+   "tries": 51533
+  },
+  "rubi/t_4_2_4_2/875": {
+   "status": "answer",
+   "ms": 4286,
+   "cpu": 4265,
+   "eval": 10359079,
+   "builtins": 43505892,
+   "match": 681727,
+   "steps": 67303883,
+   "tries": 54191
+  },
+  "rubi/t_4_2_3_1/534": {
+   "status": "answer",
+   "ms": 2239,
+   "cpu": 2234,
+   "eval": 6061153,
+   "builtins": 23316245,
+   "match": 234108,
+   "steps": 47775306,
+   "tries": 20176
+  },
+  "rubi/t_4_5_1_2/707": {
+   "status": "answer",
+   "ms": 4831,
+   "cpu": 4796,
+   "eval": 12361372,
+   "builtins": 51494380,
+   "match": 543399,
+   "steps": 110871146,
+   "tries": 42768
+  }
+ }
+}

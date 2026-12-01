@@ -146,9 +146,11 @@ let applyCore (name: string) (fn: LispValue) (args: LispValue list) : LispValue 
     let r =
         match fn with
         | LispBuiltin (Builtin f) ->
+            Debug.stepBuiltin <- Debug.stepBuiltin + 1L     // STEPS.COUNT.1
             Debug.push name args 0
             f args
         | LispFunc u ->
+            Debug.stepEval <- Debug.stepEval + 1L           // STEPS.COUNT.1
             Debug.push name args 0
             Debug.checkStack ()
             runBody u.Code (bindList u.Code fn args)
@@ -535,6 +537,7 @@ type CallNode(head: Node, headName: string, args: Node[], argForms: LispValue li
     // Обычный вызов builtin: кадр стека (имя, аргументы, позиция) и вызов со списком аргументов
     member _.CallBuiltinSlow(f: LispValue list -> LispValue, argl: LispValue list) : LispValue =
         let d = Debug.depth
+        Debug.stepBuiltin <- Debug.stepBuiltin + 1L         // STEPS.COUNT.1
         Debug.push headName argl posId
         let r = f argl
         Debug.depth <- d
@@ -565,6 +568,7 @@ type CallNode(head: Node, headName: string, args: Node[], argForms: LispValue li
     [<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>]
     member private _.CallFast(s: Scope, fv: LispValue, code: LambdaCode) : LispValue =
         let n = args.Length
+        Debug.stepEval <- Debug.stepEval + 1L               // STEPS.COUNT.1
         let slots = newFrame code fv
         for i in 0 .. n - 1 do setSlot slots i (args.[i].Eval s)
         if tail then
@@ -601,6 +605,7 @@ type CallNode(head: Node, headName: string, args: Node[], argForms: LispValue li
                 if code.Fast && args.Length = code.NParams then this.CallFast(s, fv, code)
                 else
                     // медленный путь: &rest, первый вызов (ленивая компиляция), неверное число аргументов
+                    Debug.stepEval <- Debug.stepEval + 1L   // STEPS.COUNT.1
                     let argl = this.ArgsList s
                     if tail then
                         Debug.replaceTop u.Name argl posId
@@ -630,12 +635,12 @@ type CallNode(head: Node, headName: string, args: Node[], argForms: LispValue li
                 if n = 1 then
                     let a = args.[0].Eval s
                     let r = if isNull fe || isNull fe.F1 then Unchecked.defaultof<LispValue> else fe.F1.Invoke a
-                    if isUnbound r then this.CallBuiltinSlow(f, [ a ]) else r
+                    if isUnbound r then this.CallBuiltinSlow(f, [ a ]) else (Debug.stepBuiltin <- Debug.stepBuiltin + 1L; r)
                 else
                     let a = args.[0].Eval s
                     let b = args.[1].Eval s
                     let r = if isNull fe || isNull fe.F2 then Unchecked.defaultof<LispValue> else fe.F2.Invoke(a, b)
-                    if isUnbound r then this.CallBuiltinSlow(f, [ a; b ]) else r
+                    if isUnbound r then this.CallBuiltinSlow(f, [ a; b ]) else (Debug.stepBuiltin <- Debug.stepBuiltin + 1L; r)
             else
                 let argl = this.ArgsList s
                 if Debug.hooked && (Debug.profiling || Debug.isTraced headName) then
@@ -680,7 +685,7 @@ type Prim1Node(c: Cell, fv: LispValue, f: LispValue list -> LispValue, op: int, 
                 | 4 -> FastBuiltins.fastCadr a
                 | 5 -> FastBuiltins.fastPair a
                 | _ -> f1.Invoke a
-            if isUnbound r then slow.CallBuiltinSlow(f, [ a ]) else r
+            if isUnbound r then slow.CallBuiltinSlow(f, [ a ]) else (Debug.stepBuiltin <- Debug.stepBuiltin + 1L; r)
         else slow.Eval s
 
 // Общая схема узла с двумя аргументами; op встраивается в Eval конкретного узла
@@ -690,7 +695,7 @@ let inline private prim2Eval (c: Cell) (fv: LispValue) (f: LispValue list -> Lis
         let a = arg1.Eval s
         let b = arg2.Eval s
         let r = op a b
-        if isUnbound r then slow.CallBuiltinSlow(f, [ a; b ]) else r
+        if isUnbound r then slow.CallBuiltinSlow(f, [ a; b ]) else (Debug.stepBuiltin <- Debug.stepBuiltin + 1L; r)
     else slow.Eval s
 
 type Prim2Node(c: Cell, fv: LispValue, f: LispValue list -> LispValue, f2: Func<LispValue, LispValue, LispValue>, arg1: Node, arg2: Node, slow: CallNode) =

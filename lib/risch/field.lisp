@@ -39,8 +39,27 @@
 (define (rs-zero? e)
   (let ((t (together e)))
     (cond ((equal? t 0) #t)
-          ((const-plain? t) #f)
-          (else (rs-zero-deep t)))))
+          ((rs-big-pow? t)
+           ; общий тест нуля (lib/zerotest.lisp): 3 целые точки вместо x, θᵢ и log n, together уже вычислена
+           (let ((v (zero-test t #f 'kernels 'points-only)))
+             (cond ((equal? v 'zero) #t)
+                   ((equal? v 'unknown) (set! rs-zero-unknown #t) #f)
+                   (else (rs-zero-plain t)))))
+          (else (rs-zero-plain t)))))
+(define (rs-zero-plain t)
+  (cond ((const-plain? t) #f)
+        (else (rs-zero-deep t))))
+
+; INT.FALSENE.1: together не канонична для высоких степеней суммы ((1 + θ)^300 и (1 + θ)^299 остаются разными атомами, разность
+; u·u^299 − u^300 не сокращается): «together ≠ 0» там не доказывает ненуля, а ложный ненуль даёт ложное «решения RDE нет» и
+; «интеграл неэлементарен» (exp((x + 300)·log(log x + 1)): тот же интеграл при показателе ≤ 256 берётся). Для таких выражений
+; (степень суммы с целым показателем > 32) нуль решает zero-test (CHECK.DUAL): точная подстановка трёх целых точек вместо x, θᵢ и
+; log n — 'zero везде 0 — нуль, 'nonzero — не нуль (идёт прежняя проверка), 'unknown (полюс, прочие функции) — «не знаю»
+; (rs-zero-unknown: rs-run отказывает, в таблицу неэлементарных ничего не пишется).
+(define (rs-big-pow? e)
+  (and (pair? e)
+       (or (and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e)) (> (abs (caddr e)) 32) (pair? (cadr e)))
+           (any? rs-big-pow? (cdr e)))))
 (define (rs-zero-deep t)
   (let ((vs (const-free-syms t)))
     (if (null? vs)

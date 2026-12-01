@@ -23,8 +23,16 @@ web/app/dist/
 ## LEAN.L2: локальный проект mathlib (6,9 ГБ) и олеаны — не коммитятся
 qedra-lean/
 
+## RUBI.GEN.1: исходники Rubi (.m) скачивает tools/rubi/fetch-source.mjs (коммит — в tools/rubi/SOURCE.txt)
+vendor/rubi/
+
+## L4: пакеты теорем собираются генератором перед прогоном
+lean/batch/
+lean/batch-narrow/
+
 ## INT.SUITE: сам корпус интегралов клонируется рядом и не коммитится;
 ## сырые результаты прогона сжимаются в results/*.jsonl.gz
 research/integration-suites/corpus/
 research/integration-suites/results/*.jsonl
 research/integration-suites/abbasi-cache/
+publish/local-checks.txt

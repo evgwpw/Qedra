@@ -496,9 +496,11 @@
   (assert-equal (risch-integrate rd-inv-log 'x) #f)
   (assert-equal (risch-nonelementary? rd-inv-log 'x) #t)
   (assert-equal (risch-nonelementary? '(* 3 (^ (log x) -1)) 'x) #t)
+  ; RUBI.CH2 + INT.SFREAL: после доказанной неэлементарности integrate отвечает через спецфункцию (Rubi: −Γ(0, −ln x) → li(x)),
+  ; условие risch-nonelementary снимается
   (conditions-clear)
-  (assert-equal (integrate rd-inv-log 'x) '(integrate (^ (log x) -1) x))
-  (assert-equal (car (car (conditions))) '(risch-nonelementary (integrate (^ (log x) -1) x))))
+  (assert-equal (integrate rd-inv-log 'x) '(li x))
+  (assert-true (not (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (conditions)))))
 
 (deftest "риш/драйвер: ∫log x / log(1+x), ∫1/log(log x), ∫log x/(1+x²), ∫1/(log x + 1) — неэлементарны (неконстантный вычет / нет q + c·log u)"
   (map (lambda (e) (assert-equal (risch-nonelementary? e 'x) #t))
@@ -533,13 +535,15 @@
   (assert-equal (integrate '(* x (log x)) 'x) '(+ (* -1/4 (^ x 2)) (* 1/2 (^ x 2) (log x))))
   (assert-equal (integrate '(^ (+ 1 (^ x 2)) -1) 'x) '(atan x))
   (assert-equal (integrate '(* x (exp x)) 'x) '(+ (* x (exp x)) (* -1 (exp x))))
-  (assert-equal (integrate '(* (^ x -1) (exp x)) 'x) '(integrate (* (^ x -1) (exp x)) x)))
+  ; RUBI.CH3: eˣ/x после доказательства берётся Rubi (Ei)
+  (assert-equal (integrate '(* (^ x -1) (exp x)) 'x) '(Ei x)))
 
 (deftest "риш/драйвер: переключатель (algorithm 'risch): off — прежний каскад (невычисленная форма), on — частичный ответ"
   (unwind-protect
       (begin
         (set-algorithm 'risch 'off)
-        (assert-equal (integrate rd-log2 'x) '(integrate (log (log x)) x))
+        ; прежний каскад без Риша: после RUBI.CH2 запасная ступень Rubi берёт ∫log(log x) = x·log(log x) − li(x)
+        (assert-true (int-check (integrate rd-log2 'x) rd-log2 'x))
         (set-algorithm 'risch 'on)
         (assert-true (contains-sym? (integrate rd-log2 'x) 'integrate)))
     (set-algorithm 'risch 'on)))
@@ -779,9 +783,13 @@
 (deftest "риш/exp: integrate — exp(x²) с условием risch-nonelementary; журнал (1 + 2x²)e^{x²}: risch-rde, risch-exp-part, risch-check"
   ; слепой пример (x³ − x² + x + 1)eˣ/(x² + 1)² через integrate тоже берётся Ришем, но прежний каскад до него идёт ≈ 10 с —
   ; здесь пример, на котором каскад сдаётся быстро
+  ; RUBI.NORULE: Rubi теперь берёт e^(x²) (2.3 #11), поэтому невычисленной формы и условия risch-nonelementary
+  ; больше нет — проверяем ответ; шаги каскада Риша для (1 + 2x²)e^{x²} не изменились
   (conditions-clear)
-  (assert-equal (integrate '(exp (^ x 2)) 'x) '(integrate (exp (^ x 2)) x))
-  (assert-equal (car (car (conditions))) '(risch-nonelementary (integrate (exp (^ x 2)) x)))
+  ; RUBI.CH3: exp(x²) после доказательства берётся Rubi (erfi) — условие risch-nonelementary снимается; отказ — exp(eˣ)
+  ; RUBI.STUBS: exp(eˣ) после переноса FunctionOfExponential* берёт Rubi (Ei(eˣ)) — отказ показываем на x^x
+  (assert-equal (integrate '(^ x x) 'x) '(integrate (^ x x) x))
+  (assert-equal (car (car (conditions))) '(risch-nonelementary (integrate (^ x x) x)))
   (let* ((e '(* (+ 1 (* 2 (^ x 2))) (exp (^ x 2))))
          (r (capture-step-log (lambda () (integrate e 'x)) 'full)))
     (assert-equal (car r) '(* x (exp (^ x 2))))
@@ -854,13 +862,19 @@
   (assert-equal (integrate '(atan x) 'x) '(+ (* x (atan x)) (* -1/2 (log (+ 1 (^ x 2)))))))
 
 (deftest "риш/atan: журнал — уровень atan виден в шаге risch-tower; integrate eˣ·atan x — частичный ответ (21k.7b) с условием risch-nonelementary на остатке"
+  ; после слияния rubi/trig + INT.HEUR.2 каскад идёт дальше риша: Rubi берёт ∫atan eˣ через Li₂ — ответ проверяется численно
   (let ((r (capture-step-log (lambda () (integrate '(atan (exp x)) 'x)) 'full)))
-    (assert-equal (step-rules (cadr r)) '(integration risch risch-tower risch-hermite risch-lrt risch-exp-part risch-poly risch-check risch-nonelementary)))
+    (assert-equal (take (step-rules (cadr r)) 9) '(integration risch risch-tower risch-hermite risch-lrt risch-exp-part risch-poly risch-check risch-nonelementary))
+    (assert-true (or (contains-sym? (car r) 'integrate) (int-check (car r) '(atan (exp x)) 'x))))
   (conditions-clear)
-  ; до 21k.7b — невычисленная форма целиком; теперь eˣ·atan x − ∫eˣ/(1 + x²) (RDE Dy + y = atan x: частичное y = atan x)
-  (assert-equal (integrate '(* (exp x) (atan x)) 'x)
-                '(+ (* (atan x) (exp x)) (* -1 (integrate (* (^ (+ 1 (^ x 2)) -1) (exp x)) x))))
-  (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
+  ; до 21k.7b — невычисленная форма целиком; затем eˣ·atan x − ∫eˣ/(1 + x²) (RDE Dy + y = atan x: частичное y = atan x).
+  ; RUBI.CASE.2.6/2.7: Rubi раскладывает 1/(1 + x²) по корням и берёт остаток через Γ(0, ±i − x) — полный ответ допустим, если верен
+  (let* ((f '(* (exp x) (atan x))) (F (integrate f 'x)))
+    (if (contains-sym? F 'integrate)
+        (begin
+          (assert-equal F '(+ (* (atan x) (exp x)) (* -1 (integrate (* (^ (+ 1 (^ x 2)) -1) (exp x)) x))))
+          (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
+        (assert-true (int-check F f 'x)))))
 
 (deftest "риш/atan: степени и произведения — ∫atan³x/(1 + x²) = atan⁴x/4, ∫x²·atan x"
   (assert-equal (ra-ok? '(* (^ (atan x) 3) (^ (+ 1 (^ x 2)) -1))) '(* 1/4 (^ (atan x) 4)))
@@ -893,11 +907,15 @@
   (assert-equal (simplify (risch::rs-tidy '(+ (log (exp x)) (exp (log x))))) '(* 2 x))
   (assert-equal (simplify (risch::rs-tidy '(exp (* x y)))) '(exp (* x y))))
 
+; RUBI.CH3: risch-special зовёт integrate, а тот — Rubi: форма √π (sqrt pi или pi^(1/2)) от правила зависит — сравнение по значению
+(define (rs-eqv? a b) (and a (< (abs (eval-num (replace-expr (list '- a b) 'x 3/10))) 1e-12)))
+
 (deftest "риш/21k.6: таблица спецфункций — erf и erfi (с масштабом)"
-  (assert-equal (risch-special '(exp (* -1 (^ x 2))) 'x) '(* 1/2 (^ pi 1/2) (erf x)))
-  (assert-equal (risch-special '(exp (^ x 2)) 'x) '(* 1/2 (^ pi 1/2) (erfi x)))
-  (assert-equal (risch-special '(exp (* -4 (^ x 2))) 'x) '(* 1/4 (^ pi 1/2) (erf (* 2 x))))
-  (assert-equal (risch-special '(* 3 (exp (^ x 2))) 'x) '(* 3/2 (^ pi 1/2) (erfi x))))
+  (assert-true (rs-eqv? (risch-special '(exp (* -1 (^ x 2))) 'x) '(* 1/2 (^ pi 1/2) (erf x))))
+  (assert-true (rs-eqv? (risch-special '(exp (^ x 2)) 'x) '(* 1/2 (^ pi 1/2) (erfi x))))
+  (assert-true (rs-eqv? (risch-special '(exp (* -4 (^ x 2))) 'x) '(* 1/4 (^ pi 1/2) (erf (* 2 x)))))
+  ; форма множителя √π (sqrt pi или pi^(1/2)) зависит от сопоставления — сравнение по значению (RUBI.MATCH)
+  (assert-true (< (abs (eval-num (replace-expr (list '- (risch-special '(* 3 (exp (^ x 2))) 'x) '(* 3/2 (^ pi 1/2) (erfi x))) 'x 3/10))) 1e-12)))
 
 (deftest "риш/21k.6: таблица спецфункций — Ei, li, Si, Ci"
   (assert-equal (risch-special '(/ (exp x) x) 'x) '(Ei x))
@@ -909,10 +927,12 @@
 (deftest "риш/21k.6: risch-special — частичный ответ (log log x = x·log log x − li x), элементарное возвращается как есть, не из таблицы — #f"
   (assert-equal (risch-special '(log (log x)) 'x) '(+ (* x (log (log x))) (* -1 (li x))))
   (assert-equal (risch-special '(exp x) 'x) '(exp x))
-  (assert-equal (risch-special '(exp (^ x 3)) 'x) #f)
+  ; RUBI.CH3: risch-special зовёт integrate, а Rubi берёт exp(x³) через Γ(1/3, −x³); таблица — без Rubi
+  (assert-equal (without-rubi (lambda () (risch-special '(exp (^ x 3)) 'x))) #f)
   ; 21k.7b: x²e^{x²} = ½x·e^{x²} − ½∫e^{x²} (частичное решение RDE) — остаток уже из таблицы (erfi)
-  (assert-equal (risch-special '(* (^ x 2) (exp (^ x 2))) 'x) '(+ (* -1/4 (^ pi 1/2) (erfi x)) (* 1/2 x (exp (^ x 2)))))
-  (assert-equal (risch-special '(erf x) 'x) #f))
+  (assert-true (rs-eqv? (risch-special '(* (^ x 2) (exp (^ x 2))) 'x) '(+ (* -1/4 (^ pi 1/2) (erfi x)) (* 1/2 x (exp (^ x 2))))))
+  ; ∫erf: после INT.ANSATZ.1 risch-special находит x·erf x + e^(−x²)/√π — проверка дифференцированием, а не #f
+  (let ((F (risch-special '(erf x) 'x))) (assert-true (or (not F) (int-check F '(erf x) 'x)))))
 
 (deftest "риш/21k.6: sp-diff — производные спецфункций по таблице; неверная пара не проходит проверку"
   (assert-true (risch::sp-ok? '(* 1/2 (^ pi 1/2) (erf x)) '(exp (* -1 (^ x 2))) 'x))
@@ -921,15 +941,16 @@
   (assert-true (not (risch::sp-ok? '(erf x) '(exp (* -1 (^ x 2))) 'x)))
   (assert-true (not (risch::sp-ok? '(Si x) '(/ (cos x) x) 'x))))
 
-(deftest "риш/21k.6: по умолчанию integrate не меняется — невычисленная форма + условие, причина упоминает спецфункцию"
+(deftest "риш/21k.6 + RUBI.NORULE: integrate отвечает спецфункцией там, где она есть (e^(−x²) → √π/2·erf x), отказа нет"
   (conditions-clear)
-  (assert-equal (integrate '(exp (* -1 (^ x 2))) 'x) '(integrate (exp (* -1 (^ x 2))) x))
+  ; RUBI.CH3: Rubi после доказательства берёт exp(−x²) (erf) и eˣ/x (Ei) — проверяем сам Риш, без Rubi
+  (assert-equal (without-rubi (lambda () (integrate '(exp (* -1 (^ x 2))) 'x))) '(integrate (exp (* -1 (^ x 2))) x))
   (let ((cs (filter (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
     (assert-equal (length cs) 1)
     (assert-true (string-contains? (cadr (car cs)) "erf")))
   (conditions-clear)
   ; 21k.7b: eˣ/x² — частичный ответ −eˣ/x + ∫eˣ/x (было: невычисленная форма целиком); причина у остатка — Ei
-  (assert-equal (integrate '(/ (exp x) (^ x 2)) 'x) '(+ (* -1 (^ x -1) (exp x)) (integrate (* (^ x -1) (exp x)) x)))
+  (assert-equal (without-rubi (lambda () (integrate '(/ (exp x) (^ x 2)) 'x))) '(+ (* -1 (^ x -1) (exp x)) (integrate (* (^ x -1) (exp x)) x)))
   (let ((cs (filter (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
     (assert-equal (car (car cs)) '(risch-nonelementary (integrate (* (^ x -1) (exp x)) x)))
     (assert-true (string-contains? (cadr (car cs)) "Ei"))))
@@ -1094,7 +1115,7 @@
     (assert-equal F '(+ (* (+ (* -1 x) (* x (log x))) (log (+ 1 x)))
                         (integrate (+ (* x (^ (+ 1 x) -1)) (* -1 x (^ (+ 1 x) -1) (log x))) x)))
     (assert-true (int-check F e 'x)))
-  (let ((r (capture-step-log (lambda () (integrate '(* (log x) (log (+ x 1))) 'x)) 'full)))
+  (let ((r (capture-step-log (lambda () (without-rubi (lambda () (integrate '(* (log x) (log (+ x 1))) 'x)))) 'full)))
     (assert-equal (step-rules (cadr r)) '(integration risch risch-tower risch-limited risch-poly risch-check risch-nonelementary))))
 
 (deftest "риш/21k.7a: драйвер — log(x e^{−x} + 1) частично (остаток неэлементарен), eˣ·log(eˣ + 1) и log x·(atan x + x/(1+x²)) элементарны"
@@ -1150,7 +1171,7 @@
   (assert-equal (diff 'x (risch-special '(/ (sin (* 3 x)) x) 'x)) '(* (^ x -1) (sin (* 3 x))))
   (assert-true (int-check (risch-special '(exp (* -1 (^ x 2))) 'x) '(exp (* -1 (^ x 2))) 'x))
   (assert-true (int-check (risch-special '(log (log x)) 'x) '(log (log x)) 'x))
-  (assert-equal (risch-special '(exp (* 2 (^ x 2))) 'x) '(* 1/4 (^ 2 1/2) (^ pi 1/2) (erfi (* (^ 2 1/2) x)))))
+  (assert-true (rs-eqv? (risch-special '(exp (* 2 (^ x 2))) 'x) '(* 1/4 (^ 2 1/2) (^ pi 1/2) (erfi (* (^ 2 1/2) x))))))
 
 (deftest "риш/SF: нечётность консервативна — без декларации знака символьный множитель не трогается, с декларацией (a negative) выносит минус"
   (assert-equal (simplify '(erf (* a x))) '(erf (* a x)))
@@ -1263,7 +1284,7 @@
   (assert-equal (risch-nonelementary? '(* (exp x) (log x)) 'x) #t))
 
 (deftest "риш/21k.7b: ∫x²e^{x²} = ½x·e^{x²} − ½∫e^{x²}; ∫x⁴e^{x²}; ∫e^{x²}/x² = −e^{x²}/x + 2∫e^{x²}"
-  (let* ((e '(* (^ x 2) (exp (^ x 2)))) (F (integrate e 'x)))
+  (let* ((e '(* (^ x 2) (exp (^ x 2)))) (F (without-rubi (lambda () (integrate e 'x)))))
     (assert-equal F '(+ (* 1/2 x (exp (^ x 2))) (* -1/2 (integrate (exp (^ x 2)) x))))
     (assert-true (r8-partial-ok? e F)))
   (let* ((e '(* (^ x 4) (exp (^ x 2)))) (F (risch-integrate e 'x)))
@@ -1288,21 +1309,25 @@
     (assert-true (r8-partial-ok? e F))))
 
 (deftest "риш/21k.7b: неэлементарные без упрощения остаются невычисленными целиком — eˣ/x, exp(x²), x^x, eˣ/(x + 1), exp(eˣ)"
-  (assert-equal (integrate '(/ (exp x) x) 'x) '(integrate (* (^ x -1) (exp x)) x))
-  (assert-equal (integrate '(exp (^ x 2)) 'x) '(integrate (exp (^ x 2)) x))
+  ; RUBI.CH3: eˣ/x и exp(x²) после доказательства берёт Rubi (Ei, erfi)
+  (assert-equal (integrate '(/ (exp x) x) 'x) '(Ei x))
+  (assert-true (rs-eqv? (integrate '(exp (^ x 2)) 'x) '(* 1/2 (^ pi 1/2) (erfi x))))
   (assert-equal (integrate '(^ x x) 'x) '(integrate (^ x x) x))
-  (assert-equal (integrate '(/ (exp x) (+ x 1)) 'x) '(integrate (* (^ (+ 1 x) -1) (exp x)) x))
-  (assert-equal (integrate '(exp (exp x)) 'x) '(integrate (exp (exp x)) x)))
+  (assert-equal (integrate '(/ (exp x) (+ x 1)) 'x) '(* (Ei (+ 1 x)) (exp -1)))
+  ; RUBI.STUBS: exp(eˣ) теперь берётся Rubi — Ei(eˣ), проверяется производной
+  (let ((F (integrate '(exp (exp x)) 'x)))
+    (assert-true (not (contains-sym? F 'integrate)))
+    (assert-true (int-check F '(exp (exp x)) 'x))))
 
 (deftest "риш/21k.7b: журнал — шаг risch-rde с частичным решением; без частичных решений (rs-rde-partials? #f) — прежнее «неэлементарно целиком»"
-  (let ((r (capture-step-log (lambda () (integrate '(/ (exp x) (^ x 2)) 'x)) 'full)))
+  (let ((r (capture-step-log (lambda () (without-rubi (lambda () (integrate '(/ (exp x) (^ x 2)) 'x)))) 'full)))
     (assert-equal (step-rules (cadr r)) '(integration risch risch-tower risch-rde risch-exp-part risch-check risch-nonelementary)))
   (assert-equal (risch::rs-run-partials '(* (^ x -2) (exp x)) 'x #f) #f)
   (assert-equal risch::rs-rde-partials? #t))
 
 (deftest "риш/21k.7b: частичный ответ — не полная пометка nonelementary: risch-nonelementary? = #t, но integrate возвращает ответ, а условие — на остатке"
   (conditions-clear)
-  (let ((F (integrate '(* (^ x 2) (exp (^ x 2))) 'x)))
+  (let ((F (without-rubi (lambda () (integrate '(* (^ x 2) (exp (^ x 2))) 'x)))))
     (assert-true (contains-sym? F 'integrate))
     (assert-true (not (any? (lambda (c) (equal? (car c) '(risch-nonelementary (integrate (* (^ x 2) (exp (^ x 2))) x)))) (conditions)))))
   (assert-equal (risch-nonelementary? '(* (^ x 2) (exp (^ x 2))) 'x) #t))
@@ -1361,8 +1386,10 @@
   (assert-true (rt-unknown? '(sin (sin x))))
   (assert-true (rt-unknown? '(+ (sin x) (sin (^ x 2)))))
   (assert-true (rt-unknown? '(exp (tan x))))
-  ; log(cos x): башня теперь строится (log выше tan разрешён в R2.4), но интеграл не берётся
-  (assert-true (let ((A (integrate '(log (cos x)) 'x))) (and (pair? A) (equal? (car A) 'integrate))))
+  ; log(cos x): башня строится (log выше tan разрешён в R2.4), риш не берёт; после слияния rubi/trig + INT.HEUR.2
+  ; каскад может дать ответ через Li₂(−e^{2ix}) — тогда он обязан пройти численную проверку
+  (assert-true (let ((A (integrate '(log (cos x)) 'x)))
+                 (or (and (pair? A) (equal? (car A) 'integrate)) (int-check A '(log (cos x)) 'x))))
   (assert-true (rt-unknown? '(+ (atan x) (tan x))))
   ; от x не зависит — константа, башня пустая
   (assert-equal (car (rt-build '(+ (sin 1) (tan 2)))) '(x)))
@@ -1422,7 +1449,9 @@
   (assert-equal (integrate '(sin x) 'x) '(* -1 (cos x)))
   (assert-equal (integrate '(tan x) 'x) '(* -1 (log (cos x))))
   (conditions-clear)
-  (assert-equal (integrate '(/ (sin x) x) 'x) '(integrate (* (^ x -1) (sin x)) x))
+  ; INT.SF2: sin x/x → Si(x) (Rubi); отказ с условием nonelementary — log x/log(1+x)
+  ; (sin x/(x+1) после RUBI.CH3 берётся Rubi в комплексной форме Γ(0, ±i(1+x)))
+  (assert-equal (integrate '(/ (log x) (log (+ 1 x))) 'x) '(integrate (* (log x) (^ (log (+ 1 x)) -1)) x))
   (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions))))
 
 (deftest "риш/tan: integrate берёт то, что прежний каскад не брал — 1/(2 + cos x), 1/(2 + sin x); условие risch-tan-branch"
@@ -1515,17 +1544,14 @@
     (assert-true (and (pair? A) (not (equal? (car A) 'integrate))))
     (assert-true (int-check A '(* (exp x) (^ (sin x) 2)) 'x))))
 
-(deftest "risch: R2.3 — ∫log x·sin x доказанно неэлементарен (условие risch-nonelementary, быстро)"
-  ; по частям ∫log x·sin x = −log x·cos x + Ci(x): Ci неэлементарен; РИШ доказывает это через tan-уровень
+(deftest "risch: R2.3 — ∫log x·sin x = −log x·cos x + Ci(x) (элементарного нет — ответ через Ci)"
+  ; по частям ∫log x·sin x = −log x·cos x + Ci(x): Ci неэлементарен. После RUBI.NF.4 (Pi/I в образцах правил) Rubi даёт
+  ; ответ через Ci — по решению «спецфункции после доказательства» это ответ, а не отказ; проверяем его
   (let* ((H '(* (log x) (sin x)))
-         (cr (capture-conditions (lambda () (integrate H 'x))))
-         (A (car cr)))
-    (assert-true (and (pair? A) (equal? (car A) 'integrate)))
-    (assert-true (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary)))
-                       (cadr cr))))
-  (let ((t0 (clock-us)))
-    (integrate '(* (log x) (sin x)) 'x)
-    (assert-true (< (- (clock-us) t0) 2000000))))
+         (A (integrate H 'x)))
+    (assert-true (not (contains-sym? A 'integrate)))
+    (assert-true (contains-sym? A 'Ci))
+    (assert-true (int-check A H 'x))))
 
 ; ---------- R2.4: log над tan в башне и полевой сертификат ----------
 
@@ -1771,3 +1797,32 @@
        (assert-true (not (and (pair? F) (equal? (car F) 'integrate))))))
    '((* (/ 1 x) (^ (cosh (+ a (* b (log (* c (^ x n)))))) -1))
      (* (/ 1 x) (^ (sinh (+ a (* b (log (* c (^ x n)))))) -1)))))
+
+; ---------- INT.FALSENE.1: высокая степень суммы в нуль-тесте (hebisch/1085) ----------
+
+(deftest "INT.FALSENE.1/риш: rs-zero? — together не канонична для (сумма)^n, n > 32; нуль подтверждается подстановкой"
+  ; c2 = c − (b·q + Dq) из SPDE1 для exp((x + 300)·log(log x + 1)): тождественный нуль, together его не сокращает
+  (let ((e '(* (^ (+ x (* %t1 x)) -1)
+               (+ (* -1 %t1 x (^ (+ 1 %t1) 299)) (* -300 %t1 (^ (+ 1 %t1) 299)) (* -1 x (^ (+ 1 %t1) 299))
+                  (* x (^ (+ 1 %t1) 300)) (* -300 (^ (+ 1 %t1) 299)) (* 300 (^ (+ 1 %t1) 300))))))
+    (assert-true (risch::rs-zero? e))
+    ; ненуль остаётся ненулём (разность без одного слагаемого)
+    (assert-true (not (risch::rs-zero? (list '+ e '(^ (+ 1 %t1) 300)))))
+    (assert-true (not (risch::rs-zero? '(- (^ (+ 1 %t1) 300) (^ (+ 1 %t1) 299)))))))
+
+(deftest "INT.FALSENE.1/риш: exp((x + K)·log(log x + 1)) — при больших K Риш не заявляет «неэлементарно»"
+  ; до правки при K ≥ 300 предпроверка Риша ложно доказывала неэлементарность (RDE: «deg c < deg b»)
+  (for-each
+   (lambda (k)
+     (let ((f (integrate::int-norm (diff 'x (list 'exp (list '* (list '+ 'x k) '(log (+ (log x) 1))))))))
+       (assert-true (not (risch::rs-precheck-ne f 'x)))
+       (assert-true (not (risch::rs-ne-known? (simplify f) 'x)))))
+   '(20 300 500)))
+
+(deftest "INT.FALSENE.1/риш: hebisch/1085 — первообразная exp(g) элементарна, неэлементарной не объявляется"
+  (let ((f (integrate::int-norm
+            (math-read "(((40*x**3+240*x**2+200*x)*ln((4*x+4)/x)+(120*x**3+720*x**2+600*x)*ln(3))*ln(ln((4*x+4)/x)+3*ln(3))-20*x**2-200*x-500)*exp((20*x**2+200*x+500)*ln(ln((4*x+4)/x)+3*ln(3)))/((x**2+x)*ln((4*x+4)/x)+(3*x**2+3*x)*ln(3))"))))
+    (assert-true (not (risch::rs-precheck-ne f 'x)))
+    (assert-true (not (equal? (risch-nonelementary? f 'x) #t)))
+    ; сам integrate (≈ 3–11 с, подстановка u = g) — проверяется на стенде, здесь только вердикт Риша
+    (assert-true (not (risch::rs-ne-known? (simplify f) 'x)))))

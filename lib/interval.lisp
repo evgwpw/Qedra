@@ -244,15 +244,34 @@
 (define (iv-square-n r i k)
   (if (= i k) r (iv-square-n (iv-mul2 r r) (+ i 1) k)))
 
+; INT.GUARD.1: положительный интервал, концы округлены НАРУЖУ до bits значащих двоичных разрядов (относительная
+; сетка). Без округления знаменатель ряда exp растёт при каждом возведении в квадрат (×2^k знаков), и e^(2·e³) или
+; e^(e¹⁰) считались минутами и часами (зависание integrate на константах вида exp(exp(10))).
+(define (iv-round-rel-out X bits)
+  (let* ((lo (iv-lo X)) (hi (iv-hi X))
+         (sl (iv-pow2-int (- bits (iv-log2-floor lo))))
+         (sh (iv-pow2-int (- bits (iv-log2-floor hi)))))
+    (iv (/ (floor (* lo sl)) sl) (/ (- (floor (* (- hi) sh))) sh))))
+
+; возведение в квадрат k раз с округлением после каждого шага (r > 0)
+(define (iv-square-n-round r i k bits)
+  (if (= i k) r (iv-square-n-round (iv-round-rel-out (iv-mul2 r r) bits) (+ i 1) k bits)))
+
+; e^q при q > iv-exp-max не вычисляется (число знаков результата ≈ 0,43·q): ошибка, а не часы вычислений;
+; const-enclosure ловит её и возвращает #f («не вычислимо»)
+(define iv-exp-max 100000)
+
 ; (iv-exp-point q) — e^q для точного q; e^x = (e^(x/2^k))^(2^k)
 (define (iv-exp-point q)
   (cond ((< q 0) (iv-recip (iv-exp-point (- q))))
         ((<= q 1/2) (iv-exp-taylor (iv q q)))
+        ((> q iv-exp-max) (error "interval: аргумент exp слишком велик" q))
         (else
          (let* ((k (iv-exp-shift q))
                 (y (/ q (iv-pow2-int k)))
-                (s (iv-exp-taylor (iv y y))))
-           (iv-square-n s 0 k)))))
+                (bits (+ (* 4 iv-digits) k 40))
+                (s (iv-round-rel-out (iv-exp-taylor (iv y y)) bits)))
+           (iv-square-n-round s 0 k bits)))))
 
 ; (iv-exp X) — e^x на интервале (монотонна: по концам)
 (define (iv-exp X) (iv (iv-lo (iv-exp-point (iv-lo X))) (iv-hi (iv-exp-point (iv-hi X)))))

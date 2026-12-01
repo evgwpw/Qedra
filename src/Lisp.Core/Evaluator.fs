@@ -206,8 +206,40 @@ let checkModules (env: Env) : string list =
 
 // Список builtins без дубликатов: каждое имя регистрируется ровно один раз
 // (раньше последняя регистрация «перекрывала» предыдущую — этот паттерн убран в шаге 15a)
+// Шаг STEPS.COUNT.1: «тяжёлые» builtin-ы (внутри — многочлены/упрощение; один вызов стоит миллисекунды, а шаг счётчика — один)
+// добавляют к Debug.stepWeight размер аргументов (число узлов дерева) — детерминированно, без часов
+let private heavyNames : Set<string> =
+    set [ "together"; "cancel"; "numer"; "denom"; "apart"; "poly-gcd"; "poly-lcm"; "poly-quotient"; "poly-remainder"; "simplify"
+          "expand"; "factor"; "diff"; "sqfree"; "factor-list"; "eval-num"; "subst"; "nroots"; "real-roots"; "coeff"; "groebner-basis-raw" ]
+
+// Вес одного узла аргумента, в шагах: подгонка по 195 задачам (research/tests/STEPS.md): ≈ 2,7 мкс на узел против ≈ 0,06 мкс на шаг → ≈ 45
+let private weightPerNode = 45L
+
+// Обход с явным стеком: глубокие выражения (тест «простое выражение в simplify на глубине») рекурсией переполняют системный стек
+let private nodeCount (v: LispValue) : int64 =
+    let st = System.Collections.Generic.Stack<LispValue>()
+    st.Push v
+    let mutable n = 0L
+    while st.Count > 0 do
+        n <- n + 1L
+        match st.Pop() with
+        | LispList xs -> for x in xs do st.Push x
+        | LispPair (a, b) -> st.Push a; st.Push b
+        | _ -> ()
+    n
+
+let private weighted (name: string, v: LispValue) : string * LispValue =
+    match v with
+    | LispBuiltin (Builtin f) when heavyNames.Contains name ->
+        name, LispBuiltin (Builtin (fun args ->
+            let n = List.fold (fun a x -> a + nodeCount x) 0L args
+            Debug.stepWeight <- Debug.stepWeight + weightPerNode * n
+            f args))
+    | _ -> name, v
+
 let private allBuiltinsList : (string * LispValue) list =
-    allBuiltins @ ObjectBuiltins.objectBuiltins @ DebugBuiltins.debugBuiltins @ CasBuiltins.all @ PolyBuiltins.all @ AlgoBuiltins.all @ MathLangBuiltins.all @ ListBuiltins.all
+    (allBuiltins @ ObjectBuiltins.objectBuiltins @ DebugBuiltins.debugBuiltins @ CasBuiltins.all @ PolyBuiltins.all @ ModLinBuiltins.all @ AlgoBuiltins.all @ MathLangBuiltins.all @ ListBuiltins.all @ AcMatchBuiltins.all)
+    |> List.map weighted
 
 // Шаг 21h'': имена всех builtin окружения (включая определяемые в newEnv) — для проверки справочника docs\lisp-library-guide.md
 let builtinNames : string list =

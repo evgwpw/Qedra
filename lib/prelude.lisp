@@ -244,6 +244,12 @@
 (load (string-append lib-dir "constzero.lisp"))
 ; Шаг PL: полилогарифм Li_s и функция Ламберта W (численные значения; тождества — в rules.lisp)
 (load (string-append lib-dir "polylog.lisp"))
+; Шаг ZETA.HURWITZ: дзета Гурвица ζ(s, a) — связь с полигаммой, численное значение (производная и eval-num — в F#-ядре)
+(load (string-append lib-dir "hurwitz.lisp"))
+; Шаг CHECK.DUAL: значение и производная в точке через дуальные числа (независимая сверка первообразной; после polylog)
+(load (string-append lib-dir "dual.lisp"))
+; Шаг CHECK.DUAL: общий тест нуля zero-test 'zero|'nonzero|'unknown (после constzero; до risch и integrate)
+(load (string-append lib-dir "zerotest.lisp"))
 ; Шаг DIM.1: величины с единицами, перевод, проверка размерности
 (load (string-append lib-dir "units.lisp"))
 ; Шаг OPT.1: критические точки, гессиан, множители Лагранжа (после solve и linalg)
@@ -283,11 +289,34 @@
 (load (string-append lib-dir "integrate/check.lisp"))
 ; параметры в интегралах: разбор случаев по знаку/нулю параметра, piecewise
 (load (string-append lib-dir "integrate/param.lisp"))
+; Шаг INT.ANSATZ.1: интегрирование анзацем (последняя ступень каскада после Rubi)
+(load (string-append lib-dir "integrate/ansatz.lisp"))
+; Шаг INT.ANSATZ.7: метод Блейка (псевдоэллиптические интегралы), ступень после Rubi, до анзаца
+(load (string-append lib-dir "integrate/blake.lisp"))
+(load (string-append lib-dir "integrate/subst.lisp"))
+; Шаг INT.HEUR: приёмы «как у модели» (e^(обратная гиперболическая), подстановка обратной функцией, анзац по структуре)
+(load (string-append lib-dir "integrate/heur.lisp"))
+; Шаг INT.ANSATZ.8: строгая часть метода Блейка (эрмитова форма, сертификат неэлементарности) для S(x)·√q(x)
+(load (string-append lib-dir "integrate/ansatz-cert.lisp"))
+; Шаг INT.OWN.B9: определённые интегралы с параметрами через размерности + квадратура + PSLQ (эксперимент, до api)
+(load (string-append lib-dir "integrate/dimensional.lisp"))
+; Шаг INT.FLOOR: определённые интегралы с floor/ceiling — разбиение по точкам скачков (до api: int-definite зовёт ifl-definite)
+(load (string-append lib-dir "integrate/floor.lisp"))
+; Шаг ZETA.HURWITZ: ∫ Σ c·x^m·ζ(σ, a+bx) — интегрирование по частям по сумме целиком (до api: ступень int-hz-fallback)
+(load (string-append lib-dir "integrate/hurwitz.lisp"))
 (load (string-append lib-dir "integrate/api.lisp"))
 
 ; RUBI.1: правила Rubi как данные (утилиты и движок; сами правила грузятся лениво)
+; RUBI.NF: одна нормальная форма выражения (автовычисление языка правил Rubi) — до утилит и движка
+(load (string-append lib-dir "rubi/nf.lisp"))
 (load (string-append lib-dir "rubi/utils.lisp"))
+; RUBI.STUBS: девять утилит, бывших заглушками (FunctionOfQ, FunctionOfExponential*, FunctionOfLinear, ...)
+(load (string-append lib-dir "rubi/utils-s.lisp"))
 (load (string-append lib-dir "rubi/engine.lisp"))
+; RUBI.NF.2: инертная тригонометрия — сгенерированные из IUF.m клаузы Fix/UnifyInertTrigFunction
+; (после движка: применятелю нужны ac-match и rubi-eval-подобное вычисление правых частей)
+(load (string-append lib-dir "rubi/inert.lisp"))
+(load (string-append lib-dir "rubi/inert-rules.lisp"))
 
 ; Шаг ODE.0: каркас ОДУ (после integrate/solve/linalg)
 (load (string-append lib-dir "ode/core.lisp"))
@@ -318,6 +347,8 @@
 (load (string-append lib-dir "ode/specfun-ode.lisp"))
 ; Шаг WEB.PLOT: численное решение задачи Коши (RK45) и проверка по невязке
 (load (string-append lib-dir "ode/numeric.lisp"))
+; Шаг PDE.0: каркас УрЧП — классификатор, диспетчер, pdsolve-check (после ОДУ, limit, domain)
+(load (string-append lib-dir "pde/core.lisp"))
 
 ; Шаг 21k: алгоритм Риша — арифметика K[θ] над башней exp-log (подшаг 21k.1; дальше tower/reduce/driver/rde)
 (load (string-append lib-dir "risch/field.lisp"))
@@ -398,6 +429,12 @@
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)
 (load (string-append lib-dir "specfun.lisp"))
+; Шаг PDE.1: задача Штурма–Лиувилля, нули Бесселя, собственные функции (после fourier и specfun)
+(load (string-append lib-dir "pde/sl.lisp"))
+; Шаг PDE.2: разделение переменных (декарт): тепло, волна, Лаплас на прямоугольнике, сертификат ряда
+(load (string-append lib-dir "pde/sep.lisp"))
+; Шаг PDE.3: характеристики (1-й порядок, Бюргерс), канонический вид 2-го порядка, Даламбер
+(load (string-append lib-dir "pde/char.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

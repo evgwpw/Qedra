@@ -89,8 +89,14 @@
                                     (string-append "(-" (car args) ")")
                                     (string-append "(" (lean-join args " - ") ")")))
                  ((equal? h '/) (string-append "(" (lean-join args " / ") ")"))
-                 ((equal? h '^) (lean-power (car args) (caddr e)))
-                 ((equal? h 'sqrt) (string-append "Real.sqrt (" (car args) ")"))
+                 ((equal? h '^)
+                  ; (b^p)^n при целом n и рациональном p даёт b^(p*n) — снимает ((a^(1/2))^2)
+                  (if (and (pair? (cadr e)) (equal? (car (cadr e)) '^)
+                           (integer? (caddr e)) (number? (caddr (cadr e)))
+                           (not (integer? (caddr (cadr e)))))
+                      (lean-power (car args) (* (caddr (cadr e)) (caddr e)))
+                      (lean-power (car args) (caddr e))))
+                 ((equal? h 'sqrt) (lean-power (car args) 1/2))
                  ((equal? h 'exp) (string-append "Real.exp (" (car args) ")"))
                  ((equal? h 'log) (string-append "Real.log (" (car args) ")"))
                  ((equal? h 'sin) (string-append "Real.sin (" (car args) ")"))
@@ -108,14 +114,121 @@
 ; (^ a n): n ≥ 0 — x ^ n; n < 0 — a⁻¹ ^ |n|; дробный — rpow с вещественным показателем
 (define (lean-power base n)
   (cond ((and (integer? n) (= n 0)) "(1 : ℝ)")
+        ((and (integer? n) (= n 1)) base)
         ((and (integer? n) (> n 0))
          (string-append "(" base " ^ " (number->string n) ")"))
         ((and (integer? n) (< n 0))
+         ; скобки вокруг base обязательны: «Real.cos (x)⁻¹» Lean читает как «cos (x⁻¹)»
          (let ((k (- n)))
            (if (= k 1)
-               (string-append "(" base "⁻¹)")
-               (string-append "((" base "⁻¹) ^ " (number->string k) ")"))))
+               (string-append "((" base ")⁻¹)")
+               (string-append "(((" base ")⁻¹) ^ " (number->string k) ")"))))
         (else (string-append "(" base " ^ " (lean-number-lit n) ")"))))
+
+; ----- страж пустых теорем (L4): есть ли x, при котором все гипотезы выполнены -----
+; Несовместные гипотезы делают «passed» бессмысленным, поэтому рядом с каждой теоремой
+; печатается example : ∃ x, h1 ∧ … ∧ hn, свидетель — точка, найденная численно здесь.
+
+; численное значение дерева при x = v; #f — посчитать нельзя
+(define (lean-num-eval e x v)
+  (cond ((number? e) e)
+        ((equal? e x) v)
+        ((not (pair? e)) #f)
+        ((equal? (car e) '+)
+         (let loop ((xs (cdr e)) (acc 0))
+           (if (null? xs) acc
+               (let ((a (lean-num-eval (car xs) x v)))
+                 (if a (loop (cdr xs) (+ acc a)) #f)))))
+        ((equal? (car e) '*)
+         (let loop ((xs (cdr e)) (acc 1))
+           (if (null? xs) acc
+               (let ((a (lean-num-eval (car xs) x v)))
+                 (if a (loop (cdr xs) (* acc a)) #f)))))
+        ((equal? (car e) '-)
+         (if (null? (cddr e))
+             (let ((a (lean-num-eval (cadr e) x v))) (if a (- a) #f))
+             (let ((a (lean-num-eval (cadr e) x v)) (b (lean-num-eval (caddr e) x v)))
+               (if (and a b) (- a b) #f))))
+        ((equal? (car e) '/)
+         (let ((a (lean-num-eval (cadr e) x v)) (b (lean-num-eval (caddr e) x v)))
+           (if (and a b (not (equal? b 0))) (/ a b) #f)))
+        ((equal? (car e) '^)
+         (let ((a (lean-num-eval (cadr e) x v)) (p (caddr e)))
+           (cond ((or (not a) (not (number? p))) #f)
+                 ((and (integer? p) (not (< p 0)))
+                  (let loop ((k p) (acc 1))
+                    (if (equal? k 0) acc (loop (- k 1) (* acc a)))))
+                 ; дробная степень считается через exp/log — так получаем float, а не алгебраическое число
+                 ((and (number? a) (> (* 1.0 a) 0)) (exp (* (* 1.0 p) (log (* 1.0 a)))))
+                 (else #f))))
+        ((equal? (car e) 'cos) (let ((a (lean-num-eval (cadr e) x v))) (if a (cos a) #f)))
+        ((equal? (car e) 'sin) (let ((a (lean-num-eval (cadr e) x v))) (if a (sin a) #f)))
+        ((equal? (car e) 'tan) (let ((a (lean-num-eval (cadr e) x v))) (if a (tan a) #f)))
+        ((equal? (car e) 'exp) (let ((a (lean-num-eval (cadr e) x v))) (if a (exp a) #f)))
+        ((equal? (car e) 'log) (let ((a (lean-num-eval (cadr e) x v))) (if (and a (> (* 1.0 a) 0)) (log a) #f)))
+        ; sqrt и гиперболические — через exp/log и явные формулы, чтобы получить float
+        ((equal? (car e) 'sqrt)
+         (let ((a (lean-num-eval (cadr e) x v))) (if (and a (> (* 1.0 a) 0)) (exp (* 0.5 (log (* 1.0 a)))) #f)))
+        ((equal? (car e) 'sinh)
+         (let ((a (lean-num-eval (cadr e) x v))) (if a (/ (- (exp a) (exp (- a))) 2.0) #f)))
+        ((equal? (car e) 'cosh)
+         (let ((a (lean-num-eval (cadr e) x v))) (if a (/ (+ (exp a) (exp (- a))) 2.0) #f)))
+        ((equal? (car e) 'tanh)
+         (let ((a (lean-num-eval (cadr e) x v)))
+           (if a (let ((e2 (exp (* 2.0 a)))) (/ (- e2 1.0) (+ e2 1.0))) #f)))
+        (else #f)))
+
+; гипотеза выполнена при x = v — с запасом от нуля, чтобы свидетель проходил norm_num
+(define (lean-hyp-holds? key x v)
+  (let ((op (car key)))
+    (cond ((equal? op '>)                                   ; ключ (list '> 0 u) — это «0 < u» (§1.4)
+           (let ((a (lean-num-eval (caddr key) x v)))
+             (and a (> (* 1.0 a) 1e-6))))
+          ((equal? op '!=)
+           (let ((a (lean-num-eval (cadr key) x v)))
+             (and a (> (abs (* 1.0 a)) 1e-6))))
+          ((equal? op 'in)                                  ; -1 < u < 1
+           (let ((a (lean-num-eval (cadr key) x v)))
+             (and a (> (* 1.0 a) -0.999999) (< (* 1.0 a) 0.999999))))
+          (else #f))))
+
+(define lean-vacuity-candidates (list 0 1 2 -1 3 -2 4 -3 5))
+
+(define (lean-hyps-hold? hyps x v)
+  (cond ((null? hyps) #t)
+        ((lean-hyp-holds? (car (car hyps)) x v) (lean-hyps-hold? (cdr hyps) x v))
+        (else #f)))
+
+(define (lean-vacuity-point hyps x)
+  (let loop ((cs lean-vacuity-candidates))
+    (cond ((null? cs) #f)
+          ((lean-hyps-hold? hyps x (car cs)) (car cs))
+          (else (loop (cdr cs))))))
+; пример «гипотезы совместны»; точка не нашлась — пример заведомо ложный, статус будет vacuous?
+(define (lean-vacuity-example id hyps x)
+  (if (null? hyps)
+      ""
+      (let ((point (lean-vacuity-point hyps x)))
+        (if (not point)
+            (string-append
+             "-- vacuous-check: " id " — точка не найдена\n"
+             "example : (0 : ℝ) = 1 := by norm_num\n\n")
+            (let ((body (let loop ((hs hyps) (acc ""))
+                          (if (null? hs) acc
+                              (loop (cdr hs) (string-append acc (if (equal? acc "") "" " ∧ ")
+                                                            "(" (cadr (car hs)) ")")))))
+                  (holes (let loop ((hs hyps) (acc ""))
+                           (if (null? hs) acc
+                               (loop (cdr hs) (string-append acc (if (equal? acc "") "" ", ") "?_"))))))
+              (string-append
+               "-- vacuous-check: " id " (x = " (number->string point) ")\n"
+               "example : ∃ x : ℝ, " body " := by\n"
+               "  refine ⟨" (number->string point) ", " holes "⟩ <;> first\n"
+               "    | (norm_num; done)\n"
+               "    | (positivity; done)\n"
+               "    | (exact Real.log_pos (by norm_num); done)\n"
+               "    | (exact Real.log_ne_zero_of_pos_of_ne_one (by norm_num) (by norm_num); done)\n"
+               "    | (constructor <;> norm_num; done)\n\n"))))))
 
 ; ----- гипотезы §1.4 -----
 
@@ -161,6 +274,15 @@
     (if p (string-append "(ne_of_gt " p ".1) (ne_of_lt " p ".2)")
         "(by constructor <;> linarith) (by constructor <;> linarith)")))
 
+; знаменатель-произведение даёт u ≠ 0 по каждому множителю: этого требует field_simp
+; (из «x · (x²−1)^(1/2) ≠ 0» иначе не вывести «x ≠ 0»)
+(define (lean-add-ne-hyps u hyps)
+  (if (and (pair? u) (equal? (car u) '*))
+      (let loop ((xs (cdr u)) (hs hyps))
+        (if (null? xs) hs
+            (loop (cdr xs) (lean-add-ne-hyps (car xs) hs))))
+      (lean-add-hyp (list '!= u 0) (lean-ne-type u) hyps)))
+
 ; автоматические гипотезы по дереву: знаменатель, log/sqrt/rpow, asin/acos
 (define (lean-collect-hyps e x hyps)
   (cond ((or (not (pair? e)) (null? e)) hyps)
@@ -168,7 +290,7 @@
          (let ((num (cadr e)) (den (caddr e)))
            (lean-collect-hyps num x
              (lean-collect-hyps den x
-               (lean-add-hyp (list '!= den 0) (lean-ne-type den) hyps)))))
+               (lean-add-ne-hyps den hyps)))))
         ((equal? (car e) '^)
          (let ((b (cadr e)) (n (caddr e)))
            (let ((h1 (lean-collect-hyps b x hyps)))
@@ -318,8 +440,11 @@
     ((equal? (car e) '^)
      (let ((b (cadr e)) (n (caddr e)))
        (cond ((and (integer? n) (= n 0)) "(hasDerivAt_const (x := x) (c := 1))")
+             ((and (integer? n) (= n 1)) (lean-deriv-term b x hyps))
              ((and (integer? n) (> n 0))
               (string-append "((" (lean-deriv-term b x hyps) ").pow " (number->string n) ")"))
+             ((and (integer? n) (= n -1))
+              (string-append "((" (lean-deriv-term b x hyps) ").inv " (lean-ne-proof b hyps) ")"))
              ((and (integer? n) (< n 0))
               (string-append "(((" (lean-deriv-term b x hyps) ").inv "
                              (lean-ne-proof b hyps) ").pow " (number->string (- n)) ")"))
@@ -389,6 +514,35 @@
       "[]"
       (string-append "[" (lean-join (map (lambda (c) (math-print c)) conds) ", ") "]")))
 
+; вспомогательные леммы для rpow со степенью 1/2 — их порождает производная sqrt/степени
+(define lean-helper-lemmas
+  (string-append
+   "-- qedra: леммы о rpow со степенью 1/2 (одинаковы во всех сертификатах)\n"
+   "macro \"qedra_discharge\" : tactic =>\n"
+   "  `(tactic| first | positivity | assumption | (apply ne_of_gt; assumption) | linarith)\n"
+   "\n"
+   "private lemma qedra_rpow_half_mul (a : ℝ) (ha : 0 < a) : a ^ (1 / 2 : ℝ) * a ^ (-1 / 2 : ℝ) = 1 := by\n"
+   "  rw [← Real.rpow_add ha]\n"
+   "  norm_num\n"
+   "\n"
+   "private lemma qedra_rpow_half_sq (a : ℝ) (ha : 0 ≤ a) : (a ^ (1 / 2 : ℝ)) ^ 2 = a := by\n"
+   "  rw [← Real.rpow_natCast, ← Real.rpow_mul ha]\n"
+   "  norm_num\n"
+   "\n"
+   "private lemma qedra_rpow_half_cube (a : ℝ) (ha : 0 ≤ a) : (a ^ (1 / 2 : ℝ)) ^ 3 = a * a ^ (1 / 2 : ℝ) := by\n"
+   "  rw [show (3 : ℕ) = 2 + 1 by norm_num, pow_succ, qedra_rpow_half_sq a ha]\n"
+   "\n"
+   "private lemma qedra_rpow_half_neg (a : ℝ) (ha : 0 < a) : a ^ (-1 / 2 : ℝ) = a ^ (1 / 2 : ℝ) / a := by\n"
+   "  rw [eq_div_iff (ne_of_gt ha)]\n"
+   "  calc a ^ (-1 / 2 : ℝ) * a = a ^ (-1 / 2 : ℝ) * a ^ (1 : ℝ) := by rw [Real.rpow_one]\n"
+   "    _ = a ^ (-1 / 2 + 1 : ℝ) := by rw [Real.rpow_add ha]\n"
+   "    _ = a ^ (1 / 2 : ℝ) := by norm_num\n"
+   "\n"
+   "-- одна и та же обратная степень приходит двумя формами: (a^(1/2))⁻¹ и a^(−1/2)\n"
+   "private lemma qedra_rpow_neg_half_inv (a : ℝ) (ha : 0 < a) : a ^ (-1 / 2 : ℝ) = (a ^ (1 / 2 : ℝ))⁻¹ := by\n"
+   "  rw [show (-1 / 2 : ℝ) = -(1 / 2) by norm_num, Real.rpow_neg (le_of_lt ha)]\n"
+   "\n"))
+
 (define (lean-theorem-text id f F fn Fn x conditions vars hyps)
   (let ((params (lean-param-list vars hyps))
         (hnames (lean-hyp-names hyps))
@@ -397,6 +551,7 @@
      "import Mathlib\n"
      "open Real\n"
      "\n"
+     lean-helper-lemmas
      "-- qedra: integrate(" (math-print f) ", " (symbol->string x) ") -> " (math-print F)
      "; conditions: " (lean-conditions-comment conditions) "\n"
      "theorem qedra_int_" id (if (equal? params "") "" (string-append " " params)) " :\n"
@@ -406,13 +561,45 @@
      "  convert h using 1\n"
      "  try simp only [id_eq, Function.comp_apply, Pi.add_apply, Pi.mul_apply, Pi.pow_apply, Pi.neg_apply, Pi.sub_apply, Pi.div_apply, Pi.inv_apply, Real.sqrt_eq_rpow]\n"
      "  try ring_nf at *\n"
+     "  try have hs := Real.sin_sq_add_cos_sq x\n"
      "  all_goals first\n"
-     "    | ring_nf\n"
-     "    | ring_nf; try nlinarith [Real.sin_sq_add_cos_sq x]\n"
-     "    | ring_nf; field_simp (discharger := nlinarith); try ring\n"
-     "    | field_simp (discharger := nlinarith); try ring\n"
-     "    | field_simp [" hnames "]; try ring_nf\n"
-     "    | field_simp; try ring_nf\n")))
+     "    | (ring; done)\n"
+     "    | (ring_nf; done)\n"
+     "    | (ring_nf; ring; done)\n"
+     "    | (norm_num; done)\n"
+     "    | (nlinarith [Real.sin_sq_add_cos_sq x]; done)\n"
+     "    | (ring_nf; nlinarith [Real.sin_sq_add_cos_sq x]; done)\n"
+     "    | (linear_combination ((2 : ℝ) / 3 * Real.sin x) * hs; done)\n"
+     "    | (linear_combination ((2 : ℝ) / 3 * Real.cos x) * hs; done)\n"
+     "    | (simp only [mul_assoc, ← Real.rpow_add (by positivity)]; done)\n"
+     "    | (ring_nf; rw [← Real.rpow_add (by positivity)]; norm_num; ring; done)\n"
+     "    | (rw [← Real.rpow_neg (le_of_lt (by positivity))]; ring_nf; rw [← Real.rpow_add (by positivity)]; norm_num; ring; done)\n"
+     "    | (nth_rewrite 1 [← Real.rpow_one x]; rw [← Real.rpow_add (by positivity)]; norm_num; done)\n"
+     "    | (field_simp (discharger := positivity); ring; done)\n"
+     "    | (field_simp (discharger := nlinarith); ring; done)\n"
+     "    | (field_simp [" hnames "]; ring_nf; done)\n"
+     "    | (field_simp; ring_nf; done)\n"
+     ; rpow-половина: две формы обратной степени (a^(−1/2) и (a^(1/2))⁻¹) приводим к одной
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_neg_half_inv]; field_simp (discharger := qedra_discharge); ring; done)\n"
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_neg_half_inv]; field_simp (discharger := qedra_discharge); done)\n"
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_neg_half_inv]; done)\n"
+     ; s², s³ и пара s·s⁻¹ внутри произведения — сворачиваем и добиваем ring
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_half_sq, qedra_rpow_half_cube, qedra_rpow_half_mul]; ring; done)\n"
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_half_sq, qedra_rpow_half_mul]; ring; done)\n"
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_half_mul, qedra_rpow_half_sq]; done)\n"
+     ; то же с делением: a^(−1/2) → a^(1/2)/a, поле очищаем field_simp, произведения — снова в квадраты
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, ← sq, qedra_rpow_half_neg, qedra_rpow_half_sq]; field_simp (discharger := qedra_discharge); simp (discharger := qedra_discharge) only [← sq, qedra_rpow_half_sq]; ring; done)\n"
+     ; «x⁻¹»: поле очищаем, x ≠ 0 берём из разложенной гипотезы о знаменателе
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_half_sq, qedra_rpow_half_mul]; field_simp (discharger := qedra_discharge); ring; done)\n"
+     ; тригонометрическая цель после очистки поля: sin² + cos² = 1
+     "    | (field_simp (discharger := qedra_discharge); nlinarith [Real.sin_sq_add_cos_sq x]; done)\n"
+     ; √(1+x²): после field_simp нужен ring_nf (раскрыть произведения), затем s² = a и s³ = a·s
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_neg_half_inv]; field_simp (discharger := qedra_discharge); ring_nf; simp (discharger := qedra_discharge) only [← sq, qedra_rpow_half_sq, qedra_rpow_half_cube]; ring; done)\n"
+     "    | (simp (discharger := qedra_discharge) only [mul_assoc, qedra_rpow_neg_half_inv]; field_simp (discharger := qedra_discharge); ring_nf; simp (discharger := qedra_discharge) only [← sq, qedra_rpow_half_sq, qedra_rpow_half_cube]; done)\n"
+     ; страж пустых теорем: только когда кроме x нет параметров (свидетеля для них не подобрать)
+     (if (null? vars)
+         (lean-vacuity-example id hyps x)
+         ""))))
 
 (define (lean-emit-antiderivative f F x conditions &rest rest)
   (let* ((id (if (null? rest) "antiderivative" (to-string (car rest))))
