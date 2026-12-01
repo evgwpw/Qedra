@@ -19,18 +19,28 @@ for (const f of files) {
   const storage = attr(x, 'storage') ?? f;
   const asm = storage.split(/[\\/]/).pop();
   rows.push(`| ${asm} | ${attr(c, 'total')} | ${attr(c, 'passed')} | ${attr(c, 'failed')} |`);
+  // TEST.DET.2: порядок выполнения в процессе (тесты осколка идут в одном процессе, статика F# общая): для каждого падения —
+  // файлы, пройденные до него, и последние тесты; так нестабильное падение (rubi/S7) связывается с тем, что шло раньше
+  const all = [...x.matchAll(/<UnitTestResult [^>]*>/g)].map(m => ({ name: unxml(attr(m[0], 'testName') ?? '?'), start: attr(m[0], 'startTime') ?? '' }))
+    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  const fileOf = n => (n.match(/file: "([^"]*)"/) ?? [])[1];
   for (const m of x.matchAll(/<UnitTestResult [^>]*outcome="Failed"[^>]*>([\s\S]*?)<\/UnitTestResult>/g)) {
     const name = unxml(attr(m[0], 'testName') ?? '?');
     const msg = unxml((m[1].match(/<Message>([\s\S]*?)<\/Message>/) ?? [])[1] ?? '').slice(0, 1500);
-    fails.push({ asm, name, msg });
+    const i = all.findIndex(a => a.name === name);
+    const before = i < 0 ? [] : all.slice(0, i);
+    const files = [...new Set(before.map(a => fileOf(a.name)).filter(Boolean))];
+    const last = before.slice(-6).map(a => a.name.replace(/^LispFileTests\.Lisp-тест\(file: "([^"]*)", name: "/, '$1: ').replace(/"\)$/, '').slice(0, 90));
+    fails.push({ asm, name, msg, files, last, index: i, total: all.length });
   }
 }
 if (annotate) {
-  for (const f of fails.slice(0, 50)) console.log(`::error title=${escProp(`${f.asm}: ${f.name}`.slice(0, 200))}::${escData(f.msg)}`);
+  for (const f of fails.slice(0, 50)) console.log(`::error title=${escProp(`${f.asm}: ${f.name}`.slice(0, 200))}::${escData(`${f.msg}\n[порядок: тест ${f.index + 1} из ${f.total}; файлы до него: ${f.files.join(', ')}; последние: ${f.last.join(' | ')}]`.slice(0, 3500))}`);
   process.exit(0);
 }
 console.log('| сборка | всего | прошло | упало |\n|---|---|---|---|');
 console.log(rows.join('\n') || '| (нет .trx) | | | |');
 console.log(fails.length
-  ? `\n## Падения (${fails.length})\n\n` + fails.map(f => `### ${f.asm}: ${f.name}\n\n\`\`\`\n${f.msg}\n\`\`\``).join('\n\n')
+  ? `\n## Падения (${fails.length})\n\n` + fails.map(f => `### ${f.asm}: ${f.name}\n\n\`\`\`\n${f.msg}\n\`\`\`\n\n`
+      + `Порядок в процессе: тест ${f.index + 1} из ${f.total}; файлы до него: ${f.files.join(', ') || '—'}; последние тесты: ${f.last.join(' | ') || '—'}`).join('\n\n')
   : '\nПадений нет.');

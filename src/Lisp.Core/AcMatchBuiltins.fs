@@ -72,6 +72,7 @@ let private nodeOf (ip: LispValue) : MNode =
 // --- ядро ---
 let inline private tick (c: Ctx) : bool =
     c.Count <- c.Count + 1L
+    Debug.stepMatch <- Debug.stepMatch + 1L     // STEPS.COUNT.1: общий счётчик тиков сопоставителя
     if float c.Count > c.Limit then c.Exceeded <- true
     not c.Exceeded
 

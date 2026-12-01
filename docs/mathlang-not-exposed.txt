@@ -50,6 +50,7 @@ rat-integrate rat-integrate-log root-sum
 algo-count algo-stats-register algorithm-register call-with-step capture-conditions capture-step-log clock-us
 conditions-clear li2-complex modbasis-add! modbasis-new modbasis-rank modbasis-solve rational-bits
 record-condition step-log-enabled? steps-text steps-translate
+call-with-step-count cpu-us step-count step-count-reset!
 
 [prelude — списки; lisp-only] механика Lisp: в языке это оператор, синтаксис или значение другого типа
 append-map member? vector-map vector-map2

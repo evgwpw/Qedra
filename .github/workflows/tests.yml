@@ -33,6 +33,13 @@ jobs:
           node .github/workflows/trx-summary.mjs TestResults >> "$GITHUB_STEP_SUMMARY"
           node .github/workflows/trx-summary.mjs TestResults --annotations
 
+      # TEST.DET.2: канарейка скорости — тесты имеют большой бюджет и замедления не замечают. Сравнение — по отношению к
+      # «метроному» того же прогона (tools/tests/perf-baseline.json), код выхода всегда 0; предупреждения — в итоге прогона.
+      - name: Perf canary
+        if: always()
+        continue-on-error: true
+        run: node tools/tests/perf-canary.mjs --md --reps 2 >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload results
         if: failure()
         uses: actions/upload-artifact@v5

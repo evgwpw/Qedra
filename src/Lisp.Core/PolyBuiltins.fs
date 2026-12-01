@@ -52,6 +52,11 @@ let private gbOrder (v: LispValue) : Groebner.Order =
     | LispList [ LispSym "block"; LispInteger k ] -> Groebner.Block (int k)
     | other -> failwithf "groebner-basis-raw: порядок — lex, grlex, grevlex или (block k), получено %s" (Printer.prettyPrint other)
 
+// Шаг STEPS.COUNT.1: alist счётчиков шагов для step-count / call-with-step-count
+let private stepAlist (e: int64) (b: int64) (m: int64) (w: int64) : LispValue =
+    let p (n: string) (v: int64) = LispPair (LispSym n, LispInteger (bigint v))
+    LispList [ p "eval" e; p "builtins" b; p "match" m; p "weight" w; p "total" (e + b + m + w) ]
+
 let all : (string * LispValue) list = [
     // (groebner-basis-raw многочлены порядок стратегия предел) — приведённый базис Грёбнера во внутреннем представлении
     // lib\groebner.lisp (F#-версия Бухбергера, Groebner.fs); стратегия — normal | sugar; предел — число редукций S-пар
@@ -82,6 +87,29 @@ let all : (string * LispValue) list = [
     one1 "rational-bits" (fun v -> LispInteger (bigint (Rational.ratBits (gbCoef v))))
     builtin "clock-us" (fun _ ->
         LispInteger (bigint (System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1000000L))))
+
+    // Шаг STEPS.COUNT.1: счётчик шагов (Debug.stepEval/stepBuiltin/stepMatch/stepWeight) — детерминированная мера работы.
+    // (step-count) → ((eval . n) (builtins . n) (match . n) (weight . n) (total . n)); total = eval + builtins + match + weight.
+    // (step-count-reset!) → #t, обнуляет; (call-with-step-count thunk) → (результат . шаги-alist): счётчики не сбрасываются,
+    // шаги — разность до/после (вложенные вызовы и внешний счёт остаются согласованными); при исключении — оно идёт дальше.
+    // (cpu-us) — процессорное время процесса (пользователь + ядро, все потоки, включая JIT и сборку мусора), микросекунды
+    builtin "cpu-us" (fun _ ->
+        LispInteger (bigint (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.Ticks / 10L)))
+    builtin "step-count" (fun _ ->
+        stepAlist Debug.stepEval Debug.stepBuiltin Debug.stepMatch Debug.stepWeight)
+    builtin "step-count-reset!" (fun _ ->
+        Debug.stepEval <- 0L
+        Debug.stepBuiltin <- 0L
+        Debug.stepMatch <- 0L
+        Debug.stepWeight <- 0L
+        LispBool true)
+    builtin "call-with-step-count" (fun args ->
+        match args with
+        | [thunk] ->
+            let e0, b0, m0, w0 = Debug.stepEval, Debug.stepBuiltin, Debug.stepMatch, Debug.stepWeight
+            let v = Objects.applyHook thunk []
+            LispPair (v, stepAlist (Debug.stepEval - e0) (Debug.stepBuiltin - b0) (Debug.stepMatch - m0) (Debug.stepWeight - w0))
+        | _ -> failwith "call-with-step-count: (call-with-step-count thunk)")
 
     // (together e) — одна дробь, сокращённая на НОД, числитель и знаменатель раскрыты
     one1 "together" RatFun.together
