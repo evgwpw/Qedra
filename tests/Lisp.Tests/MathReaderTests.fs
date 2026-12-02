@@ -171,6 +171,28 @@ let ``MathReader: round-trip канонических форм`` () =
         Assert.True(structEqual back e,
                     $"Round-trip нарушен: {src} → «{mathPrint e}» → {prettyPrint back}")
 
+// LL.2a+: головы ортогональных многочленов и сферических функций — печать hermite_h(n, x) и чтение обратно
+[<Fact>]
+let ``MathReader: round-trip голов Эрмита, Лагерра, Лежандра, Y_l^m`` () =
+    let forms = [
+        "(hermite-h n x)"
+        "(hermite-h (- n 1) (* 2 x))"
+        "(laguerre-l n x)"
+        "(laguerre-l n a (^ x 2))"
+        "(legendre-p l m x)"
+        "(legendre-p n x)"
+        "(spherical-y l m theta phi)"
+        "(* 2 n (hermite-h (- n 1) x))"
+    ]
+    for src in forms do
+        let e = readAll src |> List.head
+        let text = mathPrint e
+        let back = mathParse text
+        Assert.True(structEqual back e, $"Round-trip нарушен: {src} → «{text}» → {prettyPrint back}")
+    Assert.Equal("hermite_h(n, x)", mathPrint (readAll "(hermite-h n x)" |> List.head))
+    Assert.Equal("spherical_y(l, m, theta, phi)", mathPrint (readAll "(spherical-y l m theta phi)" |> List.head))
+    Assert.Equal("laguerre_l(n, a, x)", mathPrint (readAll "(laguerre-l n a x)" |> List.head))
+
 // --- Интеграция: builtins и JSON-API ---
 
 [<Fact>]

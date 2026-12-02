@@ -6,6 +6,19 @@
 ; общий бюджет вызова (с загрузкой правил), с: стенд убивает задачу на 5 с и перезапускает процесс,
 ; поэтому движок должен вернуть unknown раньше — иначе каждая отказная задача = TIMEOUT + холодный старт.
 (define rubi-time-limit 4.0)
+; STEPS.LIMIT.1: бюджет в шагах ядра (builtin step-count, поле total) на ВЫЗОВ движка; #f (умолчание) — только часы.
+; Число — детерминированная граница, не зависящая от нагрузки машины; превышение — тот же исход, что истечение времени
+; (unknown, причина budget). Часы rubi-time-limit остаются потолком от зависаний. Шаги проверяются при входе в каждую
+; подзадачу rubi-int (rubi-steps-over?), поэтому одна долгая операция F# проверку не прерывает — её ограничат часы.
+(define rubi-step-limit #f)
+(define *rubi-step-end* #f)     ; абсолютное значение счётчика шагов, при превышении которого вызов обрывается
+(define *rubi-steps-hit* #f)    ; в этом вызове бюджет шагов исчерпан
+(define (rubi-steps-over?)
+  (and *rubi-step-end*
+       (or *rubi-steps-hit*
+           (if (> (cdr (assoc 'total (step-count))) *rubi-step-end*)
+               (begin (set! *rubi-steps-hit* #t) #t)
+               #f))))
 (define rubi-max-depth 32)
 (define *rubi-rules* '())
 ; корзины по обязательным головам образца (RUBI.SPEED) — не путать с *rubi-index* (RUBI.INDEX, флаг включения)
@@ -1690,6 +1703,7 @@
       ((and *rubi-cycle-guard* (rubi-active-hit? ne x)) (rubi-fail 'cycle))
       ; детерминированный бюджет: предел числа попыток сопоставления на задачу
       ((> *rubi-tries* *rubi-tries-limit*) (rubi-fail 'tries))
+      ((rubi-steps-over?) (rubi-fail 'budget))
       ((> *rubi-depth* rubi-max-depth) (rubi-fail 'depth))
       (#t
        (rubi-active-push ne x)
@@ -2371,11 +2385,21 @@
           (rubi-fail 'load)
           ; загрузка правил входит в бюджет вызова: стенд убивает процесс по общему времени задачи
           (let* ((budget (max 1.0 (- rubi-time-limit (/ (- (clock-us) t0) 1000000.0))))
-                 (rr (call-with-time-limit
-                      budget
-                      (lambda () (rubi-integrate* e x (max (* 0.5 budget) (- budget rubi-post-reserve)))))))
+                 (old-end *rubi-step-end*)
+                 (old-hit *rubi-steps-hit*)
+                 ; STEPS.LIMIT.1: вложенный вызов не продлевает внешний бюджет шагов (берётся меньший конец)
+                 (my-end (and rubi-step-limit (+ (cdr (assoc 'total (step-count))) rubi-step-limit)))
+                 (_s (begin (set! *rubi-steps-hit* #f)
+                            (set! *rubi-step-end* (if (and old-end my-end) (min old-end my-end) (or my-end old-end)))))
+                 (rr (unwind-protect
+                      (call-with-time-limit
+                       budget
+                       (lambda () (rubi-integrate* e x (max (* 0.5 budget) (- budget rubi-post-reserve)))))
+                      (set! *rubi-step-end* old-end)))
+                 (hit *rubi-steps-hit*))
+            (set! *rubi-steps-hit* old-hit)
             (set! match::ac-id-skip #f)
-            (if (and (pair? rr) (equal? (car rr) 'ok))
+            (if (and (pair? rr) (equal? (car rr) 'ok) (not hit))
                 (cadr rr)
                 (begin
                   ; RUBI.FF.4: внешний таймаут (вся задача) — та же запись, что и у поиска

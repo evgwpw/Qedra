@@ -11,7 +11,8 @@
   (export sf-gamma sf-beta sf-digamma specfun-simplify specfun-duplication specfun-duplication-collapse
           hyper-term hyper-series hyper-reduce hyperexpand hyper-diff hyper-eval
           bessel-j bessel-y bessel-i bessel-k airy-ai airy-bi airy-ai-prime airy-bi-prime
-          legendre-p legendre-q
+          legendre-p legendre-q hermite-h laguerre-l spherical-y
+          orth-equation-check orth-integral orth-norm-check orth-orthogonal-check orth-recurrence-check
           hypergeometric-2f1 appell-f1 hypergeometric-2f1-num appell-f1-num
           specfun-check specfun-check-numeric))
 
@@ -745,7 +746,12 @@
 (define (airy-bi-prime x) (list 'airy-bi-prime x))
 
 ; Полином Лежандра: целое n ≥ 0 → многочлен по рекуррентности (k+1)P_{k+1} = (2k+1)xP_k − kP_{k−1}
-(define (legendre-p n x)
+(define (legendre-p n a &rest r)
+  (cond ((null? r) (so-legendre-2 n a))
+        ((null? (cdr r)) (so-legendre-assoc n a (car r)))
+        (else (error "legendre-p: (legendre-p n x) или (legendre-p l m x)"))))
+
+(define (so-legendre-2 n x)
   (if (and (integer? n) (>= n 0) (<= n 60))
       (let loop ((k 0) (pm 0) (p 1))
         (if (= k n) p
@@ -882,3 +888,339 @@
                        (sf-zero? (specfun-simplify (specfun-duplication-collapse d)))))
                  (lambda (e) #f))))
     (if ex #t (specfun-check-numeric lhs rhs vars))))
+
+; ---------- LL.2a: ортогональные многочлены и сферические функции ----------
+; Соглашения (DLMF гл. 14, 18): hermite-h — «физический» H_n = 2ⁿxⁿ + …, вес e^{−x²} (18.3); laguerre-l n α x — обобщённый
+; L_n^(α), вес x^α e^{−x}, (laguerre-l n x) = α 0 (18.3); (legendre-p l m x) — функция Феррерса P_l^m(x), |x| ≤ 1, с фазой
+; Кондона — Шортли P_l^m = (−1)^m (1−x²)^{m/2} dᵐP_l/dxᵐ (14.7.10), m < 0 — 14.9.3; (spherical-y l m θ φ) — 14.30.1
+; (нормирована на сфере; Y_l^{−m} = (−1)^m conj Y_l^m). Целые индексы (n, l ≤ 60) — явный многочлен по рекуррентности
+; (18.9.1, 18.9.13, 14.10.3), иначе голова; |m| > l — 0. Числа — крючки eval-num (define-numeric). Внутренние имена: so-.
+
+(define (so-int? n lo hi) (and (integer? n) (>= n lo) (<= n hi)))
+(define (so-psign m) (if (= 0 (remainder m 2)) 1 -1))
+(define (so-float? x) (equal? (type-of x) 'float))
+(define (so-fl? e) (or (so-float? e) (and (pair? e) (any? so-float? (cdr e)))))
+
+; H_{k+1} = 2xH_k − 2kH_{k−1}
+(define (hermite-h n x)
+  (if (so-int? n 0 60)
+      (let loop ((k 0) (pm 0) (p 1))
+        (if (= k n)
+            p
+            (loop (+ k 1) p
+                  (simplify (expand (list '- (list '* 2 x p) (list '* (* 2 k) pm)))))))
+      (list 'hermite-h n x)))
+
+; (k+1)L_{k+1} = (2k+1+α−x)L_k − (k+α)L_{k−1}
+(define (laguerre-l n a &rest r)
+  (if (and (pair? r) (pair? (cdr r)))
+      (error "laguerre-l: (laguerre-l n x) или (laguerre-l n alpha x)")
+      (let ((al (if (null? r) 0 a)) (x (if (null? r) a (car r))))
+        (if (so-int? n 0 60)
+            (let loop ((k 0) (pm 0) (p 1))
+              (if (= k n)
+                  p
+                  (loop (+ k 1) p
+                        (simplify (expand (list '* (/ 1 (+ k 1))
+                                                (list '- (list '* (list '- (list '+ (+ (* 2 k) 1) al) x) p)
+                                                      (list '* (list '+ k al) pm))))))))
+            (list 'laguerre-l n al x)))))
+
+; dᵐP_l/dtᵐ в переменной sf-t (многочлен)
+(define (so-pl-u l m)
+  (let loop ((k 0) (e (so-legendre-2 l 'sf-t)))
+    (if (= k m) e (loop (+ k 1) (simplify (expand (diff 'sf-t e)))))))
+
+; Феррерс при 0 < m ≤ l: (−1)^m (1−x²)^{m/2} u(x)
+(define (so-ferrers l m x)
+  (let ((u (subst (list 'sf-t x) (so-pl-u l m)))
+        (a (simplify (list '- 1 (list '^ x 2)))))
+    (if (= 0 (remainder m 2))
+        (simplify (expand (list '* (so-psign m) (list '^ a (/ m 2)) u)))
+        (simplify (list '* (so-psign m)
+                        (expand (if (= m 1) u (list '* (list '^ a (/ (- m 1) 2)) u)))
+                        (list '^ a 1/2))))))
+
+(define (so-legendre-assoc l m x)
+  (cond ((and (so-int? l 0 60) (integer? m))
+         (cond ((> (abs m) l) 0)
+               ((= m 0) (so-legendre-2 l x))
+               (else
+                (let ((r (if (> m 0)
+                             (so-ferrers l m x)
+                             (simplify (list '* (so-psign m) (/ (sf-fact (+ l m)) (sf-fact (- l m)))
+                                             (so-ferrers l (- 0 m) x))))))
+                  (if (so-float? x) (eval-num r) r)))))
+        ((equal? m 0) (so-legendre-2 l x))
+        (else (list 'legendre-p l m x))))
+
+; Y_l^m = (−1)^m' sqrt((2l+1)(l−|m|)!/(4π(l+|m|)!)) sin^|m| θ · dᵐP_l/dtᵐ(cos θ) · e^{imφ}; (−1)^m' = (−1)^m при m > 0, 1 при m ≤ 0
+(define (spherical-y l m th ph)
+  (if (and (so-int? l 0 60) (integer? m))
+      (if (> (abs m) l)
+          0
+          (let* ((mm (abs m))
+                 (poly (simplify (expand (subst (list 'sf-t (list 'cos th)) (so-pl-u l mm)))))
+                 (nn (simplify (list '* (list '^ (/ (* (+ (* 2 l) 1) (sf-fact (- l mm))) (* 4 (sf-fact (+ l mm)))) 1/2)
+                                     (list '^ 'pi -1/2))))
+                 (sg (if (> m 0) (so-psign m) 1))
+                 (ex (if (= m 0) 1 (list 'exp (list '* '%i m ph))))
+                 (r (simplify (list '* nn sg (list '^ (list 'sin th) mm) poly ex))))
+            (if (or (so-fl? th) (so-fl? ph)) (eval-num r) r)))
+      (list 'spherical-y l m th ph)))
+
+; --- числа (крючки eval-num): вещественные аргументы, целые индексы; иначе #f ---
+(define (so-real? x) (and (number? x) (not (sf-h-complex? x))))
+(define (so-idx? n) (and (so-real? n) (= n (floor n)) (>= n 0) (< n 1000)))
+(define (so-fin? v) (and (number? v) (< (abs v) 1e300)))
+
+(define (so-hermite-num n x)
+  (and (so-idx? n) (so-real? x)
+       (let ((v (let loop ((k 0) (pm 0.0) (p 1.0))
+                  (if (>= k n) p (loop (+ k 1) p (- (* 2.0 x p) (* 2.0 k pm)))))))
+         (and (so-fin? v) v))))
+
+(define (so-laguerre-num n a x)
+  (and (so-idx? n) (so-real? a) (so-real? x)
+       (let ((v (let loop ((k 0) (pm 0.0) (p 1.0))
+                  (if (>= k n) p
+                      (loop (+ k 1) p (/ (- (* (- (+ (+ (* 2.0 k) 1.0) a) x) p) (* (+ k a) pm)) (+ k 1.0)))))))
+         (and (so-fin? v) v))))
+
+; P_l^m(x), 0 ≤ m ≤ l, |x| ≤ 1 (DLMF 14.10.3 вверх по l)
+(define (so-plm-pos l m x)
+  (let* ((s (sqrt (- 1.0 (* x x))))
+         (pmm (let loop ((i 1) (p 1.0)) (if (> i m) p (loop (+ i 1) (* p (- 0.0 (* (- (* 2.0 i) 1.0) s))))))))
+    (if (= l m)
+        pmm
+        (let loop ((ll (+ m 1)) (pm pmm) (p (* x (+ (* 2.0 m) 1.0) pmm)))
+          (if (>= ll l)
+              p
+              (let ((ln (+ ll 1)))
+                (loop ln p (/ (- (* (- (* 2.0 ln) 1.0) x p) (* (- (+ ln m) 1.0) pm)) (- ln m)))))))))
+
+(define (so-legendre-assoc-num l m x)
+  (and (so-idx? l) (so-real? m) (= m (floor m)) (so-real? x) (<= (abs x) 1.0) (<= (abs m) l)
+       (let ((li (floor l)) (mi (floor m)))
+         (if (>= mi 0)
+             (so-plm-pos li mi x)
+             (* (so-psign mi) (* 1.0 (/ (sf-fact (+ li mi)) (sf-fact (- li mi)))) (so-plm-pos li (- 0 mi) x))))))
+
+(define (so-spherical-num l m th ph)
+  (and (so-idx? l) (so-real? m) (= m (floor m)) (so-real? th) (so-real? ph) (<= (abs m) l)
+       (let* ((li (floor l)) (mi (abs (floor m)))
+              (nn (sqrt (/ (* 1.0 (+ (* 2 li) 1) (sf-fact (- li mi))) (* 4.0 (eval-num 'pi) (sf-fact (+ li mi))))))
+              (pl (so-plm-pos li mi (cos th)))
+              (c (* nn pl (cos (* mi ph)))) (s (* nn pl (sin (* mi ph)))))
+         ; m < 0: Y_l^{−m} = (−1)^m conj Y_l^m
+         (if (>= m 0)
+             (+ c (* s (sqrt -1.0)))
+             (* (so-psign mi) (+ c (* (- 0.0 s) (sqrt -1.0))))))))
+
+(define so-hooks
+  (list (define-numeric 'hermite-h (lambda (n x) (try (so-hermite-num n x) (lambda (e) #f))))
+        (define-numeric 'laguerre-l (lambda (n a x) (try (so-laguerre-num n a x) (lambda (e) #f))))
+        (define-numeric 'legendre-p (lambda (l m x) (try (so-legendre-assoc-num l m x) (lambda (e) #f))))
+        (define-numeric 'spherical-y (lambda (l m th ph) (try (so-spherical-num l m th ph) (lambda (e) #f))))))
+
+; --- сертификаты ---
+; модуль числа или комплексного eval-num-результата a + b·%i; #f, если не число
+(define (so-cabs v)
+  (cond ((number? v) (num-abs v))
+        ((pair? v)
+         (let* ((re (simplify (subst '(%i 0) v)))
+                (im (simplify (subst '(%i 1) (simplify (list '- v re))))))
+           (and (number? re) (number? im) (num-abs (+ (* 1.0 re) (* (sqrt -1.0) im))))))
+        (else #f)))
+
+; численная проверка остатка R в наборах точек (список правил подстановки): numeric | #f | unknown
+(define (so-numeric-verdict R rule-sets)
+  (let loop ((rs rule-sets) (ok 0))
+    (if (null? rs)
+        (if (> ok 0) 'numeric 'unknown)
+        (let ((m (try (so-cabs (eval-num (subst (car rs) R))) (lambda (e) #f))))
+          (cond ((not m) (loop (cdr rs) ok))
+                ((<= m 1e-8) (loop (cdr rs) (+ ok 1)))
+                (else #f))))))
+
+; замена степеней A = 1−x² на степени s = 2t/(1+t²), затем x → (1−t²)/(1+t²): корень исчезает (рационально по t)
+(define (so-rs-x e x)
+  (let* ((a (simplify (list '- 1 (list '^ x 2))))
+         (s '(* 2 sf-u (^ (+ 1 (^ sf-u 2)) -1)))
+         (xt '(* (+ 1 (* -1 (^ sf-u 2))) (^ (+ 1 (^ sf-u 2)) -1))))
+    (let walk ((z e))
+      (cond ((not (pair? z)) (if (equal? z x) xt z))
+            ((and (equal? (car z) '^) (equal? (cadr z) a) (number? (caddr z))) (list '^ s (* 2 (caddr z))))
+            ((equal? z a) (list '^ s 2))
+            (else (cons (car z) (map walk (cdr z))))))))
+
+; sin θ, cos θ, e^{ikφ} → s, c (рационально по t), E^k
+(define (so-exp-k a ph)
+  (cond ((equal? a (list '* '%i ph)) 1)
+        ((and (sf-head? a '*) (= (length a) 4) (number? (cadr a)) (equal? (cddr a) (list '%i ph))) (cadr a))
+        (else #f)))
+(define (so-rs-sph e th ph)
+  (let ((s '(* 2 sf-u (^ (+ 1 (^ sf-u 2)) -1)))
+        (c '(* (+ 1 (* -1 (^ sf-u 2))) (^ (+ 1 (^ sf-u 2)) -1))))
+    (let walk ((z e))
+      (cond ((not (pair? z)) z)
+            ((equal? z (list 'sin th)) s)
+            ((equal? z (list 'cos th)) c)
+            ((and (equal? (car z) 'exp) (so-exp-k (cadr z) ph)) (list '^ 'sf-e (so-exp-k (cadr z) ph)))
+            (else (cons (car z) (map walk (cdr z))))))))
+
+(define (so-zero-rational? e)
+  (sf-zero? (simplify (together (simplify e)))))
+
+; (orth-equation-check kind y vars params…) → #t (точно) | numeric | #f | unknown: подстановка y в уравнение
+;   hermite (n):       y″ − 2x y′ + 2n y = 0;           vars — x
+;   laguerre (n α):    x y″ + (α+1−x) y′ + n y = 0;     vars — x
+;   legendre (l m):    (1−x²) y″ − 2x y′ + (l(l+1) − m²/(1−x²)) y = 0 (присоединённое, функция Феррерса); vars — x
+;   spherical (l):     Δ_{S²} y + l(l+1) y = 0, Δ = ∂θ² + cot θ ∂θ + sin⁻²θ ∂φ²;  vars — (θ φ)
+(define (orth-equation-check kind y vars &rest ps)
+  (let* ((x (if (pair? vars) (car vars) vars))
+         (dy (diff x y)) (d2y (diff x dy)))
+    (cond
+      ((equal? kind 'hermite)
+       (so-poly-verdict (list '+ d2y (list '* -2 x dy) (list '* (* 2 (car ps)) y)) x))
+      ((equal? kind 'laguerre)
+       (so-poly-verdict (list '+ (list '* x d2y) (list '* (list '- (list '+ (cadr ps) 1) x) dy) (list '* (car ps) y)) x))
+      ((equal? kind 'legendre)
+       (let* ((l (car ps)) (m (cadr ps)) (a (list '- 1 (list '^ x 2)))
+              (r (list '+ (list '* a d2y) (list '* -2 x dy)
+                       (list '* (list '- (* l (+ l 1)) (list '/ (* m m) a)) y))))
+         (so-x-verdict r x)))
+      ((equal? kind 'spherical)
+       (let* ((th (car vars)) (ph (cadr vars)) (l (car ps))
+              (yt (diff th y)) (ytt (diff th yt)) (ypp (diff ph (diff ph y)))
+              (r (list '+ ytt (list '* (list '/ (list 'cos th) (list 'sin th)) yt)
+                       (list '/ ypp (list '^ (list 'sin th) 2)) (list '* (* l (+ l 1)) y))))
+         (so-sph-verdict r th ph)))
+      (else (error "orth-equation-check: kind — hermite | laguerre | legendre | spherical")))))
+
+(define (so-points-x) '(((x 0.3)) ((x -0.45)) ((x 0.7))))
+
+(define (so-poly-verdict r x)
+  (cond ((sf-zero? r) #t)
+        (else (so-numeric-verdict r (map (lambda (p) (list (list x (cadr (car p))))) (so-points-x))))))
+
+(define (so-x-verdict r x)
+  (cond ((sf-zero? r) #t)
+        ((try (so-zero-rational? (so-rs-x r x)) (lambda (e) #f)) #t)
+        (else (so-numeric-verdict r (map (lambda (p) (list (list x (cadr (car p))))) (so-points-x))))))
+
+(define (so-sph-verdict r th ph)
+  (cond ((try (so-zero-rational? (so-rs-sph r th ph)) (lambda (e) #f)) #t)
+        (else (so-numeric-verdict r (list (list (list th 0.7) (list ph 0.4)) (list (list th 1.9) (list ph -1.3))
+                                          (list (list th 2.6) (list ph 2.2)))))))
+
+; --- интегралы по весу (точно, многочлены): моменты ∫ x^k w dx ---
+(define (so-moment kind k ps)
+  (cond ((equal? kind 'hermite) (if (= 0 (remainder k 2)) (so-gamma (/ (+ k 1) 2)) 0))
+        ((equal? kind 'laguerre) (so-gamma (simplify (list '+ k (car ps) 1))))
+        ((equal? kind 'legendre) (if (= 0 (remainder k 2)) (/ 2 (+ k 1)) 0))
+        (else #f)))
+(define (so-gamma q)
+  (let ((g (and (sf-rat? q) (sf-gamma-const q))))
+    (if (and g (not (equal? g 'pole))) g (specfun-simplify (list 'gamma q)))))
+
+; (orth-integral kind f g x params…) → ∫ w f g dx точно: hermite — ∫_{−∞}^{∞} e^{−x²}; laguerre (α) — ∫_0^∞ x^α e^{−x};
+; legendre — ∫_{−1}^{1}; f, g — без веса (многочлены, для legendre допускаются множители (1−x²)^{m/2}); #f — не многочлен
+(define (orth-integral kind f g x &rest ps)
+  (let ((p (simplify (expand (list '* f g)))))
+    (if (not (polynomial? p x))
+        #f
+        (let ((cs (coefficients p x)))
+          (let loop ((k 0) (l cs) (acc '()))
+            (if (null? l)
+                (let ((r (simplify (cons '+ (reverse acc)))))
+                  (if (equal? kind 'laguerre) (specfun-simplify r) r))
+                (loop (+ k 1) (cdr l)
+                      (cons (simplify (list '* (car l) (so-moment kind k ps))) acc))))))))
+
+(define (so-diff-verdict d)
+  (let ((z (if (pair? d) (try (specfun-simplify d) (lambda (e) d)) d)))
+    (cond ((sf-zero? z) #t)
+          ((number? z) #f)
+          (else (let ((v (try (eval-num z) (lambda (e) #f))))
+                  (cond ((not (number? v)) 'unknown)
+                        ((<= (abs v) 1e-9) 'numeric)
+                        (else #f)))))))
+
+; (orth-norm-check kind f x expected params…) → #t | #f | numeric | unknown: ∫ w f² = expected
+(define (orth-norm-check kind f x expected &rest ps)
+  (let ((v (apply orth-integral (append (list kind f f x) ps))))
+    (if v (so-diff-verdict (simplify (list '- v expected))) 'unknown)))
+
+; (orth-orthogonal-check kind f g x params…) → #t | #f | numeric | unknown: ∫ w f g = 0
+(define (orth-orthogonal-check kind f g x &rest ps)
+  (let ((v (apply orth-integral (append (list kind f g x) ps))))
+    (if v (so-diff-verdict v) 'unknown)))
+
+; --- рекуррентность (три члена) и независимые явные формулы (DLMF 18.5.13, 18.5.12, 14.7.13) ---
+(define (so-hermite-explicit n x)
+  (simplify
+   (cons '+ (map (lambda (k)
+                   (list '* (/ (* (so-psign k) (sf-fact n)) (* (sf-fact k) (sf-fact (- n (* 2 k)))))
+                         (list '^ (list '* 2 x) (- n (* 2 k)))))
+                 (range (+ 1 (quotient n 2)))))))
+
+(define (so-laguerre-explicit n al x)
+  (simplify
+   (cons '+ (map (lambda (k)
+                   (list '* (/ (so-psign k) (* (sf-fact k) (sf-fact (- n k))))
+                         (cons '* (map (lambda (i) (list '+ al (+ k 1 i))) (range (- n k))))
+                         (list '^ x k)))
+                 (range (+ n 1))))))
+
+; Родрига для Феррерса, m ≥ 0: (−1)^{n+m}/(2ⁿ n!) (1−x²)^{m/2} d^{n+m}/dx^{n+m} (1−x²)ⁿ
+(define (so-rodrigues n m)
+  (let ((d (let loop ((k 0) (e (simplify (expand (list '^ '(- 1 (^ sf-t 2)) n)))))
+             (if (= k (+ n m)) e (loop (+ k 1) (simplify (expand (diff 'sf-t e))))))))
+    (simplify (expand (list '* (/ (so-psign (+ n m)) (* (^ 2 n) (sf-fact n))) d)))))
+
+; (orth-recurrence-check kind n params…) → #t | #f | numeric | unknown:
+;   hermite: H_{n+1} = 2xH_n − 2nH_{n−1};  laguerre (α): (n+1)L_{n+1} = (2n+1+α−x)L_n − (n+α)L_{n−1};
+;   legendre (m): (n−m+1)P_{n+1}^m = (2n+1)xP_n^m − (n+m)P_{n−1}^m (14.10.3);
+;   плюс сравнение значений конструкторов с явными формулами (сумма / формула Родрига) при n−1, n, n+1
+(define (orth-recurrence-check kind n &rest ps)
+  (let ((x 'x))
+    (cond
+      ((equal? kind 'hermite)
+       (so-all (list (so-diff-verdict (simplify (list '- (hermite-h (+ n 1) x)
+                                                      (list '- (list '* 2 x (hermite-h n x)) (list '* (* 2 n) (hermite-h (- n 1) x))))))
+                     (so-diff-verdict (simplify (list '- (hermite-h n x) (so-hermite-explicit n x))))
+                     (so-diff-verdict (simplify (list '- (hermite-h (+ n 1) x) (so-hermite-explicit (+ n 1) x)))))))
+      ((equal? kind 'laguerre)
+       (let ((al (car ps)))
+         (so-all (list (so-diff-verdict (simplify (expand (list '- (list '* (+ n 1) (laguerre-l (+ n 1) al x))
+                                                               (list '- (list '* (list '- (list '+ (+ (* 2 n) 1) al) x) (laguerre-l n al x))
+                                                                     (list '* (list '+ n al) (laguerre-l (- n 1) al x)))))))
+                       (so-diff-verdict (simplify (expand (list '- (laguerre-l n al x) (so-laguerre-explicit n al x)))))
+                       (so-diff-verdict (simplify (expand (list '- (laguerre-l (+ n 1) al x) (so-laguerre-explicit (+ n 1) al x)))))))))
+      ((equal? kind 'legendre)
+       (let* ((m (car ps))
+              (r (list '- (list '* (+ (- n m) 1) (legendre-p (+ n 1) m x))
+                       (list '- (list '* (+ (* 2 n) 1) x (legendre-p n m x))
+                             (list '* (+ n m) (legendre-p (- n 1) m x)))))
+              (rod (list '- (legendre-p n m x) (so-rod-factor n m x))))
+         (so-all (list (so-x-verdict (simplify r) x) (so-x-verdict (simplify rod) x)))))
+      (else (error "orth-recurrence-check: kind — hermite | laguerre | legendre")))))
+
+; Родрига при m ≥ 0: P_n^m = (−1)^{n+m}/(2ⁿ n!) (1−x²)^{m/2} D^{n+m}(1−x²)ⁿ; для m < 0 используется связь 14.9.3
+(define (so-rod-factor n m x)
+  (let* ((mm (abs m)) (u (subst (list 'sf-t x) (so-rodrigues n mm)))
+         (a (simplify (list '- 1 (list '^ x 2))))
+         (core (if (= 0 (remainder mm 2))
+                   (simplify (expand (list '* (list '^ a (/ mm 2)) u)))
+                   (simplify (list '* (expand (list '* (list '^ a (/ (- mm 1) 2)) u)) (list '^ a 1/2))))))
+    (if (>= m 0)
+        core
+        (simplify (list '* (so-psign mm) (/ (sf-fact (- n mm)) (sf-fact (+ n mm))) core)))))
+
+; все вердикты: #f, если есть #f; #t, если все #t; unknown, если есть unknown; иначе numeric
+(define (so-all vs)
+  (cond ((any? (lambda (v) (equal? v #f)) vs) #f)
+        ((any? (lambda (v) (equal? v 'unknown)) vs) 'unknown)
+        ((every? (lambda (v) (equal? v #t)) vs) #t)
+        (else 'numeric)))

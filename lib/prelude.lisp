@@ -8,7 +8,7 @@
 (module prelude
   (export prelude-loaded range
           take drop last butlast member? append-map sort vector-map vector-map2
-          when unless for-each while do gensym delay force cons-stream stream-car stream-cdr
+          when unless for-each while do defderiv gensym delay force cons-stream stream-car stream-cdr
           stream-null? stream-take stream-map stream-filter
           caar cdar caaar caadr cadar cdaar cdadr cddar cdddr caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
 
@@ -177,6 +177,39 @@
       (begin (vset! r i (f (vref u i) (vref v i))) (vector-map2-from f u v r (+ i 1)))
       r))
 (define (vector-map2 f u v) (vector-map2-from f u v (make-vector (vlength u) 0) 0))
+
+; LL.2a+: (defderiv имя (голова арг... x) формула [условие] [:title "…"]) — производная головы по её последнему аргументу x
+; одной формулой; формула записывается обычными именами (n, a, x), макрос порождает ДВА правила defrule с теми же опциями:
+;   имя-var — «по той же переменной»: (diff (голова ?арг... ?v) ?v) → формула[x → ?v];
+;   имя     — общее с цепным множителем: (diff (голова ?арг... ?u) ?v) → формула[x → ?u] · (diff ?u ?v)
+; (если формула — произведение (* …), множитель (diff ?u ?v) дописывается в него последним). Правило имя-var идёт первым.
+; Определён здесь, до загрузки модулей: после (load …) модуля макрос стал бы приватным и rules.lisp его не увидел бы.
+(defmacro (defderiv name head formula &rest opts)
+  (let* ((hd (car head))
+         (rargs (reverse (cdr head)))
+         (x (car rargs))
+         (params (reverse (cdr rargs)))
+         (pv (lambda (s) (string->symbol (string-append "?" (symbol->string s)))))
+         (sub (lambda (xs env)
+                (letrec ((walk (lambda (e1)
+                                 (cond ((symbol? e1) (let ((p (assoc e1 env))) (if p (cdr p) e1)))
+                                       ((pair? e1) (map walk e1))
+                                       (else e1)))))
+                  (walk xs)))))
+    (if (not (and (symbol? x) (null? (filter (lambda (s) (not (symbol? s))) params))))
+        (error "defderiv: (defderiv имя (голова арг... x) формула [условие] [:title \"…\"]) — аргументы головы — символы")
+        (let* ((penv (map (lambda (s) (cons s (pv s))) params))
+               (var-body (sub formula (cons (cons x '?v) penv)))
+               (gen-body (sub formula (cons (cons x '?u) penv)))
+               (chain '(diff ?u ?v))
+               (gen-full (if (and (pair? gen-body) (equal? (car gen-body) '*))
+                             (append gen-body (list chain))
+                             (list '* gen-body chain)))
+               (pats (map pv params)))
+          `(begin
+             (defrule ,(string->symbol (string-append (symbol->string name) "-var"))
+               (diff (,hd ,@pats ?v) ?v) ,var-body ,@opts)
+             (defrule ,name (diff (,hd ,@pats ?u) ?v) ,gen-full ,@opts))))))
 
 ; Тензор (Шаг 15) — написан на Lisp поверх объектов, векторов и defmethod
 (load (string-append lib-dir "tensor.lisp"))

@@ -102,6 +102,11 @@ let private cases : (string * LispValue * string) list =
       "Бессель Y", l [ s "bessel-y"; s "nu"; s "x" ], "Y_{\\nu}\\left(x\\right)"
       "Эйри", l [ s "airy-ai"; s "x" ], "\\operatorname{Ai}\\left(x\\right)"
       "Лежандр", l [ s "legendre-p"; n 2; s "x" ], "P_{2}\\left(x\\right)"
+      "Эрмит", l [ s "hermite-h"; s "n"; s "x" ], "H_{n}\\left(x\\right)"
+      "Лагерр", l [ s "laguerre-l"; s "n"; s "x" ], "L_{n}\\left(x\\right)"
+      "обобщённый Лагерр", l [ s "laguerre-l"; s "n"; s "alpha"; s "x" ], "L_{n}^{(\\alpha)}\\left(x\\right)"
+      "присоединённая Лежандра", l [ s "legendre-p"; s "l"; s "m"; s "x" ], "P_{l}^{m}\\left(x\\right)"
+      "сферическая функция", l [ s "spherical-y"; s "l"; s "m"; s "theta"; s "phi" ], "Y_{l}^{m}\\left(\\theta, \\phi\\right)"
       "гамма", l [ s "gamma"; s "x" ], "\\Gamma\\left(x\\right)"
       "дробь с произведением", s2 "/" (n 1) (s2 "*" (n 2) (s "x")), "\\frac{1}{2x}"
       "минус произведение", l [ s "*"; n -1; s "a"; s "b" ], "-a b"
@@ -160,7 +165,9 @@ let ``TEX.1: круговой тест — разбор LaTeX даёт то же
     let mutable failures = ResizeArray<string>()
     // окружения pmatrix/cases и константа euler-gamma (печатается как \gamma, как и переменная) — вне кругового корпуса
     // кратный интеграл одной записью разбирается во вложенные integrate — то же значение, другая запись
-    let skip = [ "матрица"; "кусочно"; "euler-gamma"; "кратный интеграл одной записью" ]
+    // LL.2a+: головы ортогональных многочленов — в тестовом разборщике LaTeX (LatexParse) их нет, обратная запись — в MathReader
+    let skip = [ "матрица"; "кусочно"; "euler-gamma"; "кратный интеграл одной записью"
+                 "Эрмит"; "Лагерр"; "обобщённый Лагерр"; "присоединённая Лежандра"; "сферическая функция" ]
     for name, expr, _ in cases do
         // MINT: описание области/параметризации — текст, обратно не разбирается
         if not (List.contains name skip || name.StartsWith "MINT:") then

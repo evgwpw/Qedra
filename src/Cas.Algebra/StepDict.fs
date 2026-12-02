@@ -246,6 +246,12 @@ let private table : (string * Entry) list =
       "simplify:rule:polylog-2-half", e (t "Li₂(1/2) = π²/12 − log²2/2" "Li₂(1/2) = π²/12 − log²2/2") ruleComment
       "simplify:rule:polylog-deriv", e (t "Производная полилогарифма: Li_s′ = Li_{s−1}/x" "Derivative of the polylogarithm: Li_s′ = Li_{s−1}/x") ruleComment
       "simplify:rule:polylog-deriv-one", e (t "Производная Li₁: 1/(1−x)" "Derivative of Li₁: 1/(1−x)") ruleComment
+      "simplify:rule:hermite-deriv", e (t "Производная Эрмита: H_n′ = 2n·H_{n−1}" "Derivative of the Hermite polynomial: H_n′ = 2n·H_{n−1}") ruleComment
+      "simplify:rule:hermite-deriv-var", e (t "Производная Эрмита: H_n′ = 2n·H_{n−1}" "Derivative of the Hermite polynomial: H_n′ = 2n·H_{n−1}") ruleComment
+      "simplify:rule:laguerre-deriv", e (t "Производная Лагерра: (L_n^α)′ = −L_{n−1}^{α+1}" "Derivative of the Laguerre polynomial: (L_n^α)′ = −L_{n−1}^{α+1}") ruleComment
+      "simplify:rule:laguerre-deriv-var", e (t "Производная Лагерра: (L_n^α)′ = −L_{n−1}^{α+1}" "Derivative of the Laguerre polynomial: (L_n^α)′ = −L_{n−1}^{α+1}") ruleComment
+      "simplify:rule:legendre-assoc-deriv", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
+      "simplify:rule:legendre-assoc-deriv-var", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
       "simplify:rule:lambert-zero", e (t "W(0) = 0" "W(0) = 0") ruleComment
       "simplify:rule:lambert-e", e (t "W(e) = 1" "W(e) = 1") ruleComment
       "simplify:rule:lambert-minus-inverse-e", e (t "W(−1/e) = −1" "W(−1/e) = −1") ruleComment

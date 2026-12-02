@@ -361,6 +361,11 @@ let rec private parsePrimary (p: Parser) (allowRat: bool) : LispValue =
                      | "AiryBiPrime", xs -> markAt p nameTok (LispList (LispSym "airy-bi-prime" :: xs))
                      | "LegendreP", xs -> markAt p nameTok (LispList (LispSym "legendre-p" :: xs))
                      | "LegendreQ", xs -> markAt p nameTok (LispList (LispSym "legendre-q" :: xs))
+                     // LL.2a+: имена входного языка ортогональных многочленов — головы Lisp (круговая запись с печатью)
+                     | "hermite_h", xs -> markAt p nameTok (LispList (LispSym "hermite-h" :: xs))
+                     | "laguerre_l", xs -> markAt p nameTok (LispList (LispSym "laguerre-l" :: xs))
+                     | "spherical_y", xs -> markAt p nameTok (LispList (LispSym "spherical-y" :: xs))
+                     | "legendre_p", xs -> markAt p nameTok (LispList (LispSym "legendre-p" :: xs))
                      | "Hypergeometric2F1", xs -> markAt p nameTok (LispList (LispSym "hypergeometric-2f1" :: xs))
                      | "AppellF1", xs -> markAt p nameTok (LispList (LispSym "appell-f1" :: xs))
                      // Принятые в русских учебниках (и в выводе редактора формул: \arcsin → arcsin) записи функций
