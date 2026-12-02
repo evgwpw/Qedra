@@ -409,6 +409,8 @@
 (load (string-append lib-dir "curvature.lisp"))
 ; Шаг DG.3a: абстрактные тензорные выражения — индексы, g/δ/ε, симметрии слотов (после curvature, group; вызывает их во время работы)
 (load (string-append lib-dir "tensorabs.lisp"))
+; Шаг PDE.6: Лаплас–Бельтрами, градиент и дивергенция по метрике в криволинейных координатах (после forms и curvature)
+(load (string-append lib-dir "curvilinear.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)
@@ -472,6 +474,8 @@
 (load (string-append lib-dir "pde/char.lisp"))
 ; Шаг PDE.4: преобразования Лапласа/Фурье — тепло на полупрямой и прямой, волна на полупрямой, Пуассон в полуплоскости
 (load (string-append lib-dir "pde/transform.lisp"))
+; Шаг PDE.6: Лаплас в круге/шаре (Пуассон, Лежандр, Y_lm), тепло в круге (J₀), цилиндр; сертификат рядов Бесселя
+(load (string-append lib-dir "pde/curv.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

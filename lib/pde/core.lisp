@@ -701,6 +701,8 @@
 (define (pde-limit-verdict c sol uv heads dom)
   (let* ((vars (cdr uv)) (ex (cadr c)) (bs (caddr c)) (rhs (cadddr c))
          (vals (map (lambda (b) (pde-num (cadr b) '())) bs)))
+    (if (and (= (length bs) 1) (pde-inf-sign (cadr (car bs))))
+        (pde-infinity-verdict c sol uv heads dom)
     (if (or (null? bs) (any? (lambda (b) (pde-inf-sign (cadr b))) bs) (any? (lambda (v) (not v)) vals))
         'unknown
         (let loop ((k 0) (zeros 0) (bad #f))
@@ -721,7 +723,29 @@
                 (cond ((not (and r1 r2 r3)) (loop (+ k 1) zeros bad))
                       ((and (< r3 1e-5) (<= r3 (+ r1 1e-12))) (loop (+ k 1) (+ zeros 1) bad))
                       ((and (> r3 1e-6) (> r3 (* 0.3 r1))) (loop (+ k 1) zeros #t))
-                      (else (loop (+ k 1) zeros bad)))))))))
+                      (else (loop (+ k 1) zeros bad))))))))))
+
+; условие при v → ±∞ (предел не вычислен): остаток |ex(u) − rhs| при |v| = 10, 10², 10³, 10⁴ в трёх наборах пробных точек →
+; numeric (остаток убывает до нуля) | #f (остаток не убывает и не мал) | unknown
+(define (pde-infinity-verdict c sol uv heads dom)
+  (let* ((vars (cdr uv)) (ex (cadr c)) (b (car (caddr c))) (rhs (cadddr c))
+         (v (car b)) (sg (pde-inf-sign (cadr b))))
+    (let loop ((k 0) (zeros 0) (bad #f))
+      (if (= k 3)
+          (cond (bad #f) ((> zeros 0) 'numeric) (else 'unknown))
+          (let* ((e (try (list '- (pde-subst (pde-test-subst ex heads k) uv (pde-test-subst sol heads k))
+                               (pde-test-subst rhs heads k))
+                         (lambda (er) #f)))
+                 (syms (if e (pde-union (const-free-syms e) (pde-dom-syms dom)) '()))
+                 (base (if e (filter (lambda (r) (not (equal? (car r) v))) (pde-sample-rules syms vars dom k)) '()))
+                 (at (lambda (m)
+                       (let ((x (try (eval-num (subst (cons (list v (* sg m)) base) e)) (lambda (er) #f))))
+                         (if (number? x) (abs x) #f))))
+                 (r1 (and e (at 10.0))) (r2 (and e (at 1000.0))) (r3 (and e (at 10000.0))))
+            (cond ((not (and r1 r2 r3)) (loop (+ k 1) zeros bad))
+                  ((and (< r3 1e-5) (<= r3 (+ r1 1e-12))) (loop (+ k 1) (+ zeros 1) bad))
+                  ((and (> r3 1e-3) (> r3 (* 0.3 r1))) (loop (+ k 1) zeros #t))
+                  (else (loop (+ k 1) zeros bad))))))))
 
 ; в выражении есть деление на нуль или бесконечность (подстановка точки условия не определена)
 (define (pde-singular? e)
@@ -749,7 +773,8 @@
 (define (pde-bounded-numeric e bs vars dom)
   (let ((bd (car bs)))
     (if (or (not (null? (cdr bs))) (not (pde-inf-sign (cadr bd))))
-        'unknown
+        ; конечная точка, предел не вычислен: рост при приближении (односторонне, 1e-3 → 1e-6) — #f, иначе unknown
+        (if (null? (cdr bs)) (pde-probe-unbounded e bs vars dom) 'unknown)
         (let* ((v (car bd)) (sg (pde-inf-sign (cadr bd)))
                (syms (pde-union (const-free-syms e) (pde-dom-syms dom)))
                (rules (filter (lambda (r) (not (equal? (car r) v))) (pde-sample-rules syms vars dom 0)))
@@ -837,6 +862,10 @@
               (rel (let ((h (hook 'implicit-check)))
                      (if (null? h) (list 'unknown #f '()) (h eq rel uv pc dom conds))))
               ((not rhs) (list 'unknown #f '()))
+              ; сферические функции Y_l^m: разложение в явный вид, вещественная и мнимая части (curv.lisp)
+              ((pde-has? rhs 'spherical-y)
+               (let ((h (hook 'complex-split)))
+                 (if (null? h) (list 'unknown #f '()) (h eq sol uv args))))
               ; кусочный ответ (Даламбер на полупрямой): куски, условия и стыковка (char.lisp)
               ((and (pair? rhs) (equal? (car rhs) 'piecewise))
                (let ((h (hook 'piecewise-check)))
@@ -845,6 +874,14 @@
               ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5)
                     (pde-inf-sign (nth rhs 3)) (pde-inf-sign (nth rhs 4)))
                (let ((h (hook 'integral-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; интеграл Пуассона по периоду ∫₀^{2π} … ds (круг): curv.lisp
+              ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5) (equal? (nth rhs 3) 0) (pde-has? (nth rhs 4) 'pi))
+               (let ((h (hook 'periodic-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; ряд по функциям Бесселя Σ c_n J₀(j_n r/R)…: curv.lisp
+              ((and (pde-has? rhs 'sum) (pde-has? rhs 'bessel-zero))
+               (let ((h (hook 'bessel-series-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               ((pde-has? rhs 'sum)
                (let ((h (pde-hooks 'get 'series-check)))
@@ -972,19 +1009,28 @@
                             (r2 (if (pde-ok? r1) #f (hook-run 'dalembert)))
                             ; преобразования Лапласа/Фурье (transform.lisp): полупрямая, прямая, полуплоскость
                             (r3 (if (or (pde-ok? r1) (pde-ok? r2)) #f (hook-run 'transform)))
-                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3))
+                            ; круг, шар, цилиндр (curv.lisp): сопоставление с оператором Лапласа–Бельтрами, метод сам решает, применим ли он
+                            (r4 (if (or (pde-ok? r1) (pde-ok? r2) (pde-ok? r3))
+                                    #f
+                                    (let ((h (pde-hooks 'get 'curvilinear)))
+                                      (if (and (not (null? h)) (or (not want) (equal? want 'separation-curvilinear)))
+                                          (h eq uv cls pc dom opts conds)
+                                          #f))))
+                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3)) (not r4)
                                           (member? 'separation cands) (or (not want) (equal? want 'separation)) (not (null? run)))
                                      (run eq uv cls pc dom opts)
                                      #f)))
                        (cond ((pde-ok? r1) r1)
                              ((pde-ok? r2) r2)
                              ((pde-ok? r3) r3)
+                             ((pde-ok? r4) r4)
                              ((and sep (equal? (pde-status sep) 'ok))
                               ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
                              (else
                               (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
                                             :class cls :hint cands :requested want
                                             :comment (cond (sep (string-append "разделение переменных: " (pde-field sep :comment)))
+                                                           ((pde-fail-comment r4) (pde-fail-comment r4))
                                                            ((pde-fail-comment r2) (pde-fail-comment r2))
                                                            ((pde-fail-comment r3) (pde-fail-comment r3))
                                                            ((pde-fail-comment r1) (pde-fail-comment r1))

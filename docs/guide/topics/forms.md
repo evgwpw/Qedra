@@ -9,6 +9,7 @@ Differential forms and vector calculus in ℝ^n. Examples are Lisp forms in `lis
 * `(form-closed? f)`: `d f = 0`; `(form-exact? omega)`: a potential exists (see pitfalls); `(form-potential omega)`: a `(k-1)`-form `F` with `dF = omega` or `#f`.
 * `(form-pullback f phi uvars)`: pull back along `x_i = phi_i(u)`; `(form-interior v f)`: contraction with the vector `v`; `(form-hodge f)`: Hodge star (Euclidean metric); `(form-hodge f g)`: Hodge star for the metric matrix `g` in the coordinates of `f` (also Lorentzian; MTW convention `w ^ *w = <w,w> vol`, `** = (-1)^(k(n-k)) sign(det g)`).
 * `(vf-grad f vars)`, `(vf-div F vars)`, `(vf-curl F vars)`: gradient, divergence, curl (3 variables); `(vf-laplacian f vars)`.
+* `(laplace-beltrami f g coords)`, `(grad-metric f g coords [orthonormal])`, `(div-metric V g coords [orthonormal])`: operators for a metric `g` (matrix, or a name `polar`, `cylindrical`, `spherical` with `(r th ph)`, `th` the polar angle); `grad-metric` gives contravariant components `g^ij d_j f`, with `orthonormal` the components in the orthonormal frame; `(coord-metric name coords)`: the matrix of a built-in metric.
 * `(vf-potential F vars)`: a scalar potential of a conservative field or `#f`; `(vf-vector-potential F vars)`: a vector potential `A` with `curl A = F`; both have `...-check` verifiers.
 * `(make-chain phi ranges)` and `(integrate-form omega chain)`: integral of a form over a parametrized chain; `(stokes-check omega phi ru rv)`: `(boundary-integral surface-integral status)`.
 
@@ -26,6 +27,12 @@ Differential forms and vector calculus in ℝ^n. Examples are Lisp forms in `lis
 
 (vf-curl '((* -1 y) x 0) '(x y z))
 ;=> (0 0 2)
+
+(laplace-beltrami '(^ r 2) 'spherical '(r th ph))
+;=> 6
+
+(grad-metric '(* (^ r 2) (cos th)) 'spherical '(r th ph) 'orthonormal)
+;=> ((* 2 r (cos th)) (* -1 r (sin th)) 0)
 
 (vf-potential-check '(y x) '(x y) (vf-potential '(y x) '(x y)))
 ;=> #t

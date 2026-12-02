@@ -485,6 +485,9 @@
                       ; PDE.1: Штурм–Лиувилль, нули Бесселя, корни трансцендентных уравнений
                       (sturm_liouville sturm-liouville) (sturm_liouville_check sturm-liouville-check)
                       (bessel_zero bessel-zero) (eigen_root eigen-root) (eigen_root_num eigen-root-num)
+                      ; PDE.6: операторы по метрике в криволинейных координатах (polar, cylindrical, spherical или матрица)
+                      (laplace_beltrami laplace-beltrami) (grad_metric grad-metric) (div_metric div-metric)
+                      (coord_metric coord-metric) (pde_curvilinear pde-curvilinear)
                       ; LL.2a: Эрмит, обобщённый Лагерр, присоединённые Лежандра (Феррерс), сферические функции Y_l^m
                       (hermite_h hermite-h) (laguerre_l laguerre-l) (legendre_p legendre-p) (spherical_y spherical-y)
                       ; LL.2b: вырожденная гипергеометрическая M, U (DLMF гл. 13) и функции Уиттекера

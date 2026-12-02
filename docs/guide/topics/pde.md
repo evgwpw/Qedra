@@ -1,6 +1,6 @@
 # Topic: pde
 
-Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=>` after a form is the printed result it must give. Partial differential equations (steps PDE.0-4). The unknown is `(u x t)`; derivatives are nested `(diff (diff (u x t) x) x)`; `u_t`, `u_xx` mean derivatives of the declared unknown inside `pdsolve`, `pde-classify`, `pdsolve-check`, `pde-canonical` only. `pdsolve` tries, in order: characteristics (quasilinear first order, Burgers), d'Alembert (wave on a line or half-line), Laplace/Fourier transforms (infinite domains), separation of variables (segment, rectangle); otherwise it classifies and answers `unknown` with `:hint`. Every answer carries a certificate in `:check`. The other main use is **checking a ready answer** with `pdsolve-check`. In the `math` tool: `pdsolve(u_t + c*u_x = 0, u(x,t), u(x,0) = f(x))`, `pde_canonical(u_xx - u_yy, u(x,y))`, `pde_check(...)`, `sturm_liouville(...)`.
+Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=>` after a form is the printed result it must give. Partial differential equations (steps PDE.0-6). The unknown is `(u x t)`; derivatives are nested `(diff (diff (u x t) x) x)`; `u_t`, `u_xx` mean derivatives of the declared unknown inside `pdsolve`, `pde-classify`, `pdsolve-check`, `pde-canonical` only. `pdsolve` tries, in order: characteristics (quasilinear first order, Burgers), d'Alembert (wave on a line or half-line), Laplace/Fourier transforms (infinite domains), separation of variables (segment, rectangle); otherwise it classifies and answers `unknown` with `:hint`. Every answer carries a certificate in `:check`. The other main use is **checking a ready answer** with `pdsolve-check`. In the `math` tool: `pdsolve(u_t + c*u_x = 0, u(x,t), u(x,0) = f(x))`, `pde_canonical(u_xx - u_yy, u(x,y))`, `pde_check(...)`, `sturm_liouville(...)`.
 
 ## Functions
 
@@ -9,6 +9,7 @@ Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session
 * `(pde-canonical eq (u x y))`: constant coefficients: `:type`, `:xi`, `:eta`, `:equation` for `w(xi, eta)`; `u_xx - u_yy` gives `xi = x + y`, `eta = x - y`, `w_xi_eta = 0`.
 * `(pde-dalembert eq (u x t) cond ...)`: `u_tt = c^2 u_xx + f`, `u(x,0) = phi`, `u_t(x,0) = psi`: line, half-line (`u(0,t) = 0` odd, `u_x(0,t) = 0` even extension, `piecewise` in `x - ct`), Duhamel for `f`.
 * `(pde-transform eq (u x t) cond ...)`: without the dispatcher; heat on a half-line (Laplace in `t`: `u(0,t) = g`, `u_x(0,t) = h`, constants: `erfc`, `erf`) and on a line (Fourier: kernel convolution; closed for constant, step, delta, Gauss, cos/sin, else an `integrate` answer, `:type integral`), wave on a half-line with `u(0,t) = g(t)` (`g(t - x/c)`), Poisson in the half-plane `y > 0` (`u(x,0) = f(x)`: atan, Lorentz, integral).
+* Disc, ball, cylinder (`:method separation-curvilinear`): `u_rr + u_r/r + u_phiphi/r^2 = 0` or `laplace_beltrami`, `u(R,phi) = f` on `(r 0 R)`/`(r R inf)`: trig polynomial closed, else Poisson integral `partial`; ball: polynomial in `cos theta` or `spherical-y`, far field `(= (at (+ (u r theta) (* E r (cos theta))) (= r inf)) 0)`; disc heat `u(R,t) = 0` and cylinder: `(sum ..)` of `bessel-zero`, `partial`.
 * `(pde-classify eq (u x t) cond ...)`: `(pde-class :order .. :linear .. :type elliptic|parabolic|hyperbolic|.. :pattern heat|wave|..)`.
 * `(pdsolve-check eq sol (u x t) cond ... [:domain ...])`: certificate: `#t`, `numeric`, `partial` (series), `#f`, `unknown`. Explicit, implicit (`u = f(x - u t)`), `piecewise` and `(sum ...)` answers; a wrong sign, coefficient, extension or violated condition gives `#f`.
 * `(pde-status r)`, `(pde-solutions r)`, `(pde-term r)`, `(pde-field r key)`: accessors.
@@ -54,7 +55,7 @@ Conditions: `(= (u 0 t) 0)`, `(= (u_x 0 t) 0)`, `(= (at (diff (u x t) x) (= x L)
 
 ## Pitfalls
 
-* `unknown` from `pdsolve` is not "no solution": no method applied (non-Cartesian, fully nonlinear, variable coefficients, boundary data depending on time); see `:hint`, `:comment`.
+* `unknown` from `pdsolve` is not "no solution": no method applied (nonlinear, variable coefficients, boundary data depending on time); see `:hint`, `:comment`.
 * A Burgers answer is valid only before breaking: read `:conditions` (`t < t*`). Wave answers assume `c > 0` (`pde-positive`); half-line data must match the boundary (`phi(0) = 0` for Dirichlet, `phi'(0) = 0` for Neumann), also listed in `:conditions`.
 * Transforms: `k > 0` and boundedness at infinity are assumed (`pde-positive`, `pde-bounded` in `:conditions`); an `integrate` answer is certified `partial` (equation exact, data by quadrature); no certificate, no answer.
 * Data functions `f`, `phi`, `psi` are compared by name; `#t` is exact, `numeric` weaker, `#f` proves a mismatch, `partial` is a series (terms exact, data numeric).

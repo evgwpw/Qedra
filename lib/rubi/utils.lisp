@@ -696,6 +696,31 @@
     (cond ((< (* 5 (rubi-form-size v)) (* 4 (rubi-form-size u))) v)
           ((not (equal? v (rubi-normalize-lead-term-signs u))) v)
           (else u))))
+; RUBI.FF.14: приведение суммы к общему знаменателю. В источнике Plus/Times делают это сами
+; (1/(1+x²) − x²/(1+x²) → (1−x²)/(1+x²)), и правила глав 1.x рассчитывают на такую форму: подстановка
+; 4.7.5 #71 с ветвью TrigExpand даёт именно такую сумму, а без приведения форма не узнаётся ни одним правилом.
+; Свёрнутая сумма принимается, только если она строго меньше по размеру формы (иначе остаётся как есть).
+(define (rubi-norm-sums u)
+  (if (not (pair? u))
+      u
+      (let ((v (cons (car u) (map rubi-norm-sums (cdr u)))))
+        (if (and (equal? (car v) '+) (> (length v) 2))
+            (let ((w (try (together v) (lambda (err) v))))
+              (if (and (pair? w) (not (equal? (car w) 'error)) (< (rubi-form-size w) (rubi-form-size v))) w v))
+            v))))
+; (a/b)^n при целом n → a^n·b^(−n): в источнике это делает автовычисление Power/Times, и без него
+; (1/√(1+x²))² и (x/√(1+x²))² не складываются в 1/(1+x²) и x²/(1+x²), а вместе с ними не срабатывает
+; и приведение суммы к общему знаменателю (rubi-norm-sums).
+(define (rubi-norm-quot-powers u)
+  (if (not (pair? u))
+      u
+      (let ((v (cons (car u) (map rubi-norm-quot-powers (cdr u)))))
+        (if (and (equal? (car v) '^) (= (length v) 3) (integer? (caddr v))
+                 (pair? (cadr v)) (equal? (car (cadr v)) '/) (= (length (cadr v)) 3))
+            (let ((p (cadr (cadr v))) (q (caddr (cadr v))) (n (caddr v)))
+              (list '* (try (simplify (list '^ p n)) (lambda (err) (list '^ p n)))
+                         (try (simplify (list '^ q (- 0 n))) (lambda (err) (list '^ q (- 0 n))))))
+            v))))
 (define (rubi-numer e) (numer e))
 (define (rubi-denom e) (denom e))
 ; GCD/Mod/Quotient на рациональных (RUBI.S12): Mod[3/2,1] = 1/2, Quotient = floor(a/b); раньше «целые числа» - ошибка
@@ -870,17 +895,26 @@
 ; CH567.3 дал только часть SubstForAux (точное совпадение узла и целое отношение степеней), из-за чего
 ; правила, рассчитанные на тригонометрическую замену, получали неверную форму (регрессия 4.3.0/1.1.1).
 ; *rubi-sf-expand* — ветвь TrigExpand для кратных аргументов (IUF.m:6032): при целом u[[1]]/v узел
-; F[k*v] раскрывается в многочлен от sin/cos и заменяется целиком. Включена в исходнике, но в порте
-; по умолчанию ВЫКЛЮЧЕНА: получающиеся интегралы от смешанных дробных степеней (например
-; x^(-4)*(1+x^4)^(-3/2) в 4.3.0-113) правила глав 1.x порта не берут (no-rule) — задача теряется,
-; тогда как без раскрытия узел остаётся как есть, правило отказывает и задача решается другим путём
-; (замер: срез 4.3.0 172 задачи, 6 с, Release — см. REPORT-RUBI-SUBSTFOR.md).
+; F[k*v] раскрывается в многочлен от sin/cos и заменяется целиком. В исходнике ветвь включена; в порте
+; по умолчанию ВЫКЛЮЧЕНА по старому замеру (срез 4.3.0: «после раскрытия выходят интегралы, которых глава 1
+; не берёт», REPORT-RUBI-SUBSTFOR.md). RUBI.FF.14 показал, что тот замер неверен и что за ветвью ломалась
+; не глава 1: подстановка возвращала неприведённое выражение (см. rubi-subst-for ниже и REPORT-FF-14.md).
+; Текущий замер: подраздел 4.3.0 при #t — 39 ok / 1 unknown, при #f — 39 ok / 1 код; ветвь класс 4.2.4.2
+; пока не берёт. Умолчание не меняется — решение по таблице за куратором.
 (define *rubi-sf-expand* #f)
 (define (rubi-subst-for a b c &rest more)
   (if (null? more)
       (rubi-subst-for-main a b c)                       ; (v u x)
-      (let ((d (car more)))                             ; (w v u x)
-        (rubi-simplify-integrand (list '* a (rubi-subst-for-main b c d)) d))))
+      (let* ((d (car more))                             ; (w v u x)
+             (raw (list '* a (rubi-subst-for-main b c d)))
+             ; RUBI.FF.14: в источнике SimplifyIntegrand[w*SubstFor[v,u,x],x] видит уже приведённое
+             ; автовычислением выражение: квадраты дробей свёрнуты, сумма — по общему знаменателю.
+             ; SimplifyIntegrand порта сравнивает с исходным и возвращает исходное, поэтому приводим явно —
+             ; и только если в результате есть степени дробей (иначе путь прежний, без лишней работы).
+             (q (rubi-norm-quot-powers raw)))
+        (if (equal? q raw)
+            (rubi-simplify-integrand raw d)
+            (rubi-simplify-integrand (rubi-norm-sums (try (simplify q) (lambda (err) q))) d)))))
 
 
 (define (rubi-sqrt1m x) (list '^ (list '- 1 (list '^ x 2)) 1/2))    ; Sqrt[1-x^2]

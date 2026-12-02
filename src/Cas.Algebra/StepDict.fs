@@ -1031,6 +1031,19 @@ let private table : (string * Entry) list =
                            "Фурье по x: Û_yy = w² Û, ограниченное решение Û = F(w)·e^{−|w|y}; обратное преобразование — свёртка с ядром Пуассона P = y/(π((x−s)²+y²))",
                            "Fourier in x: Û_yy = w² Û, bounded solution Û = F(w)·e^{−|w|y}; the inverse transform is the convolution with the Poisson kernel P = y/(π((x−s)²+y²))" ]
 
+      // --- PDE.6: круг, шар, цилиндр ---
+      "pde-curvilinear", e (t "Разделение переменных в криволинейных координатах" "Separation of variables in curvilinear coordinates")
+                           [ "Круг: u = R(r)Φ(φ), Φ = cos nφ, sin nφ; r²R″ + rR′ − n²R = 0, R = rⁿ (внутри) или r⁻ⁿ (вне); коэффициенты — по данным на окружности",
+                             "Disc: u = R(r)Φ(φ), Φ = cos nφ, sin nφ; r²R″ + rR′ − n²R = 0, R = rⁿ (inside) or r⁻ⁿ (outside); the coefficients come from the data on the circle"
+                             "Круг, общие данные: ряд Σ rⁿ(aₙ cos nφ + bₙ sin nφ) сворачивается в интеграл Пуассона u = (1/2π)∫ f(s)(R² − r²)/(R² − 2rR cos(φ − s) + r²) ds",
+                             "Disc, general data: the series Σ rⁿ(aₙ cos nφ + bₙ sin nφ) sums to the Poisson integral u = (1/2π)∫ f(s)(R² − r²)/(R² − 2rR cos(φ − s) + r²) ds"
+                             "Шар: u = R(r)Y(θ,φ), Y — Лежандр P_l(cos θ) или Y_l^m; r²R″ + 2rR′ − l(l+1)R = 0, R = r^l (внутри) или r^{−l−1} (вне); на бесконечности u → F",
+                             "Ball: u = R(r)Y(θ,φ), Y is a Legendre P_l(cos θ) or Y_l^m; r²R″ + 2rR′ − l(l+1)R = 0, R = r^l (inside) or r^{−l−1} (outside); u → F at infinity"
+                             "Тепло в круге: u = R(r)T(t), R″ + R′/r + λR = 0 с R(R₀) = 0 и ограниченностью: R = J₀(jₙ r/R₀), jₙ — нули J₀; T = e^{−k jₙ² t/R₀²}; коэффициенты — проекции начальных данных с весом r",
+                             "Heat in a disc: u = R(r)T(t), R″ + R′/r + λR = 0 with R(R₀) = 0 and boundedness: R = J₀(jₙ r/R₀), jₙ the zeros of J₀; T = e^{−k jₙ² t/R₀²}; the coefficients are projections of the initial data with weight r"
+                             "Цилиндр: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); коэффициенты — проекции данных на торцах с весом r",
+                             "Cylinder: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); the coefficients are projections of the end-face data with weight r" ]
+
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []
       "sum-empty", e (t "Пустой диапазон" "Empty range") []
