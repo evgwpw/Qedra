@@ -487,6 +487,8 @@
                       (bessel_zero bessel-zero) (eigen_root eigen-root) (eigen_root_num eigen-root-num)
                       ; LL.2a: Эрмит, обобщённый Лагерр, присоединённые Лежандра (Феррерс), сферические функции Y_l^m
                       (hermite_h hermite-h) (laguerre_l laguerre-l) (legendre_p legendre-p) (spherical_y spherical-y)
+                      ; LL.2b: вырожденная гипергеометрическая M, U (DLMF гл. 13) и функции Уиттекера
+                      (kummer_m kummer-m) (kummer_u kummer-u) (whittaker_m whittaker-m) (whittaker_w whittaker-w)
                       ; WEB.PLOT: численное решение задачи Коши, график решения ОДУ, поле направлений
                       (ode_numeric ode-numeric) (plot_ode plot-ode) (plot_direction_field plot-direction-field)
                        ; A3.1: плоские алгебраические кривые — особые точки и род

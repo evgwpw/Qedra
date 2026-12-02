@@ -2272,6 +2272,38 @@
   "example": null
  },
  {
+  "name": "kummer_m",
+  "signature": "kummer_m(a, b, z)",
+  "template": "kummer_m(▢, b, z)",
+  "summary": "вырожденная гипергеометрическая M(a, b, z) = ₁F₁(a; b; z), DLMF 13.2.2 (не нормированная)",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "kummer_u",
+  "signature": "kummer_u(a, b, z)",
+  "template": "kummer_u(▢, b, z)",
+  "summary": "вырожденная гипергеометрическая U(a, b, z) Трикоми, DLMF 13.2.6; U(−n, b, z) — многочлен",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "whittaker_m",
+  "signature": "whittaker_m(k, mu, z)",
+  "template": "whittaker_m(▢, mu, z)",
+  "summary": "функция Уиттекера M_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·M(1/2+μ−κ, 1+2μ, z), DLMF 13.14.2",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "whittaker_w",
+  "signature": "whittaker_w(k, mu, z)",
+  "template": "whittaker_w(▢, mu, z)",
+  "summary": "функция Уиттекера W_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·U(1/2+μ−κ, 1+2μ, z), DLMF 13.14.3",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
   "name": "Hypergeometric2F1",
   "signature": "Hypergeometric2F1(a, b, c, z)",
   "template": "Hypergeometric2F1(▢, b, c, z)",

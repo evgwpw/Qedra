@@ -193,6 +193,27 @@ let ``MathReader: round-trip голов Эрмита, Лагерра, Лежан
     Assert.Equal("spherical_y(l, m, theta, phi)", mathPrint (readAll "(spherical-y l m theta phi)" |> List.head))
     Assert.Equal("laguerre_l(n, a, x)", mathPrint (readAll "(laguerre-l n a x)" |> List.head))
 
+// LL.2b: вырожденная гипергеометрическая M, U и функции Уиттекера — круговая запись
+[<Fact>]
+let ``MathReader: round-trip голов M, U Куммера и Уиттекера`` () =
+    let forms = [
+        "(kummer-m a b z)"
+        "(kummer-m 1/3 2/3 (^ z 2))"
+        "(kummer-u a (+ a 1) z)"
+        "(whittaker-m k mu z)"
+        "(whittaker-w (- k 1/2) (+ mu 1/2) z)"
+        "(* 2 (kummer-m (+ a 1) (+ b 1) z))"
+    ]
+    for src in forms do
+        let e = readAll src |> List.head
+        let text = mathPrint e
+        let back = mathParse text
+        Assert.True(structEqual back e, $"Round-trip нарушен: {src} → «{text}» → {prettyPrint back}")
+    Assert.Equal("kummer_m(a, b, z)", mathPrint (readAll "(kummer-m a b z)" |> List.head))
+    Assert.Equal("kummer_u(a, b, z)", mathPrint (readAll "(kummer-u a b z)" |> List.head))
+    Assert.Equal("whittaker_m(k, mu, z)", mathPrint (readAll "(whittaker-m k mu z)" |> List.head))
+    Assert.Equal("whittaker_w(k, mu, z)", mathPrint (readAll "(whittaker-w k mu z)" |> List.head))
+
 // --- Интеграция: builtins и JSON-API ---
 
 [<Fact>]

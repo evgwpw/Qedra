@@ -107,6 +107,10 @@ let private cases : (string * LispValue * string) list =
       "обобщённый Лагерр", l [ s "laguerre-l"; s "n"; s "alpha"; s "x" ], "L_{n}^{(\\alpha)}\\left(x\\right)"
       "присоединённая Лежандра", l [ s "legendre-p"; s "l"; s "m"; s "x" ], "P_{l}^{m}\\left(x\\right)"
       "сферическая функция", l [ s "spherical-y"; s "l"; s "m"; s "theta"; s "phi" ], "Y_{l}^{m}\\left(\\theta, \\phi\\right)"
+      "M Куммера", l [ s "kummer-m"; s "a"; s "b"; s "z" ], "M\\left(a, b, z\\right)"
+      "U Трикоми", l [ s "kummer-u"; s "a"; s "b"; s "z" ], "U\\left(a, b, z\\right)"
+      "Уиттекер M", l [ s "whittaker-m"; s "k"; s "mu"; s "z" ], "M_{k, \\mu}\\left(z\\right)"
+      "Уиттекер W", l [ s "whittaker-w"; s "k"; s "mu"; s "z" ], "W_{k, \\mu}\\left(z\\right)"
       "гамма", l [ s "gamma"; s "x" ], "\\Gamma\\left(x\\right)"
       "дробь с произведением", s2 "/" (n 1) (s2 "*" (n 2) (s "x")), "\\frac{1}{2x}"
       "минус произведение", l [ s "*"; n -1; s "a"; s "b" ], "-a b"
@@ -167,7 +171,8 @@ let ``TEX.1: круговой тест — разбор LaTeX даёт то же
     // кратный интеграл одной записью разбирается во вложенные integrate — то же значение, другая запись
     // LL.2a+: головы ортогональных многочленов — в тестовом разборщике LaTeX (LatexParse) их нет, обратная запись — в MathReader
     let skip = [ "матрица"; "кусочно"; "euler-gamma"; "кратный интеграл одной записью"
-                 "Эрмит"; "Лагерр"; "обобщённый Лагерр"; "присоединённая Лежандра"; "сферическая функция" ]
+                 "Эрмит"; "Лагерр"; "обобщённый Лагерр"; "присоединённая Лежандра"; "сферическая функция"
+                 "M Куммера"; "U Трикоми"; "Уиттекер M"; "Уиттекер W" ]
     for name, expr, _ in cases do
         // MINT: описание области/параметризации — текст, обратно не разбирается
         if not (List.contains name skip || name.StartsWith "MINT:") then

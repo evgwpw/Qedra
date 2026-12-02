@@ -13,6 +13,7 @@
           bessel-j bessel-y bessel-i bessel-k airy-ai airy-bi airy-ai-prime airy-bi-prime
           legendre-p legendre-q hermite-h laguerre-l spherical-y
           orth-equation-check orth-integral orth-norm-check orth-orthogonal-check orth-recurrence-check
+          kummer-m kummer-u whittaker-m whittaker-w kummer-equation-check
           hypergeometric-2f1 appell-f1 hypergeometric-2f1-num appell-f1-num
           specfun-check specfun-check-numeric))
 
@@ -1224,3 +1225,239 @@
         ((any? (lambda (v) (equal? v 'unknown)) vs) 'unknown)
         ((every? (lambda (v) (equal? v #t)) vs) #t)
         (else 'numeric)))
+
+; ---------- LL.2b: вырожденная гипергеометрическая функция, Уиттекер ----------
+; Соглашения (DLMF гл. 13): (kummer-m a b z) = M(a,b,z) = ₁F₁(a;b;z) (13.2.2) — НЕ нормированная M-жирная = M/Γ(b);
+; (kummer-u a b z) = U(a,b,z), функция Трикоми (13.2.6); (whittaker-m k mu z) = e^{−z/2} z^{μ+1/2} M(1/2+μ−κ, 1+2μ, z) (13.14.2),
+; (whittaker-w k mu z) = e^{−z/2} z^{μ+1/2} U(1/2+μ−κ, 1+2μ, z) (13.14.3); степени и W при z > 0 — главная ветвь.
+; Сведения: M при z = 0, a = 0 → 1; a = b → eᶻ; a = −n → многочлен (13.2.2); ₁F₁(1;2), ₁F₁(1/2;3/2) — hyperexpand (erf, 13.6.7);
+; b = 2a — Бессель I (13.6.9); U(−n,b,z) = (−1)ⁿ(b)ₙ M(−n,b,z) (13.2.7), U(a,a+1,z) = z^{−a} (13.6.4), b = 2a — Бессель K (13.6.10);
+; Уиттекер — через M и U. Числа (define-numeric, вещественные аргументы): M — ряд (при z < 0 преобразование Куммера 13.2.39 как расчётный
+; приём) с защитой от потери точности; U при a > 0 (или a−b+1 > 0, 13.2.40) — интеграл 13.4.4 (трапеции по t = eᵘ), иначе асимптотика 13.7.3
+; (z > 0, оценка по наименьшему члену), при нецелом b — 13.2.42, a = −n — многочлен, иначе #f; W, Уиттекер M — через M и U при z > 0. Число, которое не удалось получить с запасом точности, — #f (голова остаётся). Внутренние имена: ku-.
+
+(define (ku-complex? &rest xs) (any? sf-h-complex? xs))
+(define (ku-head? e h) (and (pair? e) (equal? (car e) h)))
+
+; M(−n; b; z) = Σ_{k=0}^n (−n)_k/((b)_k k!) z^k (13.2.2), b не целое ≤ 0
+(define (ku-poly-m n b z)
+  (let loop ((k 0) (c 1) (acc '()))
+    (if (> k n)
+        (simplify (cons '+ (reverse acc)))
+        (loop (+ k 1)
+              (simplify (list '* c (- k n) (list '^ (list '* (simplify (list '+ b k)) (+ k 1)) -1)))
+              (cons (simplify (list '* c (list '^ z k))) acc)))))
+
+; U(−n; b; z) = Σ_k (−1)^{n+k} C(n,k) (b+k)_{n−k} z^k — то же, что (−1)ⁿ(b)ₙ M(−n,b,z) (13.2.7), без деления на (b)_k
+(define (ku-poly-u n b z)
+  (simplify
+   (expand
+    (cons '+ (map (lambda (k)
+                    (list '* (* (so-psign (+ n k)) (/ (sf-fact n) (* (sf-fact k) (sf-fact (- n k)))))
+                          (sf-mul (map (lambda (j) (simplify (list '+ b k j))) (range (- n k))))
+                          (list '^ z k)))
+                  (range (+ n 1)))))))
+
+(define (ku-sym-npi? a) (and (integer? a) (<= a 0)))
+(define (ku-ratio-eq? x y) (equal? (simplify (list '- x y)) 0))
+
+; M(a; 2a; z) = Γ(a+1/2) e^{z/2} (z/4)^{1/2−a} I_{a−1/2}(z/2) (13.6.9), a рационально > −1/2
+(define (ku-m-bessel a z)
+  (simplify (list '* (sf-gamma (+ a 1/2)) (list 'exp (list '* 1/2 z))
+                  (list '^ (list '* 1/4 z) (- 1/2 a))
+                  (list 'bessel-i (- a 1/2) (list '* 1/2 z)))))
+
+; U(a; 2a; z) = π^{−1/2} e^{z/2} z^{1/2−a} K_{a−1/2}(z/2) (13.6.10), a рационально
+(define (ku-u-bessel a z)
+  (simplify (list '* (list '^ 'pi -1/2) (list 'exp (list '* 1/2 z))
+                  (list '^ z (- 1/2 a))
+                  (list 'bessel-k (- a 1/2) (list '* 1/2 z)))))
+
+; --- числа ---
+; Σ (a)_k/(b)_k z^k/k! → (сумма . сумма модулей) | #f; b не целое ≤ 0
+(define (ku-series a b z)
+  (let ((kmin (+ 8 (ceiling (+ (abs a) (abs b) (* 2.0 (abs z)))))))
+    (let loop ((k 0) (t 1.0) (s 0.0) (m 0.0))
+      (let ((s2 (+ s t)) (m2 (+ m (abs t))))
+        (cond ((and (>= k kmin) (<= (abs t) (* 1e-18 (abs s2)))) (cons s2 m2))
+              ((> k 20000) #f)
+              (else (loop (+ k 1) (/ (* t (+ a k) z) (* (+ b k) (+ k 1))) s2 m2)))))))
+
+; потеря точности допустима не более чем в 10³ раз (результат ≈ 12–13 верных цифр)
+(define (ku-ok? r) (and r (> (abs (car r)) 0.0) (<= (cdr r) (* 1000.0 (abs (car r))))))
+
+(define (ku-m-num a b z)
+  (cond ((ku-complex? a b z) #f)
+        ((sf-h-npi? b) #f)
+        ((> (+ (abs a) (abs b)) 5000.0) #f)
+        ((> (abs z) 300.0) #f)
+        ((= z 0.0) 1.0)
+        ((< z 0.0)
+         (let ((r (ku-series (- b a) b (- 0.0 z))))     ; M(a,b,z) = eᶻ M(b−a,b,−z), DLMF 13.2.39
+           (if (ku-ok? r)
+               (* (exp z) (car r))
+               (let ((d (ku-series a b z))) (and (ku-ok? d) (car d))))))
+        (else (let ((d (ku-series a b z))) (and (ku-ok? d) (car d))))))
+
+; 1/Γ(x): нуль в полюсах
+(define (ku-rgamma x)
+  (if (sf-h-npi? x) 0.0 (let ((g (sf-h-gam x))) (and g (/ 1.0 g)))))
+
+; DLMF 13.7.3: U ~ z^{−a} Σ (a)_s (a−b+1)_s/s! (−z)^{−s}, z > 0; обрыв у наименьшего члена, оценка — первый отброшенный
+(define (ku-u-asym a b z)
+  (let ((c (+ (- a b) 1.0)) (lim (+ 2.0 (abs a) (abs (+ (- a b) 1.0)))))
+    (let loop ((s 0) (t 1.0) (sum 0.0))
+      (let ((sum2 (+ sum t))
+            (tn (/ (* t (+ a s) (+ c s)) (* (+ s 1.0) (- 0.0 z)))))
+        (cond ((= tn 0.0) (* (sf-h-pow z (- 0.0 a)) sum2))
+              ((and (>= s lim) (<= (abs tn) (* 1e-12 (abs sum2)))) (* (sf-h-pow z (- 0.0 a)) sum2))
+              ((and (>= s lim) (>= (abs tn) (abs t))) #f)
+              ((> s 500) #f)
+              (else (loop (+ s 1) tn sum2)))))))
+
+; DLMF 13.2.42, b не целое, z > 0: U = Γ(1−b)/Γ(a−b+1)·M(a,b,z) + Γ(b−1)/Γ(a)·z^{1−b}·M(a−b+1,2−b,z)
+(define (ku-u-series a b z)
+  (let ((g1 (sf-h-gam (- 1.0 b))) (g2 (sf-h-gam (- b 1.0)))
+        (r1 (ku-rgamma (+ (- a b) 1.0))) (r2 (ku-rgamma a))
+        (m1 (ku-series a b z)) (m2 (ku-series (+ (- a b) 1.0) (- 2.0 b) z)))
+    (and g1 g2 r1 r2 m1 m2
+         (let* ((c1 (* g1 r1)) (c2 (* g2 r2 (sf-h-pow z (- 1.0 b))))
+                (v (+ (* c1 (car m1)) (* c2 (car m2))))
+                (w (+ (* (abs c1) (cdr m1)) (* (abs c2) (cdr m2)))))
+           (and (> (abs v) 0.0) (<= w (* 1000.0 (abs v))) v)))))
+
+; a = −n: U = Σ_k (−1)^{n+k} C(n,k) (b+k)_{n−k} z^k (13.2.7), n ≤ 150, с защитой от потери точности
+(define (ku-u-poly a b z)
+  (let ((nf (- 0.0 a)))
+    (and (<= nf 150.0) (>= nf 0.0)
+         (let loop ((k 0) (cnk 1.0) (sg (if (= (floor (/ nf 2.0)) (/ nf 2.0)) 1.0 -1.0)) (s 0.0) (m 0.0))
+           (if (> k nf)
+               (and (> (abs s) 0.0) (<= m (* 1000.0 (abs s))) s)
+               (let* ((poch (let pl ((j 0) (p 1.0)) (if (>= (+ k j) nf) p (pl (+ j 1) (* p (+ b k j))))))
+                      (t (* sg cnk poch (sf-fpow z k))))
+                 (loop (+ k 1) (/ (* cnk (- nf k)) (+ k 1.0)) (- 0.0 sg) (+ s t) (+ m (abs t)))))))))
+
+; DLMF 13.4.4 (a > 0, z > 0): U = 1/Γ(a) ∫₀^∞ e^{−zt} t^{a−1} (1+t)^{b−a−1} dt; подстановка t = eᵘ даёт гладкий подынтегральный
+; множитель, интеграл по прямой — трапеции (экспоненциальная сходимость); принимается, если шаги h = 0.2 и 0.1 дают один ответ
+(define (ku-quad-sum a b z h)
+  (let* ((c (- (- b a) 1.0))
+         (f (lambda (u) (let ((e (exp u)))
+                          (exp (+ (- 0.0 (* z e)) (* a u) (* c (log (+ 1.0 e))))))))
+         (scan (lambda (dir)
+                 (let loop ((k 1) (s 0.0) (mx (f 0.0)) (low 0))
+                   (if (> k 30000)
+                       #f
+                       (let* ((v (f (* dir k h))) (mx2 (max mx v))
+                              (low2 (if (< v (* 1e-22 mx2)) (+ low 1) 0)))
+                         (if (>= low2 3)
+                             (+ s v)
+                             (loop (+ k 1) (+ s v) mx2 low2))))))))
+    (let ((r (scan 1.0)) (l (scan -1.0)))
+      (and r l (* h (+ (f 0.0) r l))))))
+
+(define (ku-u-quad a b z)
+  (and (> a 0.0) (<= a 60.0) (<= (abs (- (- b a) 1.0)) 100.0) (>= z 1e-6) (<= z 600.0)
+       (let ((s1 (ku-quad-sum a b z 0.2)) (s2 (ku-quad-sum a b z 0.1)) (g (sf-h-gam a)))
+         (and s1 s2 g (> s2 0.0) (<= (abs (- s1 s2)) (* 1e-13 s2)) (/ s2 g)))))
+
+; a > 0 — прямо; иначе a − b + 1 > 0 — через 13.2.40: U(a,b,z) = z^{1−b} U(a−b+1, 2−b, z)
+(define (ku-u-int a b z)
+  (cond ((> a 0.0) (ku-u-quad a b z))
+        ((> (+ (- a b) 1.0) 0.0)
+         (let ((r (ku-u-quad (+ (- a b) 1.0) (- 2.0 b) z))) (and r (* (sf-h-pow z (- 1.0 b)) r))))
+        (else #f)))
+
+(define (ku-u-num a b z)
+  (cond ((ku-complex? a b z) #f)
+        ((<= z 0.0) #f)
+        ((> (+ (abs a) (abs b)) 5000.0) #f)
+        (else
+         (or (ku-u-int a b z)
+             (ku-u-asym a b z)
+             (and (sf-h-nonint? b) (<= z 300.0) (ku-u-series a b z))
+             (and (sf-h-npi? a) (ku-u-poly a b z))))))
+
+(define (ku-wm-num k mu z)
+  (and (> z 0.0) (<= z 300.0)
+       (let ((m (ku-m-num (- (+ 0.5 mu) k) (+ 1.0 (* 2.0 mu)) z)))
+         (and m (* (exp (* -0.5 z)) (sf-h-pow z (+ mu 0.5)) m)))))
+
+(define (ku-ww-num k mu z)
+  (and (> z 0.0) (<= z 600.0)
+       (let ((u (ku-u-num (- (+ 0.5 mu) k) (+ 1.0 (* 2.0 mu)) z)))
+         (and u (* (exp (* -0.5 z)) (sf-h-pow z (+ mu 0.5)) u)))))
+
+; --- головы ---
+(define (ku-floats? &rest xs) (sf-h-floats? xs))
+(define (ku-fl3 f a b c) (try (f (* 1.0 a) (* 1.0 b) (* 1.0 c)) (lambda (e) #f)))
+(define (ku-real3? a b c) (and (so-real? a) (so-real? b) (so-real? c)))
+
+(define (kummer-m a b z)
+  (let ((num (and (ku-floats? a b z) (ku-real3? a b z) (ku-fl3 ku-m-num a b z))))
+    (cond (num num)
+          ((sf-pole? b) (list 'kummer-m a b z))
+          ((equal? z 0) 1)
+          ((equal? a 0) 1)
+          ((equal? a b) (simplify (list 'exp z)))
+          ((and (ku-sym-npi? a) (<= (- 0 a) 60)) (ku-poly-m (- 0 a) b z))
+          (else
+           (let ((r (try (hyperexpand (list 'hyper (list a) (list b) z)) (lambda (e) #f))))
+             (cond ((and r (not (sf-hyper? r))) r)
+                   ((and (sf-rat? a) (> a -1/2) (ku-ratio-eq? b (* 2 a))) (ku-m-bessel a z))
+                   (else (list 'kummer-m a b z))))))))
+
+(define (kummer-u a b z)
+  (let ((num (and (ku-floats? a b z) (ku-real3? a b z) (ku-fl3 ku-u-num a b z))))
+    (cond (num num)
+          ((and (ku-sym-npi? a) (<= (- 0 a) 60)) (ku-poly-u (- 0 a) b z))
+          ((equal? z 0) (list 'kummer-u a b z))
+          ((ku-ratio-eq? b (+ a 1)) (simplify (list '^ z (simplify (list '* -1 a)))))
+          ((and (sf-rat? a) (ku-ratio-eq? b (* 2 a))) (ku-u-bessel a z))
+          (else (list 'kummer-u a b z)))))
+
+(define (ku-wparams k mu) (list (simplify (list '+ 1/2 mu (list '* -1 k))) (simplify (list '+ 1 (list '* 2 mu)))))
+(define (ku-wpre mu z) (list '* (list 'exp (list '* -1/2 z)) (list '^ z (simplify (list '+ mu 1/2)))))
+
+(define (whittaker-m k mu z)
+  (let ((num (and (ku-floats? k mu z) (ku-real3? k mu z) (ku-fl3 ku-wm-num k mu z))))
+    (cond (num num)
+          ((equal? z 0) (if (and (sf-rat? mu) (> mu -1/2)) 0 (list 'whittaker-m k mu z)))
+          (else
+           (let* ((p (ku-wparams k mu)) (m (kummer-m (car p) (cadr p) z)))
+             (if (ku-head? m 'kummer-m)
+                 (list 'whittaker-m k mu z)
+                 (simplify (append (ku-wpre mu z) (list m)))))))))
+
+(define (whittaker-w k mu z)
+  (let ((num (and (ku-floats? k mu z) (ku-real3? k mu z) (ku-fl3 ku-ww-num k mu z))))
+    (cond (num num)
+          ((equal? z 0) (list 'whittaker-w k mu z))
+          (else
+           (let* ((p (ku-wparams k mu)) (u (kummer-u (car p) (cadr p) z)))
+             (if (ku-head? u 'kummer-u)
+                 (list 'whittaker-w k mu z)
+                 (simplify (append (ku-wpre mu z) (list u)))))))))
+
+(define ku-hooks
+  (list (define-numeric 'kummer-m (lambda (a b z) (and (ku-real3? a b z) (ku-fl3 ku-m-num a b z))))
+        (define-numeric 'kummer-u (lambda (a b z) (and (ku-real3? a b z) (ku-fl3 ku-u-num a b z))))
+        (define-numeric 'whittaker-m (lambda (k mu z) (and (ku-real3? k mu z) (ku-fl3 ku-wm-num k mu z))))
+        (define-numeric 'whittaker-w (lambda (k mu z) (and (ku-real3? k mu z) (ku-fl3 ku-ww-num k mu z))))))
+
+; --- сертификат ---
+; (kummer-equation-check kind y vars params…) → #t (остаток тождественно 0) | numeric (< 1e-8 в 3 точках z > 0) | #f | unknown
+;   kummer (a b):    z y″ + (b − z) y′ − a y = 0   (13.2.1; M и U)
+;   whittaker (k mu): y″ + (−1/4 + κ/z + (1/4 − μ²)/z²) y = 0   (13.14.1; Mκμ и Wκμ)
+(define (kummer-equation-check kind y vars &rest ps)
+  (let* ((z (if (pair? vars) (car vars) vars))
+         (dy (diff z y)) (d2y (diff z dy))
+         (r (cond ((equal? kind 'kummer)
+                   (list '+ (list '* z d2y) (list '* (list '- (cadr ps) z) dy) (list '* -1 (car ps) y)))
+                  ((equal? kind 'whittaker)
+                   (list '+ d2y (list '* (list '+ -1/4 (list '/ (car ps) z)
+                                               (list '/ (- 1/4 (* (cadr ps) (cadr ps))) (list '^ z 2)))
+                                      y)))
+                  (else (error "kummer-equation-check: kind — kummer | whittaker")))))
+    (cond ((sf-zero? r) #t)
+          ((try (so-zero-rational? r) (lambda (e) #f)) #t)
+          (else (so-numeric-verdict r (list (list (list z 0.8)) (list (list z 1.9)) (list (list z 3.1))))))))

@@ -366,6 +366,11 @@ let rec private parsePrimary (p: Parser) (allowRat: bool) : LispValue =
                      | "laguerre_l", xs -> markAt p nameTok (LispList (LispSym "laguerre-l" :: xs))
                      | "spherical_y", xs -> markAt p nameTok (LispList (LispSym "spherical-y" :: xs))
                      | "legendre_p", xs -> markAt p nameTok (LispList (LispSym "legendre-p" :: xs))
+                     // LL.2b: M, U (DLMF гл. 13), Уиттекер
+                     | "kummer_m", xs -> markAt p nameTok (LispList (LispSym "kummer-m" :: xs))
+                     | "kummer_u", xs -> markAt p nameTok (LispList (LispSym "kummer-u" :: xs))
+                     | "whittaker_m", xs -> markAt p nameTok (LispList (LispSym "whittaker-m" :: xs))
+                     | "whittaker_w", xs -> markAt p nameTok (LispList (LispSym "whittaker-w" :: xs))
                      | "Hypergeometric2F1", xs -> markAt p nameTok (LispList (LispSym "hypergeometric-2f1" :: xs))
                      | "AppellF1", xs -> markAt p nameTok (LispList (LispSym "appell-f1" :: xs))
                      // Принятые в русских учебниках (и в выводе редактора формул: \arcsin → arcsin) записи функций

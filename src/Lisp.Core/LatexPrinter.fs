@@ -437,6 +437,15 @@ let rec private tex (context: int) (v: LispValue) : string =
             wrap ("P_{" + tex precTop l + "}^{" + tex precTop m + "}\\left(" + tex precTop x + "\\right)") precAtom
         | "spherical-y", [l; m; th; ph] ->
             wrap ("Y_{" + tex precTop l + "}^{" + tex precTop m + "}\\left(" + tex precTop th + ", " + tex precTop ph + "\\right)") precAtom
+        // LL.2b: M(a, b, z), U(a, b, z), M_{κ,μ}(z), W_{κ,μ}(z) (DLMF гл. 13)
+        | "kummer-m", [a; b; z] ->
+            wrap ("M\\left(" + tex precTop a + ", " + tex precTop b + ", " + tex precTop z + "\\right)") precAtom
+        | "kummer-u", [a; b; z] ->
+            wrap ("U\\left(" + tex precTop a + ", " + tex precTop b + ", " + tex precTop z + "\\right)") precAtom
+        | "whittaker-m", [k; mu; z] ->
+            wrap ("M_{" + tex precTop k + ", " + tex precTop mu + "}\\left(" + tex precTop z + "\\right)") precAtom
+        | "whittaker-w", [k; mu; z] ->
+            wrap ("W_{" + tex precTop k + ", " + tex precTop mu + "}\\left(" + tex precTop z + "\\right)") precAtom
         | name, _ :: _ when Map.containsKey name sfCommands ->
             let cmd, idxKind = sfCommands.[name]
             // индекс: рациональный — как p/q (J_{1/3}), иначе обычная запись

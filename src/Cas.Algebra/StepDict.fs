@@ -252,6 +252,14 @@ let private table : (string * Entry) list =
       "simplify:rule:laguerre-deriv-var", e (t "Производная Лагерра: (L_n^α)′ = −L_{n−1}^{α+1}" "Derivative of the Laguerre polynomial: (L_n^α)′ = −L_{n−1}^{α+1}") ruleComment
       "simplify:rule:legendre-assoc-deriv", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
       "simplify:rule:legendre-assoc-deriv-var", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
+      "simplify:rule:kummer-m-deriv", e (t "Производная M Куммера: M′(a,b,z) = (a/b)·M(a+1,b+1,z)" "Derivative of Kummer's M: M′(a,b,z) = (a/b)·M(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-m-deriv-var", e (t "Производная M Куммера: M′(a,b,z) = (a/b)·M(a+1,b+1,z)" "Derivative of Kummer's M: M′(a,b,z) = (a/b)·M(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-u-deriv", e (t "Производная U Трикоми: U′(a,b,z) = −a·U(a+1,b+1,z)" "Derivative of Tricomi's U: U′(a,b,z) = −a·U(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-u-deriv-var", e (t "Производная U Трикоми: U′(a,b,z) = −a·U(a+1,b+1,z)" "Derivative of Tricomi's U: U′(a,b,z) = −a·U(a+1,b+1,z)") ruleComment
+      "simplify:rule:whittaker-m-deriv", e (t "Производная Уиттекера M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}" "Derivative of Whittaker's M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-m-deriv-var", e (t "Производная Уиттекера M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}" "Derivative of Whittaker's M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-w-deriv", e (t "Производная Уиттекера W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}" "Derivative of Whittaker's W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-w-deriv-var", e (t "Производная Уиттекера W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}" "Derivative of Whittaker's W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}") ruleComment
       "simplify:rule:lambert-zero", e (t "W(0) = 0" "W(0) = 0") ruleComment
       "simplify:rule:lambert-e", e (t "W(e) = 1" "W(e) = 1") ruleComment
       "simplify:rule:lambert-minus-inverse-e", e (t "W(−1/e) = −1" "W(−1/e) = −1") ruleComment
