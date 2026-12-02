@@ -342,7 +342,24 @@
              (else #f))))
     ((and (member? (car x) '(sin cos sinh cosh)) (pair? (cdr x)))
      (lt-L-trig x t s))
+    ((and (lt-head? x 'erfc) (lt-erfc-coef (cadr x) t))
+     (let ((a (* 2 (lt-erfc-coef (cadr x) t))))
+       (simplify (/ (exp (* -1 a (sqrt s))) s))))
     (else #f)))
+
+; erfc(c/√t): аргумент c·t^{−1/2} (c без t, c ≥ 0) → c, иначе #f (L[erfc(a/(2√t))] = e^{−a√s}/s, таблица PDE.4)
+(define (lt-erfc-coef arg t)
+  (let* ((fs (lt-factors (simplify arg)))
+         (h (lt-find (lambda (x) (or (and (lt-head? x '^) (equal? (cadr x) t) (equal? (caddr x) -1/2))
+                                     (and (lt-head? x '^) (lt-head? (cadr x) 'sqrt) (equal? (cadr (cadr x)) t) (equal? (caddr x) -1))))
+                     fs)))
+    (if (not h)
+        #f
+        (let ((rest (lt-remove h fs)))
+          (if (every? (lambda (x) (lt-free? x t)) rest)
+              (let ((c (simplify (apply * rest))))
+                (if (and (number? c) (< c 0)) #f c))
+              #f)))))
 
 (define (list-ref-lt l i) (if (= i 0) (car l) (list-ref-lt (cdr l) (- i 1))))
 
@@ -538,8 +555,67 @@
                 (simplify (expand (* (/ -1 j) (diff w i))))
                 (simplify (expand (* (/ -1 j) (diff w jj)))))))))
 
+; ---------- e^{−a√s}·s^p: ядро теплопроводности на полупрямой (шаг PDE.4) ----------
+; Таблица (Карслоу — Егер, Абрамовиц — Стиган 29.3.82–29.3.89): L^-1[e^{−a√s}/s^{n/2+1}] = (4t)^{n/2}·iⁿerfc(a/(2√t)), a > 0;
+; iⁿerfc: i^{−1}erfc z = (2/√π)e^{−z²}, i^{n−1} = −d/dz iⁿ, i^0 = erfc, iⁿ = (−z/n) i^{n−1} + (1/2n) i^{n−2}.
+
+; √s: (sqrt s) или (^ s 1/2)
+(define (lt-is-sqrt-s? x s)
+  (or (and (lt-head? x 'sqrt) (equal? (cadr x) s))
+      (and (lt-head? x '^) (equal? (cadr x) s) (equal? (caddr x) 1/2))))
+
+; степень s в множителе: число или #f
+(define (lt-s-power x s)
+  (cond ((equal? x s) 1)
+        ((lt-is-sqrt-s? x s) 1/2)
+        ((and (lt-head? x '^) (equal? (cadr x) s) (number? (caddr x))) (caddr x))
+        (else #f)))
+
+; arg = −a·√s (a без s) → a, иначе #f
+(define (lt-sqrt-arg arg s)
+  (let* ((fs (lt-factors (simplify arg)))
+         (sq (lt-find (lambda (x) (lt-is-sqrt-s? x s)) fs)))
+    (if (not sq)
+        #f
+        (let ((rest (lt-remove sq fs)))
+          (if (every? (lambda (x) (lt-free? x s)) rest)
+              (simplify (* -1 (apply * rest)))
+              #f)))))
+
+; iⁿerfc(z) в переменной lt-z, −4 ≤ n ≤ 4
+(define (lt-ierfc n)
+  (let ((z 'lt-z))
+    (cond ((= n -1) (simplify (* (/ 2 (^ 'pi 1/2)) (exp (* -1 z z)))))
+          ((= n 0) (list 'erfc z))
+          ((< n -1) (simplify (* -1 (diff z (lt-ierfc (+ n 1))))))
+          (else (simplify (+ (* (/ (- z) n) (lt-ierfc (- n 1))) (* (/ 1 (* 2 n)) (lt-ierfc (- n 2)))))))))
+
+(define (lt-inv-sqrt-exp g s t)
+  (let* ((fs (lt-factors g))
+         (ex (lt-find (lambda (x) (and (lt-head? x 'exp) (lt-sqrt-arg (cadr x) s))) fs)))
+    (if (not ex)
+        #f
+        (let* ((a (lt-sqrt-arg (cadr ex) s))
+               (rest (lt-remove ex fs))
+               (cs (filter (lambda (x) (lt-free? x s)) rest))
+               (ps (filter (lambda (x) (not (lt-free? x s))) rest))
+               (pw (map (lambda (x) (lt-s-power x s)) ps)))
+          (if (any? (lambda (p) (not p)) pw)
+              #f
+              (let ((n (- (* -2 (apply + pw)) 2)))
+                (if (not (and (integer? n) (>= n -4) (<= n 4)
+                              (not (and (number? a) (<= a 0)))))
+                    #f
+                    (begin
+                      (if (number? a) #f (record-condition (list '> a 0) "e^{−a√s}: a > 0"))
+                      (let ((z (simplify (/ a (* 2 (sqrt t))))))
+                        (simplify (* (apply * cs) (^ (* 4 t) (/ n 2)) (subst (list 'lt-z z) (lt-ierfc n)))))))))))))
+
 ; нерациональная F: сдвиг по t (e^{−τ s}), константы, таблица, свёртка
 (define (lt-inv-term g s t)
+  (or (lt-inv-sqrt-exp g s t) (lt-inv-term1 g s t)))
+
+(define (lt-inv-term1 g s t)
   (let* ((fs (lt-factors g))
          (cs (filter (lambda (x) (lt-free? x s)) fs))
          (ds (filter (lambda (x) (not (lt-free? x s))) fs))

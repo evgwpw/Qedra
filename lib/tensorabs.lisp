@@ -1,0 +1,457 @@
+; tensorabs.lisp — Шаг DG.3a: абстрактные тензорные выражения (индексы, немые индексы, метрика/δ/ε, симметрии слотов).
+; Фундамент для канонизации (DG.3.3, Батлер — Португал); компонентный код — tensor.lisp / curvature.lisp.
+;
+; Представление
+;   индекс — `(up a)` / `(down a)` (вариантность + имя-символ); тензор-терм — `(T idx …)`: голова — объявленное имя
+;   (tensor-declare), аргументы — индексы; выражение — обычные `+`, `-`, `*` (числа и скаляры — коэффициенты) поверх термов:
+;   `(* 2 (R (up a) (down b) (down a) (down d)))`. Построенное через `list`, а не через арифметику Lisp (она упрощает и сортирует).
+;   Встроенные объявления: g (метрика, симметричная), delta (δ^a_b: верхний + нижний), Ric, G (Эйнштейн), Rs (скаляр, ранг 0),
+;   R (R^a_{bcd}, riemann-symmetry); ε — tensor-declare-eps имя n (антисимметричный ранга n, размерность n).
+; Свободный индекс — имя ровно один раз в мономе; немой — ровно два раза с разной вариантностью (верх + низ); иное — ошибка.
+;   Слагаемые суммы имеют одинаковый набор свободных индексов (с вариантностью).
+;
+; Симметрии слотов (нумерация слотов с 1): (symmetric i j …), (antisymmetric i j …), (pair-symmetric (i j) (k l)) — обмен
+;   пар слотов i↔k, j↔l. Группа слотов — группа `group.lisp` на n+2 точках: точки 1…n — слоты, точки n+1, n+2 — «знаковая пара»
+;   (соглашение xPerm): образующая со знаком − меняет точки n+1 ↔ n+2, со знаком + — оставляет их. Знак — гомоморфизм в ±1:
+;   «переставляет ли элемент знаковую пару». Соотношение: T(x₁…xₙ) = s · T(x_{π(1)}…x_{π(n)}) ⇔ элемент (π, s) лежит в группе.
+;   Циклическое тождество Бьянки (R_{a[bcd]} = 0) — не перестановочная симметрия, здесь не кодируется (DG.3.3).
+
+(module tensorabs
+  (export tensor-declare tensor-declare-eps riemann-symmetry
+          tensor-check-expr tensor-valid? tensor-free-indices tensor-dummies tensor-rename-dummies
+          tensor-raise tensor-lower tensor-simplify
+          tensor-symmetry-group tensor-slot-sign tensor-slot-equal?
+          tensor-components))
+
+; ---------- индексы ----------
+
+(define (tn-idx? x)
+  (and (pair? x) (list? x) (= (length x) 2)
+       (or (equal? (car x) 'up) (equal? (car x) 'down))
+       (symbol? (cadr x))))
+(define (tn-var i) (car i))
+(define (tn-name i) (cadr i))
+(define (tn-opp v) (if (equal? v 'up) 'down 'up))
+
+(define (tn-uniq l)
+  (let loop ((l l) (acc '()))
+    (cond ((null? l) (reverse acc))
+          ((member? (car l) acc) (loop (cdr l) acc))
+          (else (loop (cdr l) (cons (car l) acc))))))
+
+(define (tn-pos x l)
+  (let loop ((l l) (i 0))
+    (cond ((null? l) #f)
+          ((equal? (car l) x) i)
+          (else (loop (cdr l) (+ i 1))))))
+
+; ---------- объявления ----------
+
+(define tn-decls (make-hash))
+(define (tn-decl name) (if (symbol? name) (hash-ref tn-decls name #f) #f))
+(define (tn-need-decl name)
+  (let ((d (tn-decl name)))
+    (if d d (error "tensor: тензор не объявлен (tensor-declare)" name))))
+
+(define riemann-symmetry '((antisymmetric 1 2) (antisymmetric 3 4) (pair-symmetric (1 2) (3 4))))
+
+(define (tn-slots-ok? rank slots)
+  (and (list? slots)
+       (every? (lambda (s) (and (integer? s) (>= s 1) (<= s rank))) slots)
+       (= (length slots) (length (tn-uniq slots)))))
+
+(define (tn-check-spec name rank spec)
+  (let ((kind (if (pair? spec) (car spec) #f)))
+    (cond ((or (equal? kind 'symmetric) (equal? kind 'antisymmetric))
+           (if (not (and (>= (length (cdr spec)) 2) (tn-slots-ok? rank (cdr spec))))
+               (error "tensor-declare: слоты симметрии — не менее двух различных номеров от 1 до ранга" name spec)
+               #t))
+          ((equal? kind 'pair-symmetric)
+           (if (not (and (= (length spec) 3) (tn-slots-ok? rank (append (cadr spec) (caddr spec)))
+                         (= (length (cadr spec)) (length (caddr spec))) (> (length (cadr spec)) 0)))
+               (error "tensor-declare: (pair-symmetric (i …) (k …)) — два непересекающихся списка слотов одной длины" name spec)
+               #t))
+          (else (error "tensor-declare: симметрия — symmetric, antisymmetric или pair-symmetric" name spec)))))
+
+; (tensor-declare имя ранг спец…) → имя; повторное объявление заменяет прежнее
+(define (tensor-declare name rank &rest specs)
+  (if (not (and (symbol? name) (integer? rank) (>= rank 0)))
+      (error "tensor-declare: имя — символ, ранг — целое ≥ 0" name rank)
+      #t)
+  (for-each (lambda (s) (tn-check-spec name rank s)) specs)
+  (hash-set! tn-decls name (list rank specs))
+  name)
+
+; ε: антисимметричный по всем n слотам, размерность n
+(define (tensor-declare-eps name n)
+  (if (< n 2)
+      (error "tensor-declare-eps: размерность не меньше 2" n)
+      (tensor-declare name n (cons 'antisymmetric (map (lambda (i) (+ i 1)) (range n))))))
+
+(tensor-declare 'g 2 '(symmetric 1 2))
+(tensor-declare 'delta 2)
+(tensor-declare 'Ric 2 '(symmetric 1 2))
+(tensor-declare 'G 2 '(symmetric 1 2))
+(tensor-declare 'Rs 0)
+(apply tensor-declare (append (list 'R 4) riemann-symmetry))
+
+; ---------- разбор выражений: свободные и немые индексы ----------
+
+; occ — список индексов монома → (свободные немые-имена) в порядке первого появления; ошибки — понятным текстом
+(define (tn-resolve occ)
+  (let ((names (tn-uniq (map tn-name occ))))
+    (let loop ((ns names) (fr '()) (du '()))
+      (if (null? ns)
+          (list (reverse fr) (reverse du))
+          (let* ((n (car ns))
+                 (os (filter (lambda (i) (equal? (tn-name i) n)) occ))
+                 (c (length os)))
+            (cond ((= c 1) (loop (cdr ns) (cons (car os) fr) du))
+                  ((and (= c 2) (not (equal? (tn-var (car os)) (tn-var (cadr os)))))
+                   (loop (cdr ns) fr (cons n du)))
+                  ((= c 2)
+                   (error (string-append "tensor: индекс " (to-string n) " встречается дважды с одинаковой вариантностью ("
+                                         (to-string (tn-var (car os))) "): свёртка — только верх + низ")))
+                  (else
+                   (error (string-append "tensor: индекс " (to-string n) " встречается " (to-string c)
+                                         " раз в одном мономе: допустимо один (свободный) или два (верх + низ)")))))))))
+
+(define (tn-idx-args? e) (any? tn-idx? (cdr e)))
+
+(define (tn-analyze-term e)
+  (let ((d (tn-decl (car e))) (args (cdr e)))
+    (cond ((not (every? tn-idx? args))
+           (error "tensor: аргументы тензора — индексы (up a) / (down a)" e))
+          ((not (= (length args) (car d)))
+           (error (string-append "tensor: у тензора " (to-string (car e)) " ранг " (to-string (car d))
+                                 ", получено индексов " (to-string (length args)))))
+          ((and (equal? (car e) 'delta) (equal? (tn-var (car args)) (tn-var (cadr args))))
+           (error "tensor: delta — верхний и нижний индекс (δ^a_b); одинаковые — это g" e))
+          (else (tn-resolve args)))))
+
+(define (tn-same-set? a b)
+  (and (= (length a) (length b)) (every? (lambda (i) (member? i b)) a)))
+
+(define (tn-analyze-sum terms)
+  (let* ((as (map tn-analyze terms)) (f0 (car (car as))))
+    (for-each (lambda (a)
+                (if (not (tn-same-set? f0 (car a)))
+                    (error (string-append "tensor: слагаемые с разными свободными индексами: "
+                                          (to-string f0) " и " (to-string (car a))))
+                    #t))
+              (cdr as))
+    (list f0 (append-map cadr as))))
+
+; → (свободные немые) для выражения; немые — все по уровням (для суммы — объединение)
+(define (tn-analyze e)
+  (cond ((not (pair? e)) (list '() '()))
+        ((tn-decl (car e)) (tn-analyze-term e))
+        ((and (symbol? (car e)) (tn-idx-args? e))
+         (error "tensor: тензор не объявлен (tensor-declare)" (car e)))
+        ((equal? (car e) '+) (tn-analyze-sum (cdr e)))
+        ((equal? (car e) '-) (if (null? (cddr e)) (tn-analyze (cadr e)) (tn-analyze-sum (cdr e))))
+        ((equal? (car e) '*)
+         (let* ((as (map tn-analyze (cdr e))) (r (tn-resolve (append-map car as))))
+           (list (car r) (append (cadr r) (append-map cadr as)))))
+        (else
+         (for-each (lambda (a)
+                     (if (not (null? (car (tn-analyze a))))
+                         (error "tensor: аргумент скалярной функции имеет свободные индексы" e)
+                         #t))
+                   (cdr e))
+         (list '() '()))))
+
+(define (tensor-check-expr e) (tn-analyze e) #t)
+(define (tensor-valid? e) (try (begin (tn-analyze e) #t) (lambda (er) #f)))
+(define (tensor-free-indices e) (car (tn-analyze e)))
+(define (tensor-dummies e) (tn-uniq (cadr (tn-analyze e))))
+
+; ---------- переименование немых ----------
+
+; все индексы монома в порядке записи; скобки-суммы внутри произведения не поддерживаются
+(define (tn-occ-list e)
+  (cond ((not (pair? e)) '())
+        ((tn-decl (car e)) (cdr e))
+        ((equal? (car e) '*)
+         (append-map (lambda (f)
+                       (if (and (pair? f) (member? (car f) '(+ -)))
+                           (error "tensor-rename-dummies: раскройте скобки (сумма внутри произведения)" e)
+                           (tn-occ-list f)))
+                     (cdr e)))
+        (else '())))
+
+(define (tn-map-idx e f)
+  (cond ((not (pair? e)) e)
+        ((tn-decl (car e)) (cons (car e) (map f (cdr e))))
+        ((member? (car e) '(+ - *)) (cons (car e) (map (lambda (x) (tn-map-idx x f)) (cdr e))))
+        (else e)))
+
+(define (tn-gen-name k used)
+  (let ((s (string->symbol (string-append "d" (to-string k)))))
+    (if (member? s used) (tn-gen-name (+ k 1) used) s)))
+
+(define (tn-rename-term t free-names)
+  (if (and (pair? t) (member? (car t) '(+ -)))
+      (cons (car t) (map (lambda (x) (tn-rename-term x free-names)) (cdr t)))
+      (let* ((occ (tn-occ-list t))
+             (dums (cadr (tn-resolve occ)))
+             (order (filter (lambda (n) (member? n dums)) (tn-uniq (map tn-name occ)))))
+        (let loop ((ds order) (k 1) (m '()))
+          (if (null? ds)
+              (tn-map-idx t (lambda (i) (let ((p (assoc (tn-name i) m))) (if p (list (tn-var i) (cdr p)) i))))
+              (let ((nm (tn-gen-name k free-names)))
+                (loop (cdr ds) (+ k 1) (cons (cons (car ds) nm) m))))))))
+
+; каноническая нумерация немых: d1, d2, … по порядку первого появления в мономе (нумерация — заново в каждом слагаемом);
+; имена, занятые свободными индексами, пропускаются
+(define (tensor-rename-dummies e)
+  (let ((free-names (map tn-name (car (tn-analyze e)))))
+    (tn-rename-term e free-names)))
+
+; ---------- подъём / опускание, g и δ ----------
+
+(define (tn-fresh-name used)
+  (let loop ((k 1))
+    (let ((s (string->symbol (string-append "m" (to-string k)))))
+      (if (member? s used) (loop (+ k 1)) s))))
+
+(define (tn-replace l k v) (append (take l k) (cons v (drop l (+ k 1)))))
+
+; слот k (с 1) терма меняет вариантность: T_{…a…} → g^{am} T_{…m…}
+(define (tn-move-slot term k want who)
+  (tn-analyze term)
+  (if (not (and (pair? term) (tn-decl (car term))))
+      (error (string-append who ": ожидается тензор-терм") term)
+      #t)
+  (let* ((args (cdr term)))
+    (if (not (and (integer? k) (>= k 1) (<= k (length args))))
+        (error (string-append who ": номер слота вне диапазона") k)
+        #t)
+    (let* ((i (nth args (- k 1))) (m (tn-fresh-name (map tn-name args))))
+      (if (not (equal? (tn-var i) (tn-opp want)))
+          (error (string-append who ": индекс уже имеет нужную вариантность") i)
+          #t)
+      (list '* (list 'g (list want (tn-name i)) (list want m))
+            (cons (car term) (tn-replace args (- k 1) (list (tn-var i) m)))))))
+
+; (tensor-raise терм k): индекс слота k (нижний) → верхний свёрткой с g^{..}; (tensor-lower терм k) — наоборот
+(define (tensor-raise term k) (tn-move-slot term k 'up "tensor-raise"))
+(define (tensor-lower term k) (tn-move-slot term k 'down "tensor-lower"))
+
+(define (tn-flatten fs)
+  (append-map (lambda (f) (if (and (pair? f) (equal? (car f) '*)) (tn-flatten (cdr f)) (list f))) fs))
+
+(define (tn-fnames f) (map tn-name (car (tn-analyze f))))
+
+(define (tn-metric-like? f) (and (pair? f) (or (equal? (car f) 'g) (equal? (car f) 'delta))))
+
+(define (tn-remove-at l k) (append (take l k) (drop l (+ k 1))))
+
+; один шаг упрощения: свёртка g/δ с соседним множителем (множитель получает другой индекс g/δ) либо след → размерность;
+; #f, если правил нет
+(define (tn-simp-step fs dim)
+  (let loop ((i 0))
+    (if (>= i (length fs))
+        #f
+        (let ((f (nth fs i)))
+          (if (not (tn-metric-like? f))
+              (loop (+ i 1))
+              (let* ((a1 (cadr f)) (a2 (caddr f)))
+                (cond
+                  ((equal? (tn-name a1) (tn-name a2))
+                   (if dim
+                       (append (tn-remove-at fs i) (list dim))
+                       (loop (+ i 1))))
+                  (else
+                   (let try-slot ((slots (list (list a1 a2) (list a2 a1))))
+                     (if (null? slots)
+                         (loop (+ i 1))
+                         (let* ((s (car (car slots))) (other (cadr (car slots))) (b (tn-name s))
+                                (j (let find ((k 0))
+                                     (cond ((>= k (length fs)) #f)
+                                           ((and (not (= k i)) (member? b (tn-fnames (nth fs k)))) k)
+                                           (else (find (+ k 1)))))))
+                           (if j
+                               (tn-replace (tn-remove-at fs i) (if (> j i) (- j 1) j)
+                                           (tn-map-idx (nth fs j) (lambda (x) (if (equal? (tn-name x) b) other x))))
+                               (try-slot (cdr slots))))))))))))))
+
+; g с верхним и нижним индексом → δ (верхний первым); δ — верхний первым
+(define (tn-normalize-metric f)
+  (cond ((and (pair? f) (equal? (car f) 'g) (not (equal? (tn-var (cadr f)) (tn-var (caddr f)))))
+         (tn-normalize-delta (list 'delta (cadr f) (caddr f))))
+        ((and (pair? f) (equal? (car f) 'delta)) (tn-normalize-delta f))
+        (else f)))
+(define (tn-normalize-delta f)
+  (if (equal? (tn-var (cadr f)) 'up) f (list 'delta (caddr f) (cadr f))))
+
+(define (tn-mk-product fs)
+  (let* ((nums (filter number? fs)) (others (filter (lambda (f) (not (number? f))) fs))
+         (c (foldl * 1 nums)))
+    (cond ((= c 0) 0)
+          ((null? others) c)
+          ((and (= c 1) (null? (cdr others))) (car others))
+          ((= c 1) (cons '* others))
+          (else (cons '* (cons c others))))))
+
+(define (tn-simp-expr e dim)
+  (cond ((not (pair? e)) e)
+        ((member? (car e) '(+ -)) (cons (car e) (map (lambda (x) (tn-simp-expr x dim)) (cdr e))))
+        ((or (equal? (car e) '*) (tn-decl (car e)))
+         (let loop ((fs (if (equal? (car e) '*) (tn-flatten (cdr e)) (list e))))
+           (let ((r (tn-simp-step fs dim)))
+             (if r (loop r) (tn-mk-product (map tn-normalize-metric fs))))))
+        (else e)))
+
+; (tensor-simplify выражение [размерность]): g^a_b → δ^a_b; свёртка g и δ с множителем (g_{ab} T^{b…} → T_a…,
+; δ^a_b T^{b…} → T^{a…}); g_{ab} g^{bc} → δ_a^c; след δ^a_a, g^a_a → размерность (если задана)
+(define (tensor-simplify e &rest opt)
+  (tn-analyze e)
+  (tn-simp-expr e (if (null? opt) #f (car opt))))
+
+; ---------- симметрии слотов ----------
+
+; перестановка степени rank+2: образы слотов (0-based список), затем знаковая пара (поменяна, если neg?)
+(define (tn-mkperm rank imgs neg?)
+  (list->vector (append imgs (if neg? (list (+ rank 1) rank) (list rank (+ rank 1))))))
+
+(define (tn-swap-imgs rank pairs)
+  (let ((v (list->vector (range rank))))
+    (for-each (lambda (p)
+                (vset! v (- (car p) 1) (- (cdr p) 1))
+                (vset! v (- (cdr p) 1) (- (car p) 1)))
+              pairs)
+    (vector->list v)))
+
+(define (tn-spec-gens rank spec)
+  (let ((kind (car spec)))
+    (cond ((or (equal? kind 'symmetric) (equal? kind 'antisymmetric))
+           (let ((slots (cdr spec)) (neg (equal? kind 'antisymmetric)))
+             (map (lambda (k)
+                    (tn-mkperm rank (tn-swap-imgs rank (list (cons (nth slots k) (nth slots (+ k 1))))) neg))
+                  (range (- (length slots) 1)))))
+          (else
+           (list (tn-mkperm rank (tn-swap-imgs rank (map2 cons (cadr spec) (caddr spec))) #f))))))
+
+; (tensor-symmetry-group имя) → группа group.lisp (образующие, степень ранг+2) — слоты + знаковая пара
+(define (tensor-symmetry-group name)
+  (let ((d (tn-need-decl name)))
+    (list (append-map (lambda (s) (tn-spec-gens (car d) s)) (cadr d)) (+ (car d) 2))))
+
+; (tensor-slot-sign имя π): π — список образов слотов (с 1); T(x₁…xₙ) = s·T(x_π(1)…x_π(n)): 1, −1,
+; 'zero (оба знака — тензор равен нулю), #f (перестановка не есть симметрия)
+(define (tensor-slot-sign name perm)
+  (let* ((d (tn-need-decl name)) (rank (car d)))
+    (if (not (and (list? perm) (= (length perm) rank) (tn-slots-ok? rank perm)))
+        (error "tensor-slot-sign: перестановка — список образов слотов 1…ранг" perm)
+        #t)
+    (let* ((G (tensor-symmetry-group name)) (imgs (map (lambda (x) (- x 1)) perm))
+           (plus (group-member? G (tn-mkperm rank imgs #f)))
+           (minus (group-member? G (tn-mkperm rank imgs #t))))
+      (cond ((and plus minus) 'zero) (plus 1) (minus -1) (else #f)))))
+
+; два терма одного тензора без немых/повторных индексов: t2 = s·t1 по симметрии слотов → s (1, −1, 'zero), иначе #f
+(define (tensor-slot-equal? t1 t2)
+  (tn-analyze t1)
+  (tn-analyze t2)
+  (if (not (and (pair? t1) (pair? t2) (equal? (car t1) (car t2)) (tn-decl (car t1))))
+      #f
+      (let ((a1 (cdr t1)) (a2 (cdr t2)))
+        (if (not (= (length (tn-uniq (map tn-name a1))) (length a1)))
+            (error "tensor-slot-equal?: терм с повторными индексами — только монома без немых" t1)
+            #t)
+        (let ((js (map (lambda (i) (tn-pos i a1)) a2)))
+          (if (or (not (= (length a1) (length a2))) (any? (lambda (j) (not j)) js))
+              #f
+              (tensor-slot-sign (car t1) (map (lambda (j) (+ j 1)) js)))))))
+
+; ---------- мост к компонентам ----------
+
+(define (tn-canon name)
+  (cond ((equal? name 'R) '(up down down down))
+        ((member? name '(Ric G g)) '(down down))
+        ((equal? name 'Rs) '())
+        ((equal? name 'delta) '(up down))
+        (else (error "tensor-components: для тензора нет компонент (есть g, delta, R, Ric, G, Rs)" name))))
+
+(define (tn-first-diff a b)
+  (let loop ((i 0) (a a) (b b))
+    (cond ((null? a) #f)
+          ((equal? (car a) (car b)) (loop (+ i 1) (cdr a) (cdr b)))
+          (else i))))
+
+; ctx — (метрика обратная координаты n база кеш)
+(define (tn-base-tensor name ctx)
+  (let ((base (nth ctx 5)))
+    (let ((v (hash-ref base name #f)))
+      (if v
+          v
+          (let ((x (cond ((equal? name 'R) (riemann (nth ctx 0) (nth ctx 2)))
+                         ((equal? name 'Ric) (ricci (nth ctx 0) (nth ctx 2)))
+                         ((equal? name 'G) (einstein (nth ctx 0) (nth ctx 2)))
+                         ((equal? name 'Rs) (ricci-scalar (nth ctx 0) (nth ctx 2)))
+                         (else (error "tensor-components: нет компонент" name)))))
+            (hash-set! base name x)
+            x)))))
+
+(define (tn-comp name vars vals ctx)
+  (cond
+    ((equal? name 'delta) (if (= (car vals) (cadr vals)) 1 0))
+    (else
+     (let* ((canon (tn-canon name)) (k (tn-first-diff vars canon)) (n (nth ctx 3)))
+       (if k
+           (let ((mat (if (equal? (nth vars k) 'up) (nth ctx 1) (nth ctx 0))))
+             (foldl (lambda (acc m)
+                      (+ acc (* (nth (nth mat (nth vals k)) m)
+                                (tn-comp name (tn-replace vars k (nth canon k)) (tn-replace vals k m) ctx))))
+                    0 (range n)))
+           (cond ((equal? name 'g) (nth (nth (nth ctx 0) (car vals)) (cadr vals)))
+                 ((equal? name 'Rs) (tn-base-tensor name ctx))
+                 (else (apply tref (cons (tn-base-tensor name ctx) vals)))))))))
+
+(define (tn-sum-over dums env n body)
+  (if (null? dums)
+      (body env)
+      (foldl (lambda (acc v) (+ acc (tn-sum-over (cdr dums) (cons (cons (car dums) v) env) n body)))
+             0 (range n))))
+
+(define (tn-env-ref name env)
+  (let ((p (assoc name env)))
+    (if p (cdr p) (error "tensor-components: индекс без значения" name))))
+
+(define (tn-ev e env ctx)
+  (let ((n (nth ctx 3)))
+    (cond
+      ((not (pair? e)) e)
+      ((tn-decl (car e))
+       (let ((dums (cadr (tn-analyze e))))
+         (tn-sum-over dums env n
+                      (lambda (env2)
+                        (let ((args (cdr e)))
+                          (tn-comp (car e) (map tn-var args) (map (lambda (i) (tn-env-ref (tn-name i) env2)) args) ctx))))))
+      ((equal? (car e) '+) (foldl (lambda (acc x) (+ acc (tn-ev x env ctx))) 0 (cdr e)))
+      ((equal? (car e) '-)
+       (if (null? (cddr e))
+           (* -1 (tn-ev (cadr e) env ctx))
+           (foldl (lambda (acc x) (- acc (tn-ev x env ctx))) (tn-ev (cadr e) env ctx) (cddr e))))
+      ((equal? (car e) '*)
+       (let ((dums (cadr (tn-resolve (append-map car (map tn-analyze (cdr e)))))))
+         (tn-sum-over dums env n
+                      (lambda (env2) (foldl (lambda (acc f) (* acc (tn-ev f env2 ctx))) 1 (cdr e))))))
+      (else e))))
+
+; (tensor-components выражение метрика координаты): компоненты выражения (в порядке свободных индексов) — тензор формы
+; (n … n) либо скаляр; метрика g_{ab} — матрица; тензоры R (R^a_{bcd}), Ric, G, Rs берутся из curvature.lisp, любой
+; вариантности — подъёмом/опусканием суммой с g; немые индексы суммируются по 0…n−1; компоненты нормализуются
+(define (tensor-components e metric coords)
+  (let* ((free (car (tn-analyze e)))
+         (gl (if (tensor? metric) (tensor->list metric) metric))
+         (ginv (tensor->list (metric-inverse gl coords)))
+         (n (length coords))
+         (ctx (list gl ginv coords n #f (make-hash))))
+    (if (null? free)
+        (curvature-normalize (tn-ev e '() ctx))
+        (make-tensor (map (lambda (i) n) free)
+                     (lambda (idx)
+                       (curvature-normalize
+                        (tn-ev e (map2 (lambda (i v) (cons (tn-name i) v)) free idx) ctx)))))))

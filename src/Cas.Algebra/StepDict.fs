@@ -1020,6 +1020,17 @@ let private table : (string * Entry) list =
                            "; неоднородность: интеграл Дюамеля по треугольнику зависимости",
                            "; source term: Duhamel integral over the triangle of dependence" ]
 
+      // --- PDE.4: преобразования Лапласа и Фурье на бесконечных областях ---
+      "pde-transform", e (t "Интегральное преобразование" "Integral transform")
+                         [ "Лаплас по t: k·U″ − sU = −u₀; ограниченное при x → ∞ решение U = u₀/s + C(s)·e^{−x√(s/k)}, C — из краевого условия; обратное преобразование — по таблице (e^{−a√s}/s ↔ erfc(a/(2√t)))",
+                           "Laplace in t: k·U″ − sU = −u₀; the solution bounded as x → ∞ is U = u₀/s + C(s)·e^{−x√(s/k)}, C from the boundary condition; inverse transform from the table (e^{−a√s}/s ↔ erfc(a/(2√t)))"
+                           "Фурье по x: Û_t = −k w² Û, Û = F(w)·e^{−k w² t}; обратное преобразование — свёртка с ядром теплопроводности G = e^{−(x−s)²/(4kt)}/√(4πkt)",
+                           "Fourier in x: Û_t = −k w² Û, Û = F(w)·e^{−k w² t}; the inverse transform is the convolution with the heat kernel G = e^{−(x−s)²/(4kt)}/√(4πkt)"
+                           "Лаплас по t: U″ = (s²/c²)U, U = G(s)·e^{−xs/c}; запаздывание: u = g(t − x/c)·θ(t − x/c) (волна бежит от границы x = 0)",
+                           "Laplace in t: U″ = (s²/c²)U, U = G(s)·e^{−xs/c}; delay theorem: u = g(t − x/c)·θ(t − x/c) (the wave runs from the boundary x = 0)"
+                           "Фурье по x: Û_yy = w² Û, ограниченное решение Û = F(w)·e^{−|w|y}; обратное преобразование — свёртка с ядром Пуассона P = y/(π((x−s)²+y²))",
+                           "Fourier in x: Û_yy = w² Û, bounded solution Û = F(w)·e^{−|w|y}; the inverse transform is the convolution with the Poisson kernel P = y/(π((x−s)²+y²))" ]
+
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []
       "sum-empty", e (t "Пустой диапазон" "Empty range") []

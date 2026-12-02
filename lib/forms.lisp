@@ -7,7 +7,7 @@
 ; произведение — (wedge dx dy). Скаляр в wedge/form-add — 0-форма.
 ;
 ; Операции: wedge, form-d (внешний дифференциал), form-pullback (прообраз по отображению x = φ(u)), form-interior (ι_v),
-; form-hodge (Ходж в евклидовом ℝⁿ, стандартная ориентация), form-closed?, form-exact?, form-potential.
+; form-hodge (Ходж: евклидов ℝⁿ или, вторым аргументом, для метрики g — в том числе лоренцевой), form-closed?, form-exact?, form-potential.
 ;
 ; form-potential — оператор гомотопии Пуанкаре от базовой точки p (по умолчанию 0): K ω = ∫₀¹ tᵏ⁻¹ ι_{x−p} ω(p + t(x−p)) dt;
 ; верен на области, звёздной относительно p. Ответ принимается только после сертификата d(F) = ω. Не замкнутая форма → #f;
@@ -246,7 +246,7 @@
                  (range k))))
         (vref f 3)))))
 
-(define (form-hodge f)
+(define (frm-hodge-euclid f)
   (let* ((vars (vref f 1)) (n (length vars)))
     (frm-normalize
       vars (- n (vref f 2))
@@ -254,6 +254,92 @@
              (let ((comp (filter (lambda (i) (not (member? i (cadr t)))) (range n))))
                (list (* (frm-sign-of (append (cadr t) comp)) (car t)) comp)))
            (vref f 3)))))
+
+; ---------- Ходж с метрикой (DG.3b) ----------
+; Соглашение (MTW / Nakahara): ∗dx^I = √|det g| Σ_J ⟨dx^I, dx^J⟩ sgn(J,Jᶜ) dx^{Jᶜ} по возрастающим J, где
+; ⟨dx^I, dx^J⟩ = det(g^{ij})_{i∈I, j∈J} (минор обратной метрики), vol = √|det g| dx¹∧…∧dxⁿ, ω ∧ ∗η = ⟨ω, η⟩ vol.
+; Следствия: ∗∗ = (−1)^{k(n−k)}·s (s = sign det g); при g = E совпадает со старым евклидовым ∗.
+; √|det g| вычисляется по разложению det на множители: чётные степени извлекаются (при k/2 нечётном — в предположении
+; «координата > 0», например r, sin θ: условие `(positive-coordinates)`); знак det g — численно в трёх пробных точках.
+
+(define (frm-subsets n k)
+  (cond ((= k 0) '(()))
+        ((> k n) '())
+        (else
+         (append (map (lambda (s) (cons 0 (map (lambda (i) (+ i 1)) s))) (frm-subsets (- n 1) (- k 1)))
+                 (map (lambda (s) (map (lambda (i) (+ i 1)) s)) (frm-subsets (- n 1) k))))))
+
+(define (frm-sample-rules syms shift)
+  (let loop ((l syms) (i 0) (acc '()))
+    (if (null? l)
+        acc
+        (loop (cdr l) (+ i 1) (cons (list (car l) (+ 0.7 shift (* 0.37 i))) acc)))))
+
+; знак det g: 1 или −1; метрика, чей det в пробных точках нулевой или разного знака, — ошибка
+(define (frm-det-sign d)
+  (if (number? d)
+      (cond ((> d 0) 1) ((< d 0) -1) (else (error "form-hodge: метрика вырождена (det g = 0)")))
+      (let* ((syms (const-free-syms d))
+             (vs (map (lambda (sh) (try (eval-num (subst (frm-sample-rules syms sh) d)) (lambda (e) 'none)))
+                      '(0 0.21 0.53))))
+        (cond ((not (every? number? vs)) (error "form-hodge: знак det g не определён численно" d))
+              ((every? (lambda (v) (> v 0)) vs) 1)
+              ((every? (lambda (v) (< v 0)) vs) -1)
+              (else (error "form-hodge: det g меняет знак или вырождается в пробных точках" d))))))
+
+; множители произведения: (число . список степеней-пар (основание . показатель))
+(define (frm-sqrt-factors fs)
+  (let loop ((l fs) (c 1) (evens '()) (rest '()))
+    (cond ((null? l) (list c (reverse evens) (reverse rest)))
+          ((number? (car l)) (loop (cdr l) (* c (car l)) evens rest))
+          ((and (pair? (car l)) (equal? (car (car l)) '^) (integer? (caddr (car l))))
+           (let* ((b (cadr (car l))) (k (caddr (car l))))
+             (if (= (modulo k 2) 0)
+                 (loop (cdr l) c (cons (cons b (quotient k 2)) evens) rest)
+                 (loop (cdr l) c (cons (cons b (quotient (- k 1) 2)) evens) (cons b rest)))))
+          (else (loop (cdr l) c evens (cons (car l) rest))))))
+
+; √(s·d) для d с известным знаком s (s·d > 0)
+(define (frm-sqrt-abs d s)
+  (let* ((fd (try (simplify (factor d)) (lambda (e) d)))
+         (fs (if (and (pair? fd) (equal? (car fd) '*)) (cdr fd) (list fd)))
+         (parts (frm-sqrt-factors fs))
+         (c (car parts)) (evens (cadr parts)) (rest (caddr parts))
+         (lead (simplify (cons '* (cons (* s c) rest))))
+         (sq (simplify (list '^ lead 1/2)))
+         (ev (map (lambda (p) (simplify (list '^ (car p) (cdr p)))) evens)))
+    (if (any? (lambda (p) (= (modulo (cdr p) 2) 1)) evens)
+        (record-condition '(positive-coordinates)
+                          "form-hodge: √|det g| извлечён в предположении «базисные множители (r, sin θ, …) положительны»")
+        #t)
+    (simplify (cons '* (cons sq ev)))))
+
+(define (frm-minor m rows cols)
+  (cond ((null? rows) 1)
+        ((null? (cdr rows)) (nth (nth m (car rows)) (car cols)))
+        (else (det (map (lambda (i) (map (lambda (j) (nth (nth m i) j)) cols)) rows)))))
+
+(define (frm-hodge-metric f g)
+  (let* ((vars (vref f 1)) (n (length vars)) (k (vref f 2))
+         (gl (if (tensor? g) (tensor->list g) g))
+         (gi (tensor->list (metric-inverse gl vars)))
+         (d (curvature-normalize (det gl)))
+         (s (frm-det-sign d))
+         (sq (frm-sqrt-abs d s)))
+    (frm-normalize
+      vars (- n k)
+      (append-map
+        (lambda (J)
+          (let ((w (foldl (lambda (acc t) (+ acc (* (car t) (frm-minor gi J (cadr t))))) 0 (vref f 3)))
+                (comp (filter (lambda (i) (not (member? i J))) (range n))))
+            (if (frm-zero-expr? w)
+                '()
+                (list (list (* sq (frm-sign-of (append J comp)) w) comp)))))
+        (frm-subsets n k)))))
+
+; (form-hodge ω) — евклидов ∗; (form-hodge ω g) — ∗ для метрики g (матрица в координатах формы), в том числе лоренцевой
+(define (form-hodge f &rest opt)
+  (if (null? opt) (frm-hodge-euclid f) (frm-hodge-metric f (car opt))))
 
 ; ---------- потенциал (гомотопия Пуанкаре) ----------
 

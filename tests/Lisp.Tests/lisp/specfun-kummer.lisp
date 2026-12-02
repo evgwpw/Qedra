@@ -282,3 +282,15 @@
   (assert-equal (math-print '(whittaker-w k mu z)) "whittaker_w(k, mu, z)")
   (assert-equal (math-eval (math-print '(whittaker-m k mu z))) '(whittaker-m k mu z))
   (assert-equal (math-eval (math-print '(kummer-u a b (^ z 2)))) '(kummer-u a b (^ z 2))))
+
+; ---------- PDE.4: M(a, a+1, −z) = a z^{−a} γ(a, z), DLMF 13.6.5 ----------
+
+(deftest "LL.2b/19: M(a, a+1, −z) сводится к нижней неполной гамме Γ(a) − Γ(a, z), числа совпадают с рядом"
+  (let ((r (kummer-m 'a '(+ a 1) '(* -1 z))))
+    (assert-equal r '(* a (^ z (* -1 a)) (+ (gamma a) (* -1 (gamma a z)))))
+    (assert-true (ku-t-close? (ku-t-at r '((a 0.5) (z 0.7))) (kummer-m 0.5 1.5 -0.7) 1e-12))
+    (assert-true (ku-t-close? (ku-t-at r '((a 2.5) (z 3.1))) (kummer-m 2.5 3.5 -3.1) 1e-12)))
+  ; точные числа: a = 1/2, z = −1/2
+  (assert-true (ku-t-close? (ku-t-at (kummer-m 1/2 3/2 -1/2) '()) (kummer-m 0.5 1.5 -0.5) 1e-12))
+  ; аргумент без знака ветви — голова (разрез степени (−z)^{−a} не выдумывается)
+  (assert-equal (kummer-m 'a '(+ a 1) 'z) '(kummer-m a (+ a 1) z)))

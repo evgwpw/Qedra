@@ -407,6 +407,8 @@
 (load (string-append lib-dir "conics.lisp"))
 ; Шаг TEN: метрика и кривизна — Кристоффель, Риман, Риччи, Эйнштейн, ковариантная производная, сертификат (после tensor, trigsimp)
 (load (string-append lib-dir "curvature.lisp"))
+; Шаг DG.3a: абстрактные тензорные выражения — индексы, g/δ/ε, симметрии слотов (после curvature, group; вызывает их во время работы)
+(load (string-append lib-dir "tensorabs.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)
@@ -468,6 +470,8 @@
 (load (string-append lib-dir "pde/sep.lisp"))
 ; Шаг PDE.3: характеристики (1-й порядок, Бюргерс), канонический вид 2-го порядка, Даламбер
 (load (string-append lib-dir "pde/char.lisp"))
+; Шаг PDE.4: преобразования Лапласа/Фурье — тепло на полупрямой и прямой, волна на полупрямой, Пуассон в полуплоскости
+(load (string-append lib-dir "pde/transform.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

@@ -1,0 +1,38 @@
+# Topic: tensors
+
+Abstract tensor expressions (index notation) and a bridge to components. Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=> text` after a form is the printed result it must give. An index is `(up a)` or `(down a)`; a tensor term is `(T idx ...)` with a declared name; expressions are `+`, `-`, `*` over terms (numbers and scalars are coefficients). Always quote the expression: Lisp arithmetic would sort and simplify it. Built-in names: `g` (metric), `delta` (Kronecker, one up one down index), `R` (Riemann `R^a_{bcd}`), `Ric`, `G` (Einstein), `Rs` (scalar, rank 0, written `(Rs)`).
+
+## Functions
+
+* `(tensor-declare name rank spec ...)`: declare a tensor; a spec is `(symmetric i j ...)`, `(antisymmetric i j ...)` or `(pair-symmetric (i j) (k l))`, slots counted from 1; `riemann-symmetry` is the ready list for a Riemann-like tensor; `(tensor-declare-eps name n)`: totally antisymmetric epsilon of dimension `n`.
+* `(tensor-check-expr e)`: `#t` or an error with a clear message (free indices of the summands differ, an index occurs twice with the same variance or three times, undeclared tensor, wrong rank); `(tensor-valid? e)`: `#t`/`#f`.
+* `(tensor-free-indices e)`: free indices with variance in order of appearance; `(tensor-dummies e)`: names of dummy (up + down) indices.
+* `(tensor-rename-dummies e)`: dummies renamed `d1, d2, ...` in order of appearance, separately in each summand.
+* `(tensor-raise term k)`, `(tensor-lower term k)`: move the index of slot `k` by contracting with `g`.
+* `(tensor-simplify e [dim])`: `g^a_b` to `delta`, `g_ab g^bc = delta_a^c`, `delta^a_b T^b` to `T^a`, the trace of `delta` to `dim` if given.
+* `(tensor-symmetry-group name)`: slot group as a `group` object on rank + 2 points; the last two points are a sign pair swapped by a generator with sign minus.
+* `(tensor-slot-sign name perm)`: `1`, `-1`, `zero` (the tensor vanishes) or `#f` for a permutation of slots `perm` (images from 1), meaning `T(x1..xn) = s T(x_perm(1)..x_perm(n))`; `(tensor-slot-equal? t1 t2)`: the same for two terms without dummies.
+* `(tensor-components e g coords)`: components of `e` for the metric matrix `g` (curvature convention of `curvature`): a tensor over the free indices or a scalar; dummies are summed.
+
+## Examples
+
+```lisp
+(tensor-free-indices '(* 2 (R (up a) (down b) (down a) (down d))))
+;=> ((down b) (down d))
+
+(tensor-simplify '(* (g (down a) (down b)) (g (up b) (up c))))
+;=> (delta (up c) (down a))
+
+(tensor-slot-sign 'R '(2 1 3 4))
+;=> -1
+
+(tensor-components '(Rs) '((1 0) (0 (^ (sin th) 2))) '(th ph))
+;=> 2
+```
+
+## Pitfalls
+
+* Slots are numbered from 1; indices of `tensor-components` results are 0-based like `tref`. The Riemann tensor is stored as `R^a_{bcd}` (`R_{abcd} = g_{ae} R^e_{bcd}`), sphere has `Rs > 0`.
+* Only permutation symmetries are encoded: the cyclic Bianchi identity of `R` and ε-g relations are not (canonical form of a whole expression is a later step).
+* Nested sums inside a product are accepted by the checker and by `tensor-components`, but `tensor-rename-dummies` asks to expand them first.
+* The input language does not expose these names yet.

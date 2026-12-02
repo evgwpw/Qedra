@@ -93,7 +93,10 @@ let private slowCases : Set<string * string> =
           "pde-sep.lisp", "PDE.2: входной язык — pdsolve со стержнем и pde_check ряда"
           "pde-sep.lisp", "PDE.2: шаги pde-separate, pde-fourier-coeffs — ru и en"
           // PDE.3: полупрямая с конкретными данными — интегралы и сертификат кусков (≈ 4 с)
-          "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct" ]
+          "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct"
+          // PDE.4: численные пределы условий (ε → 0) и ограниченность на ∞ — секунды
+          "pde-transform.lisp", "PDE.4: тепло на прямой — ступенька → ½(1 + erf(x/(2√(kt)))), прямоугольник, δ — фундаментальное решение"
+          "pde-transform.lisp", "PDE.4: Пуассон в полуплоскости — θ(x) → 1/2 + atan(x/y)/π, 1/(1+x²) → (1+y)/(x²+(1+y)²)" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.

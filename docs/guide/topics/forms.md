@@ -7,7 +7,7 @@ Differential forms and vector calculus in ℝ^n. Examples are Lisp forms in `lis
 * `(make-form vars k terms)`: a `k`-form from terms, e.g. `(make-form '(x y) 1 '((1 (x))))` is `dx`; `(form e vars)`: the 0-form `e`; `(form->expr f)`: the readable expression.
 * `(form-d f)`: exterior derivative (`d(d f) = 0`); `(wedge a b ...)`: wedge product; `(form-add a b)`, `form-sub`, `form-scale`, `form-neg`, `form-zero?`, `form-equal?`.
 * `(form-closed? f)`: `d f = 0`; `(form-exact? omega)`: a potential exists (see pitfalls); `(form-potential omega)`: a `(k-1)`-form `F` with `dF = omega` or `#f`.
-* `(form-pullback f phi uvars)`: pull back along `x_i = phi_i(u)`; `(form-interior v f)`: contraction with the vector `v`; `(form-hodge f)`: Hodge star (Euclidean metric).
+* `(form-pullback f phi uvars)`: pull back along `x_i = phi_i(u)`; `(form-interior v f)`: contraction with the vector `v`; `(form-hodge f)`: Hodge star (Euclidean metric); `(form-hodge f g)`: Hodge star for the metric matrix `g` in the coordinates of `f` (also Lorentzian; MTW convention `w ^ *w = <w,w> vol`, `** = (-1)^(k(n-k)) sign(det g)`).
 * `(vf-grad f vars)`, `(vf-div F vars)`, `(vf-curl F vars)`: gradient, divergence, curl (3 variables); `(vf-laplacian f vars)`.
 * `(vf-potential F vars)`: a scalar potential of a conservative field or `#f`; `(vf-vector-potential F vars)`: a vector potential `A` with `curl A = F`; both have `...-check` verifiers.
 * `(make-chain phi ranges)` and `(integrate-form omega chain)`: integral of a form over a parametrized chain; `(stokes-check omega phi ru rv)`: `(boundary-integral surface-integral status)`.
@@ -45,7 +45,7 @@ Differential forms and vector calculus in ℝ^n. Examples are Lisp forms in `lis
 * `form-d` returns a form object, not an expression: wrap with `form->expr` to read it. The terms of an object print as indices: `((1 (0)))` is `dx`.
 * `form-potential` uses the Poincare homotopy from a base point: the potential is valid on a star-shaped domain without singularities (recorded as the condition `star-shaped-domain`) and is verified symbolically. `#f` means "no potential found this way", not a proof of non-exactness: the angle form `(-y dx + x dy)/(x^2 + y^2)` is closed (`#t`) but `form-exact?` gives `#f`.
 * `vf-curl` gives a vector for three variables and, for two, the scalar `dQ/dx - dP/dy`.
-* `form-hodge` and `vf-*` take no metric argument: they use the standard Euclidean one in Cartesian coordinates (polar or spherical components must be converted first).
+* `vf-*` and `form-hodge` without a metric use the standard Euclidean one in Cartesian coordinates (for polar or spherical components pass the metric to `form-hodge`). With a metric the square root of `|det g|` takes even powers of factors such as `r`, `sin th` out assuming they are positive (condition `positive-coordinates`).
 * A chain must be given in the parameters `ru`, `rv` as `(u a b)`; Stokes: `stokes-check` compares the boundary integral with the integral of `d omega` and reports `exact`, `numeric` or `mismatch`.
 
 ## Also (exported helpers)

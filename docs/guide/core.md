@@ -106,7 +106,8 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `inequalities`: polynomial inequalities `p >= 0` with checkable certificates: sums of squares (Gram matrix), AM-GM, intervals, counterexamples (`prove-nonneg`, `sos-check`).
 * `specfun`: Gamma, B, psi and hypergeometric pFq: exact values, recurrence and reflection with conditions, `hyperexpand`, Gauss and Chu-Vandermonde sums, numeric certificates (`specfun-simplify`, `hyperexpand`, `specfun-check`).
 * `orthopoly`: Hermite, Laguerre, associated Legendre, spherical harmonics, Kummer M/U and Whittaker functions: exact forms, numbers, derivatives, equation and orthogonality certificates.
-* `forms`: differential forms, vector calculus, Stokes check.
+* `forms`: differential forms, vector calculus, Stokes check, Hodge star for a metric.
+* `tensors`: abstract tensor expressions `(R (up a) (down b) ...)`: index check, dummies, `g`/`delta`, slot symmetries, components.
 * `domains`: declarations, intervals, finite sets, three-valued logic.
 * `steps`: step-by-step solutions, reading the step tree.
 * `units`: quantities with units, `convert`, `dimension-check`, Buckingham pi groups, `dimensional-solve`.

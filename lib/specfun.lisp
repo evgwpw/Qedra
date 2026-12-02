@@ -1392,6 +1392,11 @@
 (define (ku-fl3 f a b c) (try (f (* 1.0 a) (* 1.0 b) (* 1.0 c)) (lambda (e) #f)))
 (define (ku-real3? a b c) (and (so-real? a) (so-real? b) (so-real? c)))
 
+; аргумент с отрицательным числовым коэффициентом: −5, −z, −2z
+(define (ku-neg-form? z)
+  (or (and (number? z) (< z 0))
+      (and (pair? z) (equal? (car z) '*) (number? (cadr z)) (< (cadr z) 0))))
+
 (define (kummer-m a b z)
   (let ((num (and (ku-floats? a b z) (ku-real3? a b z) (ku-fl3 ku-m-num a b z))))
     (cond (num num)
@@ -1403,6 +1408,12 @@
           (else
            (let ((r (try (hyperexpand (list 'hyper (list a) (list b) z)) (lambda (e) #f))))
              (cond ((and r (not (sf-hyper? r))) r)
+                   ; DLMF 13.6.5: M(a, a+1, −z) = a z^{−a} γ(a, z); γ(a, z) = Γ(a) − Γ(a, z) через двухаргументную (gamma a z);
+                   ; только для аргумента вида −z₀ (z₀ > 0 — вещественные ветви без разреза); erf и пр. из hyperexpand — раньше
+                   ((and (ku-ratio-eq? b (+ a 1)) (ku-neg-form? z))
+                    (let ((z0 (simplify (list '* -1 z))))
+                      (simplify (list '* a (list '^ z0 (simplify (list '* -1 a)))
+                                      (list '- (list 'gamma a) (list 'gamma a z0))))))
                    ((and (sf-rat? a) (> a -1/2) (ku-ratio-eq? b (* 2 a))) (ku-m-bessel a z))
                    (else (list 'kummer-m a b z))))))))
 

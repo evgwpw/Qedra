@@ -250,3 +250,102 @@
   (assert-equal (math-eval "integrate_form(-y*dx + x*dy, [x, y], [cos(t), sin(t)], [t, 0, 2*pi])") '(* 2 pi))
   (assert-equal (math-eval "wedge(wedge(dx, dy), dz, [x, y, z])") '(wedge dx dy dz))
   (assert-equal (math-eval "extd(x*dy, [x, y])") '(wedge dx dy)))
+
+; ---------- DG.3b: Ходж с метрикой ----------
+
+(define hg-eta '((-1 0 0 0) (0 1 0 0) (0 0 1 0) (0 0 0 1)))
+(define hg-mv '(t x y z))
+(define hg-sph '(((^ a 2) 0) (0 (* (^ a 2) (^ (sin th) 2)))))
+(define hg-sv '(th ph))
+(define hg-spm '((-1 0 0 0) (0 1 0 0) (0 0 (^ r 2) 0) (0 0 0 (* (^ r 2) (^ (sin th) 2)))))
+(define hg-spv '(t r th ph))
+; базисные формы dx^I степени k в переменных vs
+(define (hg-basis vs k)
+  (map (lambda (I) (make-form vs k (list (list 1 I)))) (hg-subsets (length vs) k)))
+(define (hg-subsets n k)
+  (cond ((= k 0) '(()))
+        ((> k n) '())
+        (else (append (map (lambda (s) (cons 0 (map (lambda (i) (+ i 1)) s))) (hg-subsets (- n 1) (- k 1)))
+                      (map (lambda (s) (map (lambda (i) (+ i 1)) s)) (hg-subsets (- n 1) k))))))
+(define (hg-term-idx w) (map cadr (form-terms w)))
+
+(deftest "hodge-metric: евклидова метрика E даёт старый ∗ во всех степенях"
+  (let ((e3 '((1 0 0) (0 1 0) (0 0 1))) (e2 '((1 0) (0 1))))
+    (for-each (lambda (k)
+                (for-each (lambda (w)
+                            (assert-true (form-equal? (form-hodge w e3) (form-hodge w))))
+                          (hg-basis fv3 k)))
+              '(0 1 2 3))
+    (let ((w (form-add (form-scale 2 (f3 'dx)) (f3 '(* x dy)))))
+      (assert-true (form-equal? (form-hodge w e3) (form-hodge w))))
+    (assert-equal (form->expr (form-hodge (f2 'dy) e2)) '(* -1 dx))))
+
+(deftest "hodge-metric: сфера S² — ∗dθ = sin θ dφ, ∗dφ = −dθ/sin θ, ∗1 = a² sin θ dθ∧dφ, ∗∗ = −1 на 1-формах"
+  (let ((dth (form 'dth hg-sv)) (dph (form 'dph hg-sv)))
+    (assert-equal (form->expr (form-hodge dth hg-sph)) '(* (sin th) dph))
+    (assert-equal (form->expr (form-hodge dph hg-sph)) '(* -1 (^ (sin th) -1) dth))
+    (assert-equal (form->expr (form-hodge (form 1 hg-sv) hg-sph)) '(* (^ a 2) (sin th) (wedge dth dph)))
+    (assert-equal (form->expr (form-hodge (form '(wedge dth dph) hg-sv) hg-sph)) '(* (^ a -2) (^ (sin th) -1))) ; ∗(dθ∧dφ) = 1/√g
+    (assert-true (form-equal? (form-hodge (form-hodge dth hg-sph) hg-sph) (form-neg dth)))
+    (assert-true (form-equal? (form-hodge (form-hodge dph hg-sph) hg-sph) (form-neg dph)))))
+
+(deftest "hodge-metric: Минковский — ∗∗ = (−1)^{k(n−k)}·s, ω∧∗ω = ⟨ω,ω⟩ vol на всех базисных формах"
+  (let ((vol (form-hodge (form 1 hg-mv) hg-eta)))
+    (assert-equal (form->expr vol) '(wedge dt dx dy dz))
+    (for-each
+      (lambda (k)
+        (for-each
+          (lambda (w)
+            ; s = −1; ⟨dx^I, dx^I⟩ = −1, если I содержит t (индекс 0), иначе +1
+            (let* ((sgn (if (= (modulo (* k (- 4 k)) 2) 0) 1 -1))
+                   (norm (if (member? 0 (car (hg-term-idx w))) -1 1)))
+              (assert-true (form-equal? (form-hodge (form-hodge w hg-eta) hg-eta) (form-scale (* sgn -1) w)))
+              (assert-true (form-equal? (wedge w (form-hodge w hg-eta)) (form-scale norm vol)))))
+          (hg-basis hg-mv k)))
+      '(0 1 2 3 4))
+    (assert-equal (form->expr (form-hodge (form 'dt hg-mv) hg-eta)) '(* -1 (wedge dx dy dz)))))
+
+(deftest "hodge-metric: недиагональная метрика — ∗∗ = −1 на 1-формах ℝ², ω∧∗ω = g^{xx}·vol"
+  (let ((g '((2 1) (1 2))) (dx (form 'dx '(x y))) (dy (form 'dy '(x y))))
+    (assert-true (form-equal? (form-hodge (form-hodge dx g) g) (form-neg dx)))
+    (assert-true (form-equal? (form-hodge (form-hodge dy g) g) (form-neg dy)))
+    (assert-true (form-equal? (wedge dx (form-hodge dx g)) (form-scale 2/3 (form-hodge (form 1 '(x y)) g))))
+    (assert-true (form-equal? (wedge dx (form-hodge dy g)) (form-scale -1/3 (form-hodge (form 1 '(x y)) g))))))
+
+(deftest "hodge-metric: ℝ³ в сферических — ∗dr = r² sin θ dθ∧dφ; Лаплас 1/r: d∗d(1/r) = 0, d∗d(r²) ≠ 0"
+  (let* ((g '((1 0 0) (0 (^ r 2) 0) (0 0 (* (^ r 2) (^ (sin th) 2))))) (v '(r th ph)))
+    (assert-equal (form->expr (form-hodge (form 'dr v) g)) '(* (^ r 2) (sin th) (wedge dth dph)))
+    (assert-true (form-zero? (form-d (form-hodge (form-d (form '(^ r -1) v)) g))))
+    (assert-true (not (form-zero? (form-d (form-hodge (form-d (form '(^ r 2) v)) g)))))))
+
+(deftest "hodge-metric: Максвелл — d∗F = 0 для кулоновского поля в Минковском (сферические и декартовы), F замкнута"
+  (let ((F (form '(* (^ r -2) (wedge dr dt)) hg-spv)))
+    (assert-true (form-closed? F))
+    (assert-equal (form->expr (form-hodge F hg-spm)) '(* (sin th) (wedge dth dph)))
+    (assert-true (form-zero? (form-d (form-hodge F hg-spm)))))
+  ; декартовы: коэффициенты d∗F равны нулю численно (упрощатель не сворачивает r⁻⁵(x²+y²+z²) − r⁻³)
+  (let* ((q '(^ (+ (^ x 2) (^ y 2) (^ z 2)) -3/2))
+         (F (form (list '* q '(+ (* x (wedge dx dt)) (* y (wedge dy dt)) (* z (wedge dz dt)))) hg-mv))
+         (dsF (form-d (form-hodge F hg-eta))))
+    (assert-true (form-closed? F))
+    (assert-equal (form-degree dsF) 3)
+    (assert-true (every? (lambda (t) (< (abs (eval-num (subst '((x 0.7) (y -1.1) (z 0.4)) (car t)))) 1e-12))
+                         (form-terms dsF))))
+  ; фейк: поле E ~ 1/r не вакуумное — d∗F ≠ 0
+  (assert-true (not (form-zero? (form-d (form-hodge (form '(* (^ r -1) (wedge dr dt)) hg-spv) hg-spm))))))
+
+(deftest "hodge-metric: ошибки — вырожденная метрика, неверный размер, смена знака det"
+  (assert-error (form-hodge (f2 'dx) '((1 1) (1 1))))
+  (assert-error (form-hodge (f2 'dx) '((1 0 0) (0 1 0) (0 0 1))))
+  (assert-error (form-hodge (f2 'dx) '(((+ x -1) 0) (0 1)))))
+
+(deftest "hodge-metric: условие positive-coordinates записывается, когда извлекается чётная степень r, sin θ"
+  (let ((r (capture-conditions (lambda () (form-hodge (form 'dth hg-sv) hg-sph)))))
+    (assert-true (any? (lambda (c) (equal? (car (car c)) 'positive-coordinates)) (cadr r))))
+  ; чётных степеней нет (Минковский) — условия нет
+  (let ((r (capture-conditions (lambda () (form-hodge (form 'dt hg-mv) hg-eta)))))
+    (assert-true (null? (cadr r)))))
+
+(deftest "hodge-metric: язык — hodge(w, vars, g)"
+  (assert-equal (math-eval "hodge(dth, [th, ph], [[a^2, 0], [0, a^2*sin(th)^2]])") '(* (sin th) dph))
+  (assert-equal (math-eval "hodge(dx, [x, y])") 'dy))

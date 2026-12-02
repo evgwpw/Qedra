@@ -104,7 +104,7 @@ pythagorean-hypotenuse pythagorean-leg sqrt-cf-period three-squares two-squares
 
 [ode — обыкновенные дифференциальные уравнения (шаги ODE.0–ODE.3); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 ode-check-detail pde-class-ref pde-field pde-solution pde-solutions pde-status pde-term pde-subst pde-diff-form pdsolve-check-detail
-pde-separate pde-characteristics pde-dalembert sturm-liouville-orthogonality eigen-root-eval bessel-zero-num bessel-eigen bessel-eigen-check legendre-eigen legendre-eigen-check
+pde-separate pde-characteristics pde-dalembert pde-transform sturm-liouville-orthogonality eigen-root-eval bessel-zero-num bessel-eigen bessel-eigen-check legendre-eigen legendre-eigen-check
 dsolve-check dsolve-conditions-check dsolve-series dsolve-system dsolve-system-check kovacic-check ode->system
 ode-autonomous ode-autonomous? ode-const-coeff? ode-drop-y ode-linear? ode-numeric-check ode-numeric-field
 ode-numeric-points ode-numeric-reason ode-numeric-rhs-fn ode-numeric-status ode-order ode-series-check
@@ -151,6 +151,9 @@ curve-binormal curve-normal curve-tangent frenet-frame
 
 [curvature — метрика и кривизна (шаг TEN); internal] служебная печать/нормализация внутри модуля
 curvature-normalize
+
+[tensorabs — абстрактные тензорные выражения (шаг DG.3a); internal] абстрактные тензорные выражения: во входный язык пока не выводятся (DG.3), компоненты даёт riemann/ricci/einstein
+tensor-check-expr tensor-components tensor-declare tensor-declare-eps tensor-dummies tensor-free-indices tensor-lower tensor-raise tensor-rename-dummies tensor-simplify tensor-slot-equal? tensor-slot-sign tensor-symmetry-group tensor-valid?
 
 [homology — гомологии симплициальных комплексов и нормальная форма Смита (шаг HOM); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 complex-from-simplices
