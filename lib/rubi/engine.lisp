@@ -1,7 +1,7 @@
 ﻿; rubi/engine.lisp — движок правил Rubi (RUBI.1): порядок правил, индексация, int-check.
 ; Правила генерируются tools/rubi в lib/rubi/rules и грузятся лениво при первом вызове.
 (module rubi
-  (export rubi-integrate rubi-integrate-form rubi-integrate-within rubi-trace-run))
+  (export rubi-integrate rubi-integrate-form rubi-integrate-within rubi-integrate-within-steps rubi-trace-run))
 
 ; общий бюджет вызова (с загрузкой правил), с: стенд убивает задачу на 5 с и перезапускает процесс,
 ; поэтому движок должен вернуть unknown раньше — иначе каждая отказная задача = TIMEOUT + холодный старт.
@@ -2392,8 +2392,10 @@
                  (_s (begin (set! *rubi-steps-hit* #f)
                             (set! *rubi-step-end* (if (and old-end my-end) (min old-end my-end) (or my-end old-end)))))
                  (rr (unwind-protect
-                      (call-with-time-limit
-                       budget
+                      ; STEPS.LIMIT.2: бюджет шагов — и в F# (прерывает долгую операцию), не только проверкой при входе
+                      ; в подзадачу; rubi-step-limit = #f — только часы, как call-with-time-limit
+                      (call-with-limits
+                       budget rubi-step-limit
                        (lambda () (rubi-integrate* e x (max (* 0.5 budget) (- budget rubi-post-reserve)))))
                       (set! *rubi-step-end* old-end)))
                  (hit *rubi-steps-hit*))
@@ -2410,12 +2412,20 @@
 ; Запасная ступень integrate: rubi-integrate со своим бюджетом limit (с); прежний бюджет восстанавливается.
 ; Отказ — #f (не unknown): вызывающему достаточно проверки на ложь.
 (define (rubi-integrate-within e x limit)
-  (let ((old rubi-time-limit))
+  (rubi-integrate-within-steps e x limit rubi-step-limit))     ; бюджет шагов — прежний (унаследованный)
+
+; STEPS.LIMIT.2: то же с бюджетом шагов steps (число или #f); limit тогда — часы-потолок от зависаний. Прежние
+; rubi-time-limit и rubi-step-limit восстанавливаются.
+(define (rubi-integrate-within-steps e x limit steps)
+  (let ((old rubi-time-limit)
+        (old-steps rubi-step-limit))
     (unwind-protect
       (begin (set! rubi-time-limit limit)
+             (set! rubi-step-limit steps)
              (let ((r (rubi-integrate e x)))
                (if (equal? r 'unknown) #f r)))
-      (set! rubi-time-limit old))))
+      (begin (set! rubi-time-limit old)
+             (set! rubi-step-limit old-steps)))))
 
 ; RUBI.D5: решение с журналом одной строкой для JSON-хоста (пилот с журналом в qedra-bench, вход rubi_trace).
 ; input - строка входного языка, var - имя переменной (строка), limit - бюджет движка, с. Возвращает строку без

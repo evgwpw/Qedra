@@ -21,3 +21,25 @@
     (assert-true (= c0 integrate::int-time-limit))
     (assert-true (= b0 integrate::int-blake-time-limit))
     (assert-true (= r0 rubi::rubi-time-limit))))
+
+; STEPS.LIMIT.2: бюджет Rubi в шагах — builtin call-with-limits внутри движка; умолчание (#f) не меняется
+(deftest "test-det: with-rubi-step-limit ставит шаги и часы-потолок и восстанавливает прежние"
+  (rubi-warm-up)
+  (let ((s0 rubi::rubi-step-limit) (i0 integrate::int-rubi-step-limit) (c0 integrate::int-rubi-time-ceiling))
+    (assert-true (not s0))
+    (assert-true (not i0))
+    (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () rubi::rubi-step-limit))))
+    (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () integrate::int-rubi-step-limit))))
+    (assert-true (>= (with-rubi-step-limit 7000000 (lambda () rubi::rubi-time-limit)) 30))
+    (assert-equal 'caught (try (with-rubi-step-limit 7000000 (lambda () (error "сбой"))) (lambda (e) 'caught)))
+    (assert-equal s0 rubi::rubi-step-limit)
+    (assert-equal i0 integrate::int-rubi-step-limit)
+    (assert-equal c0 integrate::int-rubi-time-ceiling)))
+
+(deftest "test-det: rubi-integrate-within-steps — малый бюджет шагов отказ, большой ответ, прежний бюджет восстановлен"
+  (rubi-warm-up)
+  (let ((e (math-read "sqrt((a+b*x)/(c+d*x))")) (t0 rubi::rubi-time-limit))
+    (assert-true (not (rubi-integrate-within-steps e 'x 30 100000)))
+    (assert-true (rubi-integrate-within-steps e 'x 30 100000000))
+    (assert-true (= t0 rubi::rubi-time-limit))
+    (assert-true (not rubi::rubi-step-limit))))

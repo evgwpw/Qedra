@@ -4,7 +4,7 @@
 ; Группа — список образующих и степень n.
 (module group
   (export perm-mul perm-inv perm-order perm-sign perm-from-cycles perm->cycles perm-identity? perm-id
-          group-orbit group-stabilizer-gens group-bsgs group-order group-member? bsgs-check
+          group-orbit group-stabilizer-gens group-bsgs group-bsgs-ordered group-order group-member? bsgs-check
           cube-move all-fix? all-member?
           group-cosets group-index group-subgroup?
           symmetric-group alternating-group dihedral-group cyclic-group
@@ -249,6 +249,34 @@
           (list base levels)))))
 
 
+
+; первая сдвигаемая точка перестановки (0-based); n, если p — тождество
+(define (perm-first-moved p)
+  (let loop ((k 0))
+    (cond ((= k (length p)) k)
+          ((= (vref p k) k) (loop (+ k 1)))
+          (else k))))
+
+; то же, что group-bsgs, но база строго возрастает: точка уровня — наименьшая из сдвигаемых сильными образующими
+; уровня (все они фиксируют точки левее). Тогда точки между базовыми определяются образами базовых — это нужно
+; для лексикографической минимизации образа (DG.3.3, Батлер): уровни идут в порядке точек 1, 2, …
+(define (group-bsgs-ordered gens n)
+  (let ((gens (map (lambda (g) (perm-pad g n))
+                   (filter (lambda (g) (not (perm-identity? g))) gens))))
+    (if (null? gens)
+        (list '() '())
+        (let ((base '()) (levels '()))
+          (let extend ((sgs gens))
+            (if (null? sgs)
+                #f
+                (let* ((pt (foldl (lambda (a g) (min a (perm-first-moved g))) n sgs))
+                       (b (+ pt 1))
+                       (lvl (bsgs-level b sgs))
+                       (stab (perm-dedup (schreier-gens (nth lvl 1) (nth lvl 2) (nth lvl 3)))))
+                  (set! base (append base (list b)))
+                  (set! levels (append levels (list lvl)))
+                  (extend stab))))
+          (list base levels)))))
 
 (define (group-order G)
   (let* ((gens (car G)) (n (cadr G))

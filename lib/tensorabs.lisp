@@ -21,6 +21,7 @@
           tensor-check-expr tensor-valid? tensor-free-indices tensor-dummies tensor-rename-dummies
           tensor-raise tensor-lower tensor-simplify
           tensor-symmetry-group tensor-slot-sign tensor-slot-equal?
+          tensor-canon tensor-canon-sum
           tensor-components))
 
 ; ---------- индексы ----------
@@ -364,6 +365,158 @@
           (if (or (not (= (length a1) (length a2))) (any? (lambda (j) (not j)) js))
               #f
               (tensor-slot-sign (car t1) (map (lambda (j) (+ j 1)) js)))))))
+
+; ---------- канонизация мономов без немых индексов (DG.3.3a) ----------
+;
+; Алгоритм (Батлер, «Fundamental Algorithms for Permutation Groups»; Португал, «An algorithm to simplify tensor
+; expressions», Comput. Phys. Commun. 115 (1998)): слоты всех множителей монома — точки 0…N−1, точки N, N+1 — знаковая
+; пара. Группа монома: симметрии слотов каждого множителя (со знаком) и перестановки блоков одинаковых множителей
+; (знак +: тензоры коммутируют), всё — на N+2 точках. Моном — расстановка a индексов по слотам; T(a) = s(π)·T(a∘π)
+; для (π, ·) из группы, s(π) = −1, если π меняет знаковую пару. Канон — лексикографически наименьшая a∘π.
+; Поиск по цепочке стабилизаторов с возрастающей базой b₁ < b₂ < … (group-bsgs-ordered): на уровне i точка b_i
+; получает образ δ из орбиты — берём δ с наименьшим индексом a[δ]; π = h·u_δ (h фиксирует b_i), a ← a∘u_δ,
+; знак умножается на знак u_δ. Точки между базовыми определяются выбранными образами. Уровни с базовой точкой ≥ N
+; (элемент, фиксирующий все слоты и меняющий знаковую пару) означают T = −T, то есть 0.
+; Порядок индексов: по имени (string<? от имени символа), затем (up …) раньше (down …). Порядок множителей: по имени
+; головы (устойчиво); равные головы упорядочивает сам поиск. Немые индексы (DG.3.3b) пока — ошибка.
+
+(define (tn-lbl<? x y)
+  (let ((nx (to-string (tn-name x))) (ny (to-string (tn-name y))))
+    (cond ((string<? nx ny) #t)
+          ((string<? ny nx) #f)
+          (else (and (equal? (tn-var x) 'up) (equal? (tn-var y) 'down))))))
+
+; образующая тензора (вектор степени rank+2) → образующая монома на N+2 точках, блок слотов с позиции off
+(define (tn-embed-gen g rank off n)
+  (let ((v (list->vector (range (+ n 2)))))
+    (for-each (lambda (i) (vset! v (+ off i) (+ off (vref g i)))) (range rank))
+    (if (not (= (vref g rank) rank))
+        (begin (vset! v n (+ n 1)) (vset! v (+ n 1) n))
+        #t)
+    v))
+
+; обмен соседних блоков одинаковых множителей: ранг r, блоки с позиций off и off+r
+(define (tn-block-swap r off n)
+  (let ((v (list->vector (range (+ n 2)))))
+    (for-each (lambda (i)
+                (vset! v (+ off i) (+ off r i))
+                (vset! v (+ off r i) (+ off i)))
+              (range r))
+    v))
+
+(define (tn-mono-gens terms n)
+  (let loop ((ts terms) (off 0) (acc '()) (prev #f))
+    (if (null? ts)
+        (reverse acc)
+        (let* ((t (car ts)) (r (length (cdr t)))
+               (own (map (lambda (g) (tn-embed-gen g r off n)) (car (tensor-symmetry-group (car t)))))
+               (swp (if (and prev (equal? (car prev) (car t)) (> r 0))
+                        (list (tn-block-swap r (- off r) n))
+                        '())))
+          (loop (cdr ts) (+ off r) (append swp (reverse own) acc) t)))))
+
+(define tn-bsgs-cache (make-hash))
+
+; цепочка стабилизаторов для набора множителей; ключ включает объявления (повторное объявление меняет группу)
+(define (tn-mono-bsgs terms n)
+  (let ((key (map (lambda (t) (cons (car t) (tn-decl (car t)))) terms)))
+    (let ((b (hash-ref tn-bsgs-cache key #f)))
+      (if b
+          b
+          (let ((r (group-bsgs-ordered (tn-mono-gens terms n) (+ n 2))))
+            (hash-set! tn-bsgs-cache key r)
+            r)))))
+
+; множители монома (термы с индексами) → (знак термы) или 0; термы уже отсортированы по голове
+(define (tn-canon-mono terms)
+  (let* ((n (foldl + 0 (map (lambda (t) (length (cdr t))) terms)))
+         (levels (cadr (tn-mono-bsgs terms n))))
+    (if (any? (lambda (lv) (>= (- (nth lv 0) 1) n)) levels)
+        0
+        (let loop ((lv levels) (a (list->vector (append-map cdr terms))) (sign 1))
+          (if (or (null? lv) (>= (- (nth (car lv) 0) 1) n))
+              (let rebuild ((ts terms) (k 0) (acc '()))
+                (if (null? ts)
+                    (list sign (reverse acc))
+                    (let ((r (length (cdr (car ts)))))
+                      (rebuild (cdr ts) (+ k r)
+                               (cons (cons (car (car ts)) (map (lambda (i) (vref a (+ k i))) (range r))) acc)))))
+              (let* ((orbit (nth (car lv) 2)) (trans (nth (car lv) 3))
+                     (best (foldl (lambda (m d) (if (tn-lbl<? (vref a d) (vref a m)) d m)) (car orbit) (cdr orbit)))
+                     (u (hash-ref trans best)))
+                (loop (cdr lv)
+                      (list->vector (map (lambda (j) (vref a (vref u j))) (range n)))
+                      (if (= (vref u n) n) sign (- sign)))))))))
+
+; выражение → список мономов ((коэффициенты…) . (тензор-термы…)); скобки раскрываются
+(define (tn-monos e)
+  (cond ((not (pair? e)) (list (cons (list e) '())))
+        ((tn-decl (car e)) (list (cons '() (list e))))
+        ((equal? (car e) '+) (append-map tn-monos (cdr e)))
+        ((equal? (car e) '-)
+         (if (null? (cddr e))
+             (map (lambda (m) (cons (cons -1 (car m)) (cdr m))) (tn-monos (cadr e)))
+             (append (tn-monos (cadr e))
+                     (append-map (lambda (x) (map (lambda (m) (cons (cons -1 (car m)) (cdr m))) (tn-monos x))) (cddr e)))))
+        ((equal? (car e) '*)
+         (foldl (lambda (acc f)
+                  (let ((fs (tn-monos f)))
+                    (append-map (lambda (m1) (map (lambda (m2) (cons (append (car m1) (car m2)) (append (cdr m1) (cdr m2)))) fs))
+                                acc)))
+                (list (cons '() '()))
+                (cdr e)))
+        (else (list (cons (list e) '())))))
+
+(define (tn-coef cl) (if (null? cl) 1 (simplify (cons '* cl))))
+
+(define (tn-head<? a b) (string<? (to-string (car a)) (to-string (car b))))
+
+; моном → (коэффициент термы) | 0; ошибка при немых индексах
+(define (tn-canon-term m)
+  (let* ((terms (sort (cdr m) tn-head<?))
+         (r (tn-resolve (append-map cdr terms))))
+    (if (not (null? (cadr r)))
+        (error "tensor-canon: немой индекс — канонизация со свёрткой (DG.3.3b) ещё не сделана" (cadr r))
+        #t)
+    (let ((c (tn-canon-mono terms)))
+      (if (equal? c 0)
+          0
+          (list (tn-coef (cons (car c) (car m))) (cadr c))))))
+
+(define (tn-build-term c terms)
+  (cond ((null? terms) c)
+        ((equal? c 1) (if (null? (cdr terms)) (car terms) (cons '* terms)))
+        ((and (pair? c) (equal? (car c) '*)) (cons '* (append (cdr c) terms)))
+        (else (cons '* (cons c terms)))))
+
+; (tensor-canon-sum e): канонизация каждого слагаемого (e раскрывается в сумму мономов) и сбор подобных;
+; коэффициенты — обычные выражения без индексов (simplify); 0, если всё сократилось
+(define (tensor-canon-sum e)
+  (tn-analyze e)
+  (let ((acc (make-hash)) (keys '()))
+    (for-each (lambda (m)
+                (let ((c (tn-canon-term m)))
+                  (if (not (equal? c 0))
+                      (let ((old (hash-ref acc (cadr c) #f)))
+                        (if old
+                            (hash-set! acc (cadr c) (cons (car c) old))
+                            (begin (set! keys (cons (cadr c) keys))
+                                   (hash-set! acc (cadr c) (list (car c)))))))))
+              (tn-monos e))
+    (let* ((items (filter (lambda (p) (not (equal? (cdr p) 0)))
+                          (map (lambda (k) (cons k (simplify (cons '+ (reverse (hash-ref acc k)))))) keys)))
+           (sorted (sort items (lambda (p q) (string<? (to-string (car p)) (to-string (car q))))))
+           (res (map (lambda (p) (tn-build-term (cdr p) (car p))) sorted)))
+      (cond ((null? res) 0)
+            ((null? (cdr res)) (car res))
+            (else (cons '+ res))))))
+
+; (tensor-canon m): канон монома (число·тензоры без немых); сумма — через tensor-canon-sum
+(define (tensor-canon m)
+  (let ((ms (tn-monos m)))
+    (if (not (null? (cdr ms)))
+        (error "tensor-canon: ожидается моном; для суммы — tensor-canon-sum" m)
+        (tensor-canon-sum m))))
 
 ; ---------- мост к компонентам ----------
 

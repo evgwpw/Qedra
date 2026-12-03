@@ -57,6 +57,54 @@ let private stepAlist (e: int64) (b: int64) (m: int64) (w: int64) : LispValue =
     let p (n: string) (v: int64) = LispPair (LispSym n, LispInteger (bigint v))
     LispList [ p "eval" e; p "builtins" b; p "match" m; p "weight" w; p "total" (e + b + m + w) ]
 
+// Шаг STEPS.LIMIT.2: бюджет шагов (Cancel.pushStepLimit) и/или времени; результат (ok v) | (timeout). Устроено как
+// call-with-time-limit: внешняя отмена и более ранний внешний бюджет не гасятся, вложенный бюджет не продлевает внешний.
+let private stepsTotal () : int64 = Debug.stepEval + Debug.stepBuiltin + Debug.stepMatch + Debug.stepWeight
+
+let private limitArg (who: string) (v: LispValue) : float option =
+    match v with
+    | LispBool false -> None
+    | LispInteger n -> Some (float n)
+    | LispFloat f -> Some f
+    | LispRational (n, d) -> Some (float n / float d)
+    | _ -> failwithf "%s: бюджет — число или #f" who
+
+let private runLimited (who: string) (secs: float option) (steps: float option) (thunk: LispValue) : LispValue =
+    Cancel.stepSource <- stepsTotal
+    let prevT = secs |> Option.map Cancel.pushDeadline
+    let prevS = steps |> Option.map (fun n -> Cancel.pushStepLimit (int64 n))
+    let mutable popped = false
+    let stop () =
+        if popped then false
+        else
+            popped <- true
+            let expired =
+                (match prevT with Some p -> Cancel.ownExpired p | None -> false)
+                || (match prevS with Some p -> Cancel.ownStepsExpired p | None -> false)
+            (match prevT with Some p -> Cancel.popDeadline p | None -> ())
+            (match prevS with Some p -> Cancel.popStepLimit p | None -> ())
+            expired
+    try
+        try
+            let v = Objects.applyHook thunk []
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else LispList [ LispSym "ok"; v ]
+        with
+        | :? Cancel.CancelledException ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+        | LispError (_, _, LispList [ LispSym "timeout"; _ ]) ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+    finally
+        if not popped && stop () then Cancel.clear ()
+
 let all : (string * LispValue) list = [
     // (groebner-basis-raw многочлены порядок стратегия предел) — приведённый базис Грёбнера во внутреннем представлении
     // lib\groebner.lisp (F#-версия Бухбергера, Groebner.fs); стратегия — normal | sugar; предел — число редукций S-пар
@@ -97,7 +145,23 @@ let all : (string * LispValue) list = [
         LispInteger (bigint (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.Ticks / 10L)))
     builtin "step-count" (fun _ ->
         stepAlist Debug.stepEval Debug.stepBuiltin Debug.stepMatch Debug.stepWeight)
+    // (call-with-step-limit шаги thunk) → (ok v) | (timeout): бюджет шагов (step-count total) с прерыванием и долгой операции F#
+    // (Грёбнер, факторизация — вес Cancel.workWeight на проверку); (call-with-limits секунды шаги thunk) — оба сразу, любой из них #f.
+    // Умолчаний нет: без вызова этих builtin-ов бюджета шагов нет и поведение прежнее.
+    builtin "call-with-step-limit" (fun args ->
+        match args with
+        | [n; thunk] ->
+            (match limitArg "call-with-step-limit" n with
+             | Some _ as s -> runLimited "call-with-step-limit" None s thunk
+             | None -> LispList [ LispSym "ok"; Objects.applyHook thunk [] ])
+        | _ -> failwith "call-with-step-limit: (call-with-step-limit шаги thunk)")
+    builtin "call-with-limits" (fun args ->
+        match args with
+        | [t; n; thunk] ->
+            runLimited "call-with-limits" (limitArg "call-with-limits" t) (limitArg "call-with-limits" n) thunk
+        | _ -> failwith "call-with-limits: (call-with-limits секунды шаги thunk)")
     builtin "step-count-reset!" (fun _ ->
+        Cancel.rebaseStepLimit (stepsTotal ())
         Debug.stepEval <- 0L
         Debug.stepBuiltin <- 0L
         Debug.stepMatch <- 0L

@@ -833,8 +833,20 @@
       (let ((h (and (symbol? (car e)) (assoc (car e) int-sf-head-alist))))
         (cons (cond (h (cdr h)) ((pair? (car e)) (int-sf-canon (car e))) (else (car e)))
               (map int-sf-canon (cdr e))))))
+; STEPS.LIMIT.2: бюджет Rubi каскада в шагах (детерминированный, не зависит от нагрузки машины). #f (умолчание) — только
+; часы int-rubi-time-limit, как раньше. Число — шагов на вызов Rubi при «обычном» лимите int-rubi-time-limit (для другого лимита
+; пропорционально: вложенный вызов, доказанная неэлементарность), часы становятся потолком от зависаний
+; int-rubi-time-ceiling (#f — в 5 раз больше лимита вызова). Пороги — research/tests/STEPS-LIMIT.md.
+(define int-rubi-step-limit #f)
+(define int-rubi-time-ceiling #f)
+(define (int-rubi-steps-for limit)
+  (and int-rubi-step-limit (* int-rubi-step-limit (/ limit int-rubi-time-limit))))
+(define (int-rubi-within f x limit)
+  (if int-rubi-step-limit
+      (rubi-integrate-within-steps f x (or int-rubi-time-ceiling (* 5 limit)) (int-rubi-steps-for limit))
+      (rubi-integrate-within f x limit)))
 (define (int-rubi-call f x limit)
-  (let ((r (rubi-integrate-within f x limit)))
+  (let ((r (int-rubi-within f x limit)))
     (and r (int-sf-canon (int-sf-prefer-table r f x)))))
 ; ответ Rubi в комплексной записи (%i, e^(±iπ/2)·Γ(0, ±i·u) вместо Ci/Si) — если таблица спецфункций Риша (Ei, li, Si, Ci)
 ; даёт вещественный ответ на ту же задачу и он проходит int-check, берётся он (∫cos 3x/x = Ci(3x), а не сумма Γ(0, ±3ix))

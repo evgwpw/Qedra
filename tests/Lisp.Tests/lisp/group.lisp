@@ -138,6 +138,23 @@
     (assert-equal (bsgs-check A5 (group-bsgs (car S5) 5)) #f)
     (assert-true (bsgs-check A5 (group-bsgs (car A5) 5)))))
 
+(deftest "DG.3.3a: group-bsgs-ordered — база возрастает, порядок тот же, подделка (убран уровень) ловится bsgs-check"
+  (let* ((S5g (list (perm-from-cycles '((1 2))) (perm-from-cycles '((1 2 3 4 5)))))
+         (S5 (list S5g 5))
+         (b (group-bsgs-ordered S5g 5)))
+    (assert-equal (length (car b)) 4)
+    (assert-true (apply < (car b)))
+    (assert-equal (foldl * 1 (map (lambda (lv) (length (nth lv 2))) (cadr b))) 120)
+    (assert-true (bsgs-check S5 b))
+    (assert-equal (bsgs-check S5 (list (butlast (car b)) (butlast (cadr b)))) #f))
+  ; образующие не по порядку точек: база всё равно возрастает (group-bsgs берёт точку первого образующего)
+  (let* ((gens (list (perm-from-cycles '((3 4))) (perm-from-cycles '((1 2))) (perm-from-cycles '((1 3) (2 4)))))
+         (b (group-bsgs-ordered gens 4)))
+    (assert-true (apply < (car b)))
+    (assert-equal (car b) '(1 3))
+    (assert-equal (foldl * 1 (map (lambda (lv) (length (nth lv 2))) (cadr b))) 8))
+  (assert-equal (group-bsgs-ordered '() 3) '(() ())))
+
 (deftest "G1.2: Тодд — Коксетер — бесконечный индекс (образующий вне соотношений) → unknown, не ложный индекс"
   (assert-equal 'unknown (coset-enumerate '(a) '() '() 50))
   (assert-equal 'unknown (coset-enumerate '(a b) '((a a)) '() 50))

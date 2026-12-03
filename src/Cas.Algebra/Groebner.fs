@@ -236,7 +236,7 @@ let reduce (ord: Order) (p0: Poly) (sug0: int) (gs: Elem list) : Poly * int =
     let mutable top = 0
     let mutable tail = 0
     while p.Length > 0 do
-        Cancel.check ()     // подшаг 22.4: прерывание (таймаут) — по проверке на шаг редукции
+        Cancel.checkWork ()     // подшаг 22.4: прерывание (таймаут) — по проверке на шаг редукции
         let m = p.[0].M
         match gs |> List.tryFind (fun g -> mdivides (lm g) m) with
         | Some g ->
@@ -356,7 +356,7 @@ let private buchberger (st: State) (fs: Poly list) : Elem list =
             | _ when n > st.MaxReductions ->
                 failwithf "groebner: превышен предел числа редукций S-многочленов %d" st.MaxReductions
             | _ ->
-                Cancel.check ()
+                Cancel.checkWork ()
                 let (pr, B1) = select st B
                 let sp = spoly ord pr.A.P pr.B.P
                 let (r, sug) = reduce ord sp pr.Sugar G

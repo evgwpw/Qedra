@@ -426,7 +426,7 @@ let private tryCombinations (m: BigInteger) (lifted: ZPoly[]) (degs: int[]) (all
         a |> Array.map (fun c -> if c > half then c - m else c)
     let rec search (start: int) (left: int) (prod: ZPoly) (chosen: int list) : (ZPoly * int list) option =
         if left = 0 then
-            Cancel.check ()     // подшаг 22.4: перебор подмножеств экспоненциален — прерывание по проверке на кандидата
+            Cancel.checkWork ()     // подшаг 22.4: перебор подмножеств экспоненциален — прерывание по проверке на кандидата
             let g = symmetric (mulM m [| lc |] prod)
             let d = g.Length - 1
             // тест Эбботта d−1

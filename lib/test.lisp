@@ -7,7 +7,7 @@
 ; (раскрытие компилируется в области имён вызывающего кода)
 (module test
   (export deftest register-test run-test run-tests assert-equal assert-true assert-error assert-error-fn
-          rubi-warm-up with-rubi-limit with-int-limit))
+          rubi-warm-up with-rubi-limit with-rubi-step-limit with-int-limit))
 
 ; список тестов: ((имя функция) ...), новые — в начале
 (define *tests* '())
@@ -109,6 +109,27 @@
              (thunk))
       (begin (set! rubi::rubi-time-limit old-r)
              (set! integrate::int-rubi-time-limit old-i)))))
+
+; STEPS.LIMIT.2: (with-rubi-step-limit шаги thunk) — как with-rubi-limit, но бюджет Rubi в шагах (детерминированный, не зависит
+; от нагрузки машины): rubi::rubi-step-limit и integrate::int-rubi-step-limit = шаги, часы-потолок — не меньше 5 × прежнего
+; лимита и не меньше 30 с. Для тестов, которым нужна воспроизводимость исхода; значения восстанавливаются.
+(define (with-rubi-step-limit steps thunk)
+  (rubi-warm-up)
+  (let ((old-r rubi::rubi-time-limit)
+        (old-rs rubi::rubi-step-limit)
+        (old-i integrate::int-rubi-time-limit)
+        (old-is integrate::int-rubi-step-limit)
+        (old-c integrate::int-rubi-time-ceiling))
+    (unwind-protect
+      (begin (set! rubi::rubi-time-limit (max 30 (* 5 old-r)))
+             (set! rubi::rubi-step-limit steps)
+             (set! integrate::int-rubi-step-limit steps)
+             (set! integrate::int-rubi-time-ceiling (max 30 (* 5 old-i)))
+             (thunk))
+      (begin (set! rubi::rubi-time-limit old-r)
+             (set! rubi::rubi-step-limit old-rs)
+             (set! integrate::int-rubi-step-limit old-is)
+             (set! integrate::int-rubi-time-ceiling old-c)))))
 
 (define (with-int-limit seconds thunk)
   (math-eval "integrate(x, x)")   ; модули integrate и rubi загружены до чтения их переменных

@@ -12,6 +12,7 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 * `(tensor-simplify e [dim])`: `g^a_b` to `delta`, `g_ab g^bc = delta_a^c`, `delta^a_b T^b` to `T^a`, the trace of `delta` to `dim` if given.
 * `(tensor-symmetry-group name)`: slot group as a `group` object on rank + 2 points; the last two points are a sign pair swapped by a generator with sign minus.
 * `(tensor-slot-sign name perm)`: `1`, `-1`, `zero` (the tensor vanishes) or `#f` for a permutation of slots `perm` (images from 1), meaning `T(x1..xn) = s T(x_perm(1)..x_perm(n))`; `(tensor-slot-equal? t1 t2)`: the same for two terms without dummies.
+* `(tensor-canon m)`: canonical form of a monomial without dummies (Butler-Portugal): factors by head name, each index at the smallest representative under the slot symmetries and swaps of equal factors, the sign goes to the coefficient, `0` if the monomial equals minus itself; `(tensor-canon-sum e)`: canon of every summand (brackets expanded) and collection of like terms. Index order: by name, then `up` before `down`. A dummy index is an error for now.
 * `(tensor-components e g coords)`: components of `e` for the metric matrix `g` (curvature convention of `curvature`): a tensor over the free indices or a scalar; dummies are summed.
 
 ## Examples
@@ -26,6 +27,12 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 (tensor-slot-sign 'R '(2 1 3 4))
 ;=> -1
 
+(tensor-canon '(R (down b) (down a) (down c) (down d)))
+;=> (* -1 (R (down a) (down b) (down c) (down d)))
+
+(tensor-canon-sum '(- (R (down a) (down b) (down c) (down d)) (R (down c) (down d) (down a) (down b))))
+;=> 0
+
 (tensor-components '(Rs) '((1 0) (0 (^ (sin th) 2))) '(th ph))
 ;=> 2
 ```
@@ -33,6 +40,6 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 ## Pitfalls
 
 * Slots are numbered from 1; indices of `tensor-components` results are 0-based like `tref`. The Riemann tensor is stored as `R^a_{bcd}` (`R_{abcd} = g_{ae} R^e_{bcd}`), sphere has `Rs > 0`.
-* Only permutation symmetries are encoded: the cyclic Bianchi identity of `R` and ε-g relations are not (canonical form of a whole expression is a later step).
+* Only permutation symmetries are encoded: the cyclic Bianchi identity of `R` and ε-g relations are not (`tensor-canon` ignores them; dummies are the next step).
 * Nested sums inside a product are accepted by the checker and by `tensor-components`, but `tensor-rename-dummies` asks to expand them first.
 * The input language does not expose these names yet.
