@@ -123,6 +123,11 @@
 ; ---------- (Г) Эрмит: y″ − 2xy′ + 2ny = 0 ----------
 
 (define (sfo-hermite-poly n x)
+  (if (<= n 60)
+      (hermite-h n x)       ; LL.2a: тот же многочлен по рекуррентности (specfun)
+      (sfo-hermite-poly-big n x)))
+
+(define (sfo-hermite-poly-big n x)
   (if (= n 0)
       1
       (let loop ((k 1) (prev 1) (cur (simplify (list '* 2 x))))

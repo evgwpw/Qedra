@@ -50,6 +50,7 @@ rat-integrate rat-integrate-log root-sum
 algo-count algo-stats-register algorithm-register call-with-step capture-conditions capture-step-log clock-us
 conditions-clear li2-complex modbasis-add! modbasis-new modbasis-rank modbasis-solve rational-bits
 record-condition step-log-enabled? steps-text steps-translate
+call-with-limits call-with-step-count call-with-step-limit cpu-us step-count step-count-reset!
 
 [prelude — списки; lisp-only] механика Lisp: в языке это оператор, синтаксис или значение другого типа
 append-map member? vector-map vector-map2
@@ -103,7 +104,7 @@ pythagorean-hypotenuse pythagorean-leg sqrt-cf-period three-squares two-squares
 
 [ode — обыкновенные дифференциальные уравнения (шаги ODE.0–ODE.3); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 ode-check-detail pde-class-ref pde-field pde-solution pde-solutions pde-status pde-term pde-subst pde-diff-form pdsolve-check-detail
-pde-separate pde-characteristics pde-dalembert sturm-liouville-orthogonality eigen-root-eval bessel-zero-num bessel-eigen bessel-eigen-check legendre-eigen legendre-eigen-check
+pde-separate pde-characteristics pde-dalembert pde-transform sturm-liouville-orthogonality eigen-root-eval bessel-zero-num bessel-eigen bessel-eigen-check legendre-eigen legendre-eigen-check
 dsolve-check dsolve-conditions-check dsolve-series dsolve-system dsolve-system-check kovacic-check ode->system
 ode-autonomous ode-autonomous? ode-const-coeff? ode-drop-y ode-linear? ode-numeric-check ode-numeric-field
 ode-numeric-points ode-numeric-reason ode-numeric-rhs-fn ode-numeric-status ode-order ode-series-check
@@ -150,6 +151,9 @@ curve-binormal curve-normal curve-tangent frenet-frame
 
 [curvature — метрика и кривизна (шаг TEN); internal] служебная печать/нормализация внутри модуля
 curvature-normalize
+
+[tensorabs — абстрактные тензорные выражения (шаг DG.3a); internal] абстрактные тензорные выражения: во входный язык пока не выводятся (DG.3), компоненты даёт riemann/ricci/einstein
+tensor-canon tensor-canon-sum tensor-check-expr tensor-components tensor-declare tensor-declare-eps tensor-dummies tensor-free-indices tensor-lower tensor-raise tensor-rename-dummies tensor-simplify tensor-slot-equal? tensor-slot-sign tensor-symmetry-group tensor-valid?
 
 [homology — гомологии симплициальных комплексов и нормальная форма Смита (шаг HOM); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 complex-from-simplices
@@ -237,7 +241,7 @@ radical-integral-basis risch-nonelementary? ser-bad? ser-compute ser-cs ser-lg s
 ser-var ser-with-logx series->expr series-coeff series-order series? solve-check
 
 [rubi — интегрирование по правилам Rubi (пилот RUBI.1); internal] внутренний механизм движка; пользователю служит уже доступное имя языка
-rubi-integrate rubi-integrate-within rubi-trace-run
+rubi-integrate rubi-integrate-within rubi-integrate-within-steps rubi-trace-run
 
 [gruntz — пределы по Грунцу (шаги 21j.1, 21j.2); internal] внутренний механизм движка; пользователю служит уже доступное имя языка
 gruntz-*
@@ -269,12 +273,13 @@ step-title steps-call with-step
 
 [test — Lisp-тесты; lisp-only] каркас Lisp-тестов; в языке примеры проверяет DocExamples
 assert-equal assert-error assert-error-fn assert-true register-test run-test run-tests
+rubi-warm-up with-rubi-limit with-rubi-step-limit with-int-limit
 
 [mathlang — входной язык; lisp-only] механика Lisp: в языке это оператор, синтаксис или значение другого типа
 load-math math-eval math-eval-tree math-reset
 
 [G1: перестановочные группы (Шрайер — Симс); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
-all-fix? all-member? bsgs-check coset-enumerate coset-table-check cube-move group-bsgs group-cosets
+all-fix? all-member? bsgs-check coset-enumerate coset-table-check cube-move group-bsgs group-bsgs-ordered group-cosets
 group-index group-member? group-orbit group-stabilizer-gens group-subgroup? perm->cycles perm-from-cycles
 perm-id perm-identity? perm-inv perm-mul perm-order perm-sign
 
@@ -305,7 +310,7 @@ var-solution var-status var-transversality variational-solve
 [SFn.1: Γ, B, ψ, гипергеометрические функции; missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 airy-ai airy-ai-prime airy-bi airy-bi-prime appell-f1 appell-f1-num bessel-i bessel-j bessel-k bessel-y
 hyper-diff hyper-eval hyper-reduce hyper-series hyper-term hypergeometric-2f1 hypergeometric-2f1-num
-lambert-w-num legendre-p legendre-q pl-diff pl-resolve polylog-evalf polylog-num polylog2-cx sf-beta
+kummer-equation-check lambert-w-num legendre-q orth-equation-check orth-integral orth-norm-check orth-orthogonal-check orth-recurrence-check pl-diff pl-resolve polylog-evalf polylog-num polylog2-cx sf-beta
 sf-digamma sf-gamma specfun-check specfun-check-numeric specfun-duplication specfun-duplication-collapse
 specfun-simplify
 

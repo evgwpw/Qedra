@@ -43,7 +43,9 @@
                 ((and (member? h '(Ei exp_integral_ei)) (= (length args) 1) (contains-sym? u '%i))
                  (list '* -1 (list 'gamma 0 (list '* -1 u))))
                 ((equal? h 'asinh) (list 'log (list '+ u (list '^ (list '+ (list '^ u 2) 1) 1/2))))
-                ((equal? h 'atanh) (list '* 1/2 (list 'log (list '* (list '+ 1 u) (list '^ (list '+ 1 (list '* -1 u)) -1)))))
+                ; EVALNUM.NEGZERO: ½[ln(1+u) − ln(1−u)], а не ½ln((1+u)/(1−u)): при |u| > 1 (разрез) знак мнимой части
+                ; тот же, что у eval-num atanh и у e^atanh u = √(1+u)/√(1−u) (правила интегрирования); у log дроби он другой
+                ((equal? h 'atanh) (list '* 1/2 (list '+ (list 'log (list '+ 1 u)) (list '* -1 (list 'log (list '+ 1 (list '* -1 u)))))))
                 (else (cons h args)))))
       e))
 
@@ -752,7 +754,33 @@
 ; (int-check F e x) → #t, если d/dx F = e: точно (simplify, together) либо численно
 (define (int-check F e0 x)
   (let ((how (int-check-how F e0 x)))
-    (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric))))
+    (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric)
+        (int-check-const-params F e0 x))))
+
+; INT.CHECK.CONST (2026-12-01): верный ответ с огромной константой без x (hebisch/558: e^(2·e¹⁰) ≈ e^44052) отвергался — в точках
+; проверки значения переполняются, а упроститель не сводит exp(−2(x+e²)+2e¹⁰) и exp(−2x−2e²+2e¹⁰). Запасной путь: если подынтегральное
+; в точке не вычисляется, самые внутренние константы-атомы без x (exp(10), log(3), …: голова-функция с числовыми аргументами) заменяются
+; параметрами (одна и та же константа — один параметр) и тождество проверяется снова. Принять неверное так нельзя: тождество, верное при
+; любом значении параметра, верно и при конкретном; ошибиться можно только в сторону отказа (связи констант вроде e²·e⁻² теряются).
+(define int-const-heads '(+ * ^ / -))
+(define (int-const-atoms e x)
+  (cond ((not (op-expr? e)) '())
+        ((and (not (member? (car e) int-const-heads)) (not (contains-sym? e x))
+              (pair? (cdr e)) (not (any? (lambda (a) (not (number? a))) (cdr e))))
+         (list e))
+        (else (int-dedupe (append-map (lambda (a) (int-const-atoms a x)) (cdr e))))))
+(define (int-overflow-at? e x)
+  (let ((v (try (eval-num (subst (list (list x 3/7)) e)) (lambda (err) #f))))
+    (not (and (number? v) (< (abs v) 1e300)))))
+(define (int-check-const-params F e0 x)
+  (let ((atoms (int-dedupe (append (int-const-atoms F x) (int-const-atoms e0 x)))))
+    (and (pair? atoms) (int-overflow-at? e0 x)
+         (let loop ((as atoms) (i 1) (F1 F) (e1 e0))
+           (if (null? as)
+               (let ((how (int-check-how F1 e1 x)))
+                 (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric)))
+               (let ((k (string->symbol (string-append "int-ck-" (number->string i)))))
+                 (loop (cdr as) (+ i 1) (replace-expr F1 (car as) k) (replace-expr e1 (car as) k))))))))
 
 ; ---------- проверка ответа движка Rubi (шаг RUBI.SPEED.3) ----------
 

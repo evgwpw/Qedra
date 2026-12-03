@@ -45,6 +45,40 @@ let pushDeadline (seconds: float) : int64 * string * int64 =
         deadlineTicks <- own
     (prev, prevReason, own)
 
+// Бюджет шагов (STEPS.LIMIT.2): второй «дедлайн» — граница на счётчике шагов. Источник счётчика (Debug.step*, живёт в
+// Lisp.Core) подставляет Lisp.Core через stepSource; workSteps — вес проверок F#-алгебры (Cancel.checkWork), чтобы долгая
+// операция без вызовов Lisp тоже расходовала бюджет. stepLimit = Int64.MaxValue — бюджета нет. Проверяется там же, где
+// дедлайн, — раз в 64 проверки (шаги растут быстро, задержка ≈ десятки вызовов). Вложенный бюджет не продлевает внешний.
+let mutable stepSource : unit -> int64 = fun () -> 0L
+let mutable workSteps : int64 = 0L
+let mutable stepLimit : int64 = System.Int64.MaxValue
+let mutable stepLimitReason : string = ""
+
+// Вес одной проверки в F#-алгебре (Грёбнер: шаг редукции; факторизация: кандидат/подстановка)
+let workWeight : int64 = 1000L
+
+let stepsNow () : int64 = stepSource () + workSteps
+
+// Поставить бюджет на n шагов от текущего счёта. Возвращает (прежняя граница, прежняя причина, своя граница)
+let pushStepLimit (n: int64) : int64 * string * int64 =
+    let prev = stepLimit
+    let prevReason = stepLimitReason
+    let own = stepsNow () + max 0L n
+    if own < prev then
+        stepLimit <- own
+        stepLimitReason <- sprintf "бюджет шагов %d" n
+    (prev, prevReason, own)
+
+let popStepLimit (prev: int64, prevReason: string, _own: int64) : unit =
+    stepLimit <- prev
+    stepLimitReason <- (if prev = System.Int64.MaxValue then "" else prevReason)
+
+let ownStepsExpired (_prev: int64, _prevReason: string, own: int64) : bool = stepsNow () >= own
+
+// step-count-reset! обнуляет счётчик: сдвинуть границу, чтобы бюджет остался прежним
+let rebaseStepLimit (removed: int64) : unit =
+    if stepLimit <> System.Int64.MaxValue then stepLimit <- stepLimit - removed
+
 let popDeadline (prev: int64, prevReason: string, _own: int64) : unit =
     deadlineTicks <- prev
     deadlineReason <- (if prev = 0L then "" else prevReason)
@@ -72,15 +106,24 @@ let throwCancelled () : unit = raise (CancelledException reason)
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let checkDeadline () : unit =
     tickCounter <- tickCounter + 1
-    if tickCounter &&& 63 = 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= deadlineTicks then
-        request deadlineReason
-        throwCancelled ()
+    if tickCounter &&& 63 = 0 then
+        if deadlineTicks <> 0L && System.Diagnostics.Stopwatch.GetTimestamp() >= deadlineTicks then
+            request deadlineReason
+            throwCancelled ()
+        if stepLimit <> System.Int64.MaxValue && stepsNow () >= stepLimit then
+            request stepLimitReason
+            throwCancelled ()
 
 // Проверка: флаг поднят или истёк бюджет — CancelledException. Дедлайн смотрим не на каждом вызове
 // (Stopwatch.GetTimestamp ≈ 20 нс), а раз в 64 проверки — задержка реакции остаётся микроскопической.
 let inline check () : unit =
     if requested then throwCancelled ()
-    elif deadlineTicks <> 0L then checkDeadline ()
+    elif deadlineTicks <> 0L || stepLimit <> System.Int64.MaxValue then checkDeadline ()
+
+// Проверка из F#-алгебры: то же + вес работы в счёт бюджета шагов (учитывается только при активном бюджете шагов)
+let inline checkWork () : unit =
+    if stepLimit <> System.Int64.MaxValue then workSteps <- workSteps + workWeight
+    check ()
 
 // Выполнить f с временно опущенным флагом (очистка после прерывания: unwind-protect, конец перехвата print);
 // флаг, поднятый до входа, восстанавливается. Бюджет на время очистки тоже снимается — иначе очистка
@@ -89,8 +132,11 @@ let suspended (f: unit -> 'a) : 'a =
     let was = requested
     let wasDeadline = deadlineTicks
     if was then requested <- false
+    let wasSteps = stepLimit
     deadlineTicks <- 0L
+    stepLimit <- System.Int64.MaxValue
     try f ()
     finally
         deadlineTicks <- wasDeadline
+        stepLimit <- wasSteps
         if was then requested <- true

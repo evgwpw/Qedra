@@ -366,7 +366,7 @@
   (let ((r (with-step ('rubi "Правила Rubi (вложенный интеграл с двумя радикалами)" (int-form e x)
                        :comment "остаток после «по частям»: интеграл с √P₁ и √P₂ без подстановки — таблица Rubi, ответ проверен дифференцированием"
                        :after (lambda (v) (if v (int-p v) "")))
-             (int-guard-raw (lambda () (rubi-integrate-within e x int-rubi-nested-time-limit))))))
+             (int-guard-raw (lambda () (int-rubi-within e x int-rubi-nested-time-limit))))))
     (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r)))
 
 (define (int-F-numeric-ok? F f x)

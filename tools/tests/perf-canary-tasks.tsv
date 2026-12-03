@@ -1,0 +1,28 @@
+name	group	input	pilot_r168_ms	pilot_r171_ms	pilot_r171_verdict
+heur: exp(acot x)/(a x^2+a)^3	test-det	exp(acot(x))/(a*x**2+a)**3			
+int-guard/1: hebisch/9688	test-det	(((-16*x*log(2)+8*x^2)*exp(x)+4*(8*x^3-8*x^2)*log(2)^2+2*(-16*x^4+16*x^3)*log(2)+8*x^5-8*x^4)*log((exp(x)+2*(-x^2+x)*log(2)+x^3-x^2)/(2*log(2)-x))+(2*(20*x^2+8*x)*log(2)-20*x^3-12*x^2)*exp(x)+4*(-24*x^4+24*x^3+4*x^2)*log(2)^2+2*(48*x^5-48*x^4-8*x^3)*log(2)-24*x^6+24*x^5+4*x^4)/((10*log(2)-5*x)*exp(x)+4*(-5*x^2+5*x)*log(2)^2+2*(10*x^3-10*x^2)*log(2)-5*x^4+5*x^3)	4321	3988	OK
+integrate: blake/784	test-det	(2*x^3+1)*(x^6-1)^(1/2)/x^4			
+mixed: e^x/((e^x-2)sqrt(e^3x+1))	test-det	exp(x)/((exp(x)-2)*sqrt(exp(3*x)+1))			
+mixed: 1/(e^x sqrt(e^3x+1))	test-det	1/(exp(x)*sqrt(exp(3*x)+1))			
+mixed: e^{x+1}	test-det	1/(exp(x+1)*sqrt(exp(3*x)+1))			
+rubi-ch4/3: sin^2/(a+b sin^2)	test-det	sin(x)^2/(a + b*sin(x)^2)			
+rubi-ch4/8: sqrt((a+bx)/(c+dx))	test-det	sqrt((a+b*x)/(c+d*x))			
+rubi-ch567/7: 1/sqrt(a+b asin(cx))	test-det	1/sqrt(a + b*asin(c*x))			
+sf-real/3b: sinh(a+bx)/(c+dx)	test-det	sinh(a + b*x)/(c + d*x)			
+sf2/7: sinh^2(a+bx)/(c+dx)^2	test-det	sinh(a + b*x)**2/(c + d*x)**2			
+independent/bronstein_problems/3	independent	x/sqrt(1 - x^3)	2614	2410	OK
+hebisch/343	hebisch	(-6*log(x)-3*x-6)/x^2/log(x)^2	2813	2607	OK
+blake/186	blake	(x^8-1)/x^4/(x^6-x^2)^(1/4)	2240	2198	OK
+mit_bee/288	mit_bee	(x+exp(1)+1)*x^exp(1)*exp(x)	1832	2650	OK
+rubi/t_1_1_1_3/498	rubi	x^(7/2)*(A + B*x)/sqrt(a + b*x)	3597	3558	OK
+rubi/t_2_3/631	rubi	(b + 2*c*x)*exp(a + b*x + c*x^2)/(a + b*x + c*x^2)^(3/2)	4346	3950	OK
+rubi/t_3_1_4/81	rubi	x^2*(a + b*log(c*x^n))^2*(d + e1*x)^2	3140	2599	OK
+rubi/t_4_1_10/71	rubi	(c + d*x)^m*sin(a + b*x)^3	3384	3374	OK
+rubi/t_5_1_4/2	rubi	x^2*(a + b*asin(c*x))*(d + e1*x^2)	3534	3531	OK
+rubi/t_6_1_7/36	rubi	csch(c + d*x)^4/(a + b*sinh(c + d*x)^2)	5047	4347	OK
+rubi/t_7_1_4/45	rubi	(a + b*asinh(c*x))/(d + e1*x^2)^(7/2)	2485	1973	OK
+rubi/t_8_9/60	rubi	x^3*lambert_w(a*x)	3457	3485	OK
+rubi/t_4_2_2_1/580	lost-r171	cos(c + d*x)^(5/2)/(a + b*cos(c + d*x))^2	4516	5798	UNKNOWN
+rubi/t_4_2_4_2/875	lost-r171	(B*cos(c + d*x) + C*cos(c + d*x)^2)*cos(c + d*x)^(3/2)/(a + b*cos(c + d*x))	4808	6131	UNKNOWN
+rubi/t_4_2_3_1/534	lost-r171	(A + B*cos(c + d*x))*sec(c + d*x)^(7/2)/(a*cos(c + d*x) + a)^(5/2)	4920	6698	UNKNOWN
+rubi/t_4_5_1_2/707	lost-r171	sec(c + d*x)^3/(a + b*sec(c + d*x))^(5/3)	5401	5849	UNKNOWN

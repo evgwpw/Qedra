@@ -37,7 +37,8 @@
 
 (deftest "sf-real/3b: ∫sinh(a+bx)/(c+dx) — Γ(0, ±…) с мнимыми коэффициентами → Ei с вещественными, e → exp"
   (let* ((f '(/ (sinh (+ a (* b x))) (+ c (* d x))))
-         (F (integrate f 'x))
+         ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+         (F (with-int-limit 120 (lambda () (integrate f 'x))))
          (pts '((a 17/10) (b 23/10) (c 19/10) (d 31/10))))
     (assert-true (int-check F f 'x))
     (assert-true (not (contains-sym? F 'gamma)))

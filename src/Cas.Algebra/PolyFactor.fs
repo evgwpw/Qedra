@@ -351,7 +351,7 @@ let rec private tryMultiFactor (a: MPoly) : MPoly list option =
         // нужен при большом r; для малого r повторные точки только подтверждают то же число множителей)
         let enough () = cands.Count >= 10 || (cands.Count >= 4 && (cands |> Seq.map (fun c -> c.Us.Length) |> Seq.min) <= 3)
         while attempts < 150 && not (enough ()) && not stop do
-            Cancel.check ()     // подшаг 22.4: прерывание по проверке на попытку подстановки
+            Cancel.checkWork ()     // подшаг 22.4: прерывание по проверке на попытку подстановки
             let alphas : int[] =
                 if attempts = 0 then Array.zeroCreate ys.Length
                 else

@@ -246,6 +246,20 @@ let private table : (string * Entry) list =
       "simplify:rule:polylog-2-half", e (t "Li₂(1/2) = π²/12 − log²2/2" "Li₂(1/2) = π²/12 − log²2/2") ruleComment
       "simplify:rule:polylog-deriv", e (t "Производная полилогарифма: Li_s′ = Li_{s−1}/x" "Derivative of the polylogarithm: Li_s′ = Li_{s−1}/x") ruleComment
       "simplify:rule:polylog-deriv-one", e (t "Производная Li₁: 1/(1−x)" "Derivative of Li₁: 1/(1−x)") ruleComment
+      "simplify:rule:hermite-deriv", e (t "Производная Эрмита: H_n′ = 2n·H_{n−1}" "Derivative of the Hermite polynomial: H_n′ = 2n·H_{n−1}") ruleComment
+      "simplify:rule:hermite-deriv-var", e (t "Производная Эрмита: H_n′ = 2n·H_{n−1}" "Derivative of the Hermite polynomial: H_n′ = 2n·H_{n−1}") ruleComment
+      "simplify:rule:laguerre-deriv", e (t "Производная Лагерра: (L_n^α)′ = −L_{n−1}^{α+1}" "Derivative of the Laguerre polynomial: (L_n^α)′ = −L_{n−1}^{α+1}") ruleComment
+      "simplify:rule:laguerre-deriv-var", e (t "Производная Лагерра: (L_n^α)′ = −L_{n−1}^{α+1}" "Derivative of the Laguerre polynomial: (L_n^α)′ = −L_{n−1}^{α+1}") ruleComment
+      "simplify:rule:legendre-assoc-deriv", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
+      "simplify:rule:legendre-assoc-deriv-var", e (t "Производная присоединённой функции Лежандра: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m" "Derivative of the associated Legendre function: (1−x²)P_l^m′ = (l+m)P_{l−1}^m − l·x·P_l^m") ruleComment
+      "simplify:rule:kummer-m-deriv", e (t "Производная M Куммера: M′(a,b,z) = (a/b)·M(a+1,b+1,z)" "Derivative of Kummer's M: M′(a,b,z) = (a/b)·M(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-m-deriv-var", e (t "Производная M Куммера: M′(a,b,z) = (a/b)·M(a+1,b+1,z)" "Derivative of Kummer's M: M′(a,b,z) = (a/b)·M(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-u-deriv", e (t "Производная U Трикоми: U′(a,b,z) = −a·U(a+1,b+1,z)" "Derivative of Tricomi's U: U′(a,b,z) = −a·U(a+1,b+1,z)") ruleComment
+      "simplify:rule:kummer-u-deriv-var", e (t "Производная U Трикоми: U′(a,b,z) = −a·U(a+1,b+1,z)" "Derivative of Tricomi's U: U′(a,b,z) = −a·U(a+1,b+1,z)") ruleComment
+      "simplify:rule:whittaker-m-deriv", e (t "Производная Уиттекера M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}" "Derivative of Whittaker's M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-m-deriv-var", e (t "Производная Уиттекера M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}" "Derivative of Whittaker's M: M_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·M_{κ,μ} + (1/2+μ−κ)/(1+2μ)·z^{−1/2}·M_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-w-deriv", e (t "Производная Уиттекера W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}" "Derivative of Whittaker's W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}") ruleComment
+      "simplify:rule:whittaker-w-deriv-var", e (t "Производная Уиттекера W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}" "Derivative of Whittaker's W: W_{κ,μ}′ = (−1/2 + (μ+1/2)/z)·W_{κ,μ} − (1/2+μ−κ)·z^{−1/2}·W_{κ−1/2,μ+1/2}") ruleComment
       "simplify:rule:lambert-zero", e (t "W(0) = 0" "W(0) = 0") ruleComment
       "simplify:rule:lambert-e", e (t "W(e) = 1" "W(e) = 1") ruleComment
       "simplify:rule:lambert-minus-inverse-e", e (t "W(−1/e) = −1" "W(−1/e) = −1") ruleComment
@@ -1005,6 +1019,30 @@ let private table : (string * Entry) list =
                            "; reflection at the boundary x = 0: even extension"
                            "; неоднородность: интеграл Дюамеля по треугольнику зависимости",
                            "; source term: Duhamel integral over the triangle of dependence" ]
+
+      // --- PDE.4: преобразования Лапласа и Фурье на бесконечных областях ---
+      "pde-transform", e (t "Интегральное преобразование" "Integral transform")
+                         [ "Лаплас по t: k·U″ − sU = −u₀; ограниченное при x → ∞ решение U = u₀/s + C(s)·e^{−x√(s/k)}, C — из краевого условия; обратное преобразование — по таблице (e^{−a√s}/s ↔ erfc(a/(2√t)))",
+                           "Laplace in t: k·U″ − sU = −u₀; the solution bounded as x → ∞ is U = u₀/s + C(s)·e^{−x√(s/k)}, C from the boundary condition; inverse transform from the table (e^{−a√s}/s ↔ erfc(a/(2√t)))"
+                           "Фурье по x: Û_t = −k w² Û, Û = F(w)·e^{−k w² t}; обратное преобразование — свёртка с ядром теплопроводности G = e^{−(x−s)²/(4kt)}/√(4πkt)",
+                           "Fourier in x: Û_t = −k w² Û, Û = F(w)·e^{−k w² t}; the inverse transform is the convolution with the heat kernel G = e^{−(x−s)²/(4kt)}/√(4πkt)"
+                           "Лаплас по t: U″ = (s²/c²)U, U = G(s)·e^{−xs/c}; запаздывание: u = g(t − x/c)·θ(t − x/c) (волна бежит от границы x = 0)",
+                           "Laplace in t: U″ = (s²/c²)U, U = G(s)·e^{−xs/c}; delay theorem: u = g(t − x/c)·θ(t − x/c) (the wave runs from the boundary x = 0)"
+                           "Фурье по x: Û_yy = w² Û, ограниченное решение Û = F(w)·e^{−|w|y}; обратное преобразование — свёртка с ядром Пуассона P = y/(π((x−s)²+y²))",
+                           "Fourier in x: Û_yy = w² Û, bounded solution Û = F(w)·e^{−|w|y}; the inverse transform is the convolution with the Poisson kernel P = y/(π((x−s)²+y²))" ]
+
+      // --- PDE.6: круг, шар, цилиндр ---
+      "pde-curvilinear", e (t "Разделение переменных в криволинейных координатах" "Separation of variables in curvilinear coordinates")
+                           [ "Круг: u = R(r)Φ(φ), Φ = cos nφ, sin nφ; r²R″ + rR′ − n²R = 0, R = rⁿ (внутри) или r⁻ⁿ (вне); коэффициенты — по данным на окружности",
+                             "Disc: u = R(r)Φ(φ), Φ = cos nφ, sin nφ; r²R″ + rR′ − n²R = 0, R = rⁿ (inside) or r⁻ⁿ (outside); the coefficients come from the data on the circle"
+                             "Круг, общие данные: ряд Σ rⁿ(aₙ cos nφ + bₙ sin nφ) сворачивается в интеграл Пуассона u = (1/2π)∫ f(s)(R² − r²)/(R² − 2rR cos(φ − s) + r²) ds",
+                             "Disc, general data: the series Σ rⁿ(aₙ cos nφ + bₙ sin nφ) sums to the Poisson integral u = (1/2π)∫ f(s)(R² − r²)/(R² − 2rR cos(φ − s) + r²) ds"
+                             "Шар: u = R(r)Y(θ,φ), Y — Лежандр P_l(cos θ) или Y_l^m; r²R″ + 2rR′ − l(l+1)R = 0, R = r^l (внутри) или r^{−l−1} (вне); на бесконечности u → F",
+                             "Ball: u = R(r)Y(θ,φ), Y is a Legendre P_l(cos θ) or Y_l^m; r²R″ + 2rR′ − l(l+1)R = 0, R = r^l (inside) or r^{−l−1} (outside); u → F at infinity"
+                             "Тепло в круге: u = R(r)T(t), R″ + R′/r + λR = 0 с R(R₀) = 0 и ограниченностью: R = J₀(jₙ r/R₀), jₙ — нули J₀; T = e^{−k jₙ² t/R₀²}; коэффициенты — проекции начальных данных с весом r",
+                             "Heat in a disc: u = R(r)T(t), R″ + R′/r + λR = 0 with R(R₀) = 0 and boundedness: R = J₀(jₙ r/R₀), jₙ the zeros of J₀; T = e^{−k jₙ² t/R₀²}; the coefficients are projections of the initial data with weight r"
+                             "Цилиндр: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); коэффициенты — проекции данных на торцах с весом r",
+                             "Cylinder: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); the coefficients are projections of the end-face data with weight r" ]
 
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []

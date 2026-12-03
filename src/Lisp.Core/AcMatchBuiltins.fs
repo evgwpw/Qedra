@@ -72,6 +72,7 @@ let private nodeOf (ip: LispValue) : MNode =
 // --- ядро ---
 let inline private tick (c: Ctx) : bool =
     c.Count <- c.Count + 1L
+    Debug.stepMatch <- Debug.stepMatch + 1L     // STEPS.COUNT.1: общий счётчик тиков сопоставителя
     if float c.Count > c.Limit then c.Exceeded <- true
     not c.Exceeded
 
@@ -122,15 +123,14 @@ let rec private mt (c: Ctx) (ip: MNode) (e: LispValue) (binds: (string * LispVal
         | NK x -> if structEqual x e then k binds else fls
         | NV (n, _) -> bind n e binds k
         | NN (head, args) ->
-            let direct =
-                match e with
-                | LispList (h :: t) when structEqual h head ->
-                    if args.Length = t.Length then mtSeq c args 0 t binds k else fls
-                | _ -> fls
-            if isTruthy direct || c.Exceeded then direct
-            else
-                let r2 = mtRecipPow c head args e binds k
-                if isTruthy r2 || c.Exceeded then r2 else mtDegOne c head args e binds k
+            match e with
+            | LispList (h :: t) when structEqual h head ->
+                let r = if args.Length = t.Length then mtSeq c args 0 t binds k else fls
+                if isTruthy r || c.Exceeded then r
+                else
+                    let r2 = mtRecipPow c head args e binds k
+                    if isTruthy r2 || c.Exceeded then r2 else mtDegOne c head args e binds k
+            | _ -> mtDegOne c head args e binds k
         | NA (op, fixedItems, seg, grp) -> mtAc c op fixedItems seg grp e binds k
         | NBad -> fls
 
@@ -147,12 +147,10 @@ and private mtDegOne (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue) b
     else fls
 
 // RUBI.TRIG.4: образец (^ (^ B -1) E) и (^ (* ?d. (^ B -1)) E) — запись `Csc[u]^n_` в форме ядра (csc u = sin(u)^-1) —
-// сопоставляется со степенью (^ T m): B с T, E с -m (?d. — с 1). Запасной путь, после обычного разбора; см. lib/match.lisp ac-recip-pow.
-// RUBI.FF.7: выражение может быть и НЕ степенью — голое T это T^1, E = -1 (у исходника `(d*Csc[u])^n` при n = -1
-// есть d*Sin[u]; так приходят подзадачи (a+b/sin)^p*sin^k правил 4.5.1.2/4.5.7). Точность тождественна: (1/B)^(-1) = B.
+// сопоставляется со степенью (^ T m): B с T, E с -m (?d. — с 1). Запасной путь, после обычного разбора; см. lib/match.lisp ac-recip-pow
 and private mtRecipPow (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue) binds (k: K) : LispValue =
-    match head, args with
-    | LispSym "^", [| baseN; expN |] ->
+    match head, args, e with
+    | LispSym "^", [| baseN; expN |], LispList [ LispSym "^"; t; m ] ->
         let isM1 (n: MNode) = (match n with NK (LispInteger v) when v = -1I -> true | _ -> false)
         let rb =
             match baseN with
@@ -163,40 +161,15 @@ and private mtRecipPow (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue)
         match rb with
         | None -> fls
         | Some (b, d) ->
-            // RUBI.FF.7: сведение с НЕ-степенью — только для тригонометрических оснований (sin/cos/tan,
-            // обратные к csc/sec/cot) И только когда само выражение — тригонометрический узел (sin/cos/tan).
-            // Произведения и суммы не трогаем: RUBI.FF.9 — на них вырождение открывало правила 4.5.x и путь
-            // уходил в перебор (t_4_2_2_1/580 перестала браться за 20 с). См. lib/match.lisp ac-recip-trig-base?.
-            let rec isTrigBase (n: MNode) =
-                match n with
-                | NN (LispSym ("sin" | "cos" | "tan"), _) -> true
-                | NA (_, items, _, _) -> List.exists isTrigBase items
-                | _ -> false
-            let isTrigExpr =
-                match e with
-                | LispList (LispSym ("sin" | "cos" | "tan") :: _) -> true
-                | _ -> false
-            let isPow =
-                match e with
-                | LispList [ LispSym "^"; _; _ ] -> true
-                | _ -> false
-            let t, m =
-                if isPow then
-                    match e with
-                    | LispList [ LispSym "^"; t; m ] -> t, m
-                    | _ -> e, LispInteger 1I
-                else e, LispInteger 1I
-            if (not isPow) && not (isTrigBase b && isTrigExpr) then fls
-            else
-                let neg =
-                    if isNumber m then sub (LispInteger 0I) m
-                    else
-                        match m with
-                        | LispList [ LispSym "*"; LispInteger v; q ] when v = -1I -> q
-                        | _ -> LispList [ LispSym "*"; LispInteger -1I; m ]
-                mt c b t binds (fun b1 ->
-                    let withD (k2: K) = if isNull d then k2 b1 else bind d (LispInteger 1I) b1 k2
-                    withD (fun b2 -> mt c expN neg b2 k))
+            let neg =
+                if isNumber m then sub (LispInteger 0I) m
+                else
+                    match m with
+                    | LispList [ LispSym "*"; LispInteger v; q ] when v = -1I -> q
+                    | _ -> LispList [ LispSym "*"; LispInteger -1I; m ]
+            mt c b t binds (fun b1 ->
+                let withD (k2: K) = if isNull d then k2 b1 else bind d (LispInteger 1I) b1 k2
+                withD (fun b2 -> mt c expN neg b2 k))
     | _ -> fls
 
 and private mtSeq (c: Ctx) (args: MNode[]) (i: int) (es: LispValue list) binds (k: K) : LispValue =

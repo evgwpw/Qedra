@@ -63,8 +63,10 @@
   (hv-solved "exp(3*atanh(x))"))
 
 (deftest "heur: ход 2 — e^(acot x)/(ax²+a)³ (№ 17), подстановка x = cot t, ответ в x"
-  (let ((F (hv-solved "exp(acot(x))/(a*x**2+a)**3")))
-    (assert-true (contains-sym? F 'acot))))
+  (with-int-limit 120   ; TEST.DET: «должен решить» — исход не зависит от скорости машины
+    (lambda ()
+      (let ((F (hv-solved "exp(acot(x))/(a*x**2+a)**3")))
+        (assert-true (contains-sym? F 'acot))))))
 
 (deftest "heur: ход 2 — аргумент k·x: e^(acot(2x))/(1+4x²)"
   (hv-solved "exp(acot(2*x))/(1+4*x**2)"))

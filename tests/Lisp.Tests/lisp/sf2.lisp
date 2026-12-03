@@ -45,7 +45,8 @@
 
 ; частичный ответ каскада → полный ответ Rubi через спецфункцию; ответ проверен и численно (int-check-F-status = 'ok)
 (define (sf2-full-ok f)
-  (let ((F (integrate f 'x))
+  ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+  (let ((F (with-int-limit 120 (lambda () (integrate f 'x))))
         (old integrate::*check-numeric-F*))
     (and (pair? F) (not (contains-sym? F 'integrate))
          (int-check F f 'x)

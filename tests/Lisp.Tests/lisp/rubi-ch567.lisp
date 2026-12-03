@@ -105,7 +105,8 @@
   (let* ((f (math-read "(c + d*x)^(3/2)*sinh(a + b*x)")) (r (rubi-integrate f 'x)))
     (assert-true (or (equal? r 'unknown) (and (not (equal? r 0)) (int-check r f 'x)))))
   ; а ответы, которые дают правила с DerivativeDivides, больше не содержат метки #t
-  (let ((r (rubi-integrate (math-read "1/sqrt(a + b*asin(c*x))") 'x)))
+  ; TEST.DET: «должен решить» — большой бюджет, исход не зависит от скорости машины
+  (let ((r (with-rubi-limit 120 (lambda () (rubi-integrate (math-read "1/sqrt(a + b*asin(c*x))") 'x)))))
     (assert-true (not (equal? r 'unknown)))
     (assert-true (not (contains-sym? r #t)))))
 

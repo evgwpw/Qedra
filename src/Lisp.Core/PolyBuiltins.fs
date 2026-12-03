@@ -52,6 +52,59 @@ let private gbOrder (v: LispValue) : Groebner.Order =
     | LispList [ LispSym "block"; LispInteger k ] -> Groebner.Block (int k)
     | other -> failwithf "groebner-basis-raw: порядок — lex, grlex, grevlex или (block k), получено %s" (Printer.prettyPrint other)
 
+// Шаг STEPS.COUNT.1: alist счётчиков шагов для step-count / call-with-step-count
+let private stepAlist (e: int64) (b: int64) (m: int64) (w: int64) : LispValue =
+    let p (n: string) (v: int64) = LispPair (LispSym n, LispInteger (bigint v))
+    LispList [ p "eval" e; p "builtins" b; p "match" m; p "weight" w; p "total" (e + b + m + w) ]
+
+// Шаг STEPS.LIMIT.2: бюджет шагов (Cancel.pushStepLimit) и/или времени; результат (ok v) | (timeout). Устроено как
+// call-with-time-limit: внешняя отмена и более ранний внешний бюджет не гасятся, вложенный бюджет не продлевает внешний.
+let private stepsTotal () : int64 = Debug.stepEval + Debug.stepBuiltin + Debug.stepMatch + Debug.stepWeight
+
+let private limitArg (who: string) (v: LispValue) : float option =
+    match v with
+    | LispBool false -> None
+    | LispInteger n -> Some (float n)
+    | LispFloat f -> Some f
+    | LispRational (n, d) -> Some (float n / float d)
+    | _ -> failwithf "%s: бюджет — число или #f" who
+
+let private runLimited (who: string) (secs: float option) (steps: float option) (thunk: LispValue) : LispValue =
+    Cancel.stepSource <- stepsTotal
+    let prevT = secs |> Option.map Cancel.pushDeadline
+    let prevS = steps |> Option.map (fun n -> Cancel.pushStepLimit (int64 n))
+    let mutable popped = false
+    let stop () =
+        if popped then false
+        else
+            popped <- true
+            let expired =
+                (match prevT with Some p -> Cancel.ownExpired p | None -> false)
+                || (match prevS with Some p -> Cancel.ownStepsExpired p | None -> false)
+            (match prevT with Some p -> Cancel.popDeadline p | None -> ())
+            (match prevS with Some p -> Cancel.popStepLimit p | None -> ())
+            expired
+    try
+        try
+            let v = Objects.applyHook thunk []
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else LispList [ LispSym "ok"; v ]
+        with
+        | :? Cancel.CancelledException ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+        | LispError (_, _, LispList [ LispSym "timeout"; _ ]) ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+    finally
+        if not popped && stop () then Cancel.clear ()
+
 let all : (string * LispValue) list = [
     // (groebner-basis-raw многочлены порядок стратегия предел) — приведённый базис Грёбнера во внутреннем представлении
     // lib\groebner.lisp (F#-версия Бухбергера, Groebner.fs); стратегия — normal | sugar; предел — число редукций S-пар
@@ -82,6 +135,45 @@ let all : (string * LispValue) list = [
     one1 "rational-bits" (fun v -> LispInteger (bigint (Rational.ratBits (gbCoef v))))
     builtin "clock-us" (fun _ ->
         LispInteger (bigint (System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1000000L))))
+
+    // Шаг STEPS.COUNT.1: счётчик шагов (Debug.stepEval/stepBuiltin/stepMatch/stepWeight) — детерминированная мера работы.
+    // (step-count) → ((eval . n) (builtins . n) (match . n) (weight . n) (total . n)); total = eval + builtins + match + weight.
+    // (step-count-reset!) → #t, обнуляет; (call-with-step-count thunk) → (результат . шаги-alist): счётчики не сбрасываются,
+    // шаги — разность до/после (вложенные вызовы и внешний счёт остаются согласованными); при исключении — оно идёт дальше.
+    // (cpu-us) — процессорное время процесса (пользователь + ядро, все потоки, включая JIT и сборку мусора), микросекунды
+    builtin "cpu-us" (fun _ ->
+        LispInteger (bigint (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.Ticks / 10L)))
+    builtin "step-count" (fun _ ->
+        stepAlist Debug.stepEval Debug.stepBuiltin Debug.stepMatch Debug.stepWeight)
+    // (call-with-step-limit шаги thunk) → (ok v) | (timeout): бюджет шагов (step-count total) с прерыванием и долгой операции F#
+    // (Грёбнер, факторизация — вес Cancel.workWeight на проверку); (call-with-limits секунды шаги thunk) — оба сразу, любой из них #f.
+    // Умолчаний нет: без вызова этих builtin-ов бюджета шагов нет и поведение прежнее.
+    builtin "call-with-step-limit" (fun args ->
+        match args with
+        | [n; thunk] ->
+            (match limitArg "call-with-step-limit" n with
+             | Some _ as s -> runLimited "call-with-step-limit" None s thunk
+             | None -> LispList [ LispSym "ok"; Objects.applyHook thunk [] ])
+        | _ -> failwith "call-with-step-limit: (call-with-step-limit шаги thunk)")
+    builtin "call-with-limits" (fun args ->
+        match args with
+        | [t; n; thunk] ->
+            runLimited "call-with-limits" (limitArg "call-with-limits" t) (limitArg "call-with-limits" n) thunk
+        | _ -> failwith "call-with-limits: (call-with-limits секунды шаги thunk)")
+    builtin "step-count-reset!" (fun _ ->
+        Cancel.rebaseStepLimit (stepsTotal ())
+        Debug.stepEval <- 0L
+        Debug.stepBuiltin <- 0L
+        Debug.stepMatch <- 0L
+        Debug.stepWeight <- 0L
+        LispBool true)
+    builtin "call-with-step-count" (fun args ->
+        match args with
+        | [thunk] ->
+            let e0, b0, m0, w0 = Debug.stepEval, Debug.stepBuiltin, Debug.stepMatch, Debug.stepWeight
+            let v = Objects.applyHook thunk []
+            LispPair (v, stepAlist (Debug.stepEval - e0) (Debug.stepBuiltin - b0) (Debug.stepMatch - m0) (Debug.stepWeight - w0))
+        | _ -> failwith "call-with-step-count: (call-with-step-count thunk)")
 
     // (together e) — одна дробь, сокращённая на НОД, числитель и знаменатель раскрыты
     one1 "together" RatFun.together

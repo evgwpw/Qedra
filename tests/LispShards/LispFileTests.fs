@@ -73,6 +73,10 @@ let private slowCases : Set<string * string> =
           "limit.lisp", "пределы: перекрёстная проверка classic и gruntz — где отвечают оба, ответы совпадают"
           "groebner.lisp", "fglm: katsura-5 (5 переменных) и cyclic-5 — инварианты lex-базиса"
           "wrong1.lisp", "loss-r145/3: blake-ответ с root-sum возвращается, а не «unknown»"
+          // INT.GUARD.1: константы e^(e^c) — десятки секунд
+          "int-guard.lisp", "int-guard/4: hebisch/8833 (e^(e^10), e^(e^75)) — integrate возвращается, ответ проверяется"
+          "int-guard.lisp", "int-guard/5: exp(exp(75)) — integrate возвращается (константа e^(e^75) не помещается — не считается точно)"
+          "int-guard.lisp", "int-guard/7: hebisch/558 (e^(2·e^10)) — integrate возвращается за бюджет, а не висит"
           // PDE.2: каждый pdsolve со своим сертификатом ряда — секунды
           "pde-sep.lisp", "PDE.2: стержень u(x,0) = x(L−x), Дирихле — ряд с коэффициентами 4L²(1−(−1)^n)/(n³π³), сертификат partial"
           "pde-sep.lisp", "PDE.2: подделки ряда стержня → #f"
@@ -89,7 +93,10 @@ let private slowCases : Set<string * string> =
           "pde-sep.lisp", "PDE.2: входной язык — pdsolve со стержнем и pde_check ряда"
           "pde-sep.lisp", "PDE.2: шаги pde-separate, pde-fourier-coeffs — ru и en"
           // PDE.3: полупрямая с конкретными данными — интегралы и сертификат кусков (≈ 4 с)
-          "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct" ]
+          "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct"
+          // PDE.4: численные пределы условий (ε → 0) и ограниченность на ∞ — секунды
+          "pde-transform.lisp", "PDE.4: тепло на прямой — ступенька → ½(1 + erf(x/(2√(kt)))), прямоугольник, δ — фундаментальное решение"
+          "pde-transform.lisp", "PDE.4: Пуассон в полуплоскости — θ(x) → 1/2 + atan(x/y)/π, 1/(1+x²) → (1+y)/(x²+(1+y)²)" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.

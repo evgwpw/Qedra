@@ -506,6 +506,37 @@
   (assert-equal #t (rubi::rubi-linearq (quote (+ 1 (* (^ a -1) b x))) (quote x)))
   (assert-equal #f (rubi::rubi-linearq (quote (+ 1 (* (^ a -1) b (^ x 2)))) (quote x))))
 
+; TEST.DET.2: rubi/S7 один раз в r47 и r52 упал в CI Qedra (локально зелёный) — причина не найдена. Проверки ниже те же, но при
+; падении ошибка несёт состояние, по которому следующее падение различимо: какая из двух частей, что показал путь Lisp (не F#),
+; повтор, условия, размер ac-cache, флаги; для второй части — время и бюджет Rubi.
+(define (s7-state)
+  (string-append "ac-id-skip=" (to-string match::ac-id-skip) " ac-native=" (to-string match::*ac-native*)
+                 " trig-recip=" (to-string (ac-trig-recip)) " ac-cache=" (to-string (length match::ac-cache))
+                 " rule-names=" (to-string (length match::ac-cache-rules)) " rubi-nf=" (to-string *rubi-nf*)
+                 " rubi-time-limit=" (to-string rubi::rubi-time-limit)))
+(define (s7-identity-count pat e)
+  (let* ((cc (capture-conditions (lambda () (ac-match-all pat e 100000 :identities #t))))
+         (r (car cc)))
+    (if (and (pair? r) (not (null? r)))
+        (length r)
+        (let* ((again (ac-match-all pat e 100000 :identities #t))
+               (nat match::*ac-native*)
+               (lisp (begin (set! match::*ac-native* #f)
+                            (unwind-protect (ac-match-all pat e 100000 :identities #t)
+                                            (set! match::*ac-native* nat)))))
+          (error (string-append "S7-диагностика (часть ac-match): 0 решений; результат " (to-string r)
+                                "; повтор: " (to-string (if (list? again) (length again) again))
+                                "; путь Lisp: " (to-string (if (list? lisp) (length lisp) lisp))
+                                "; условия: " (to-string (cadr cc)) "; " (s7-state)))))))
+(define (s7-rubi f)
+  (let* ((t0 (clock-us))
+         (r (rubi-integrate f (quote x)))
+         (ms (quotient (- (clock-us) t0) 1000)))
+    (if (equal? r (quote unknown))
+        (error (string-append "S7-диагностика (часть rubi-integrate): unknown за " (to-string ms) " мс; правил "
+                              (to-string (length rubi::*rubi-rules*)) "; " (s7-state)))
+        r)))
+
 (deftest "rubi/S7: (u^p)^q, пары u/-u, (b*x^n)^p, пропуск переменной при :identities"
   (assert-equal (rubi::rubi-collapse-pow (quote (^ (^ (+ a x) 1/2) -1))) (quote (^ (+ a x) -1/2)))
   ; нецелое q: (u^2)^(1/2) не сворачивается
@@ -523,7 +554,7 @@
         (e (quote (* (^ (+ a x) 1/2) (^ (* -1 (+ a x)) -1/2)))))
     (assert-equal 0 (length (ac-match-all pat e 100000 :identities #t)))
     (set! match::ac-id-skip #t)
-    (assert-true (> (length (ac-match-all pat e 100000 :identities #t)) 0))
+    (assert-true (> (s7-identity-count pat e) 0))
     (set! match::ac-id-skip #f)
     (assert-equal 0 (length (ac-match-all pat e 100000 :identities #t)))
     ; без :identities флаг ничего не меняет
@@ -541,10 +572,10 @@
   (rubi::rubi-build-index)
   (set! rubi::*rubi-loaded* #t)
   ; sqrt(a+bx)/sqrt(-a-bx) и sqrt(c*x^2)
-  (let ((r (rubi-integrate (quote (* x (sqrt (+ a (* b x))) (^ (sqrt (+ (* -1 a) (* -1 b x))) -1))) (quote x))))
+  (let ((r (s7-rubi (quote (* x (sqrt (+ a (* b x))) (^ (sqrt (+ (* -1 a) (* -1 b x))) -1))))))
     (assert-true (not (equal? r (quote unknown)))))
   (let* ((f (quote (* x (sqrt (* c (^ x 2))) (^ (+ a (* b x)) -1))))
-         (r (rubi-integrate f (quote x))))
+         (r (s7-rubi f)))
     (assert-true (not (equal? r (quote unknown))))
     (assert-true (int-check r f (quote x)))))))
 

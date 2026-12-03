@@ -49,6 +49,11 @@ let private rulesInSource () : Set<string> =
         // правила defrule библиотеки (в начале строки): шаг simplify:rule:имя с заголовком :title
         for m in Regex.Matches(text, @"(?m)^\(defrule\s+([a-z][a-z0-9-]*)") do
             if m.Success then found.Add("simplify:rule:" + m.Groups.[1].Value) |> ignore
+        // LL.2a+: (defderiv имя (голова …) …) порождает правила имя-var и имя (macro в lib\prelude.lisp)
+        for m in Regex.Matches(text, @"(?m)^\(defderiv\s+([a-z][a-z0-9-]*)") do
+            if m.Success then
+                found.Add("simplify:rule:" + m.Groups.[1].Value) |> ignore
+                found.Add("simplify:rule:" + m.Groups.[1].Value + "-var") |> ignore
         let name = Path.GetFileName f
         // рамки с вычисляемым rule (solve-deg-rule, invert-rule) и ключи ser-/lim-: все квотированные rule семейства
         if name = "solve.lisp" then for m in Regex.Matches(text, @"'(solve-[a-z-]+)") do add m

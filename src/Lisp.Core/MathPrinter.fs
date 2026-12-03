@@ -105,6 +105,10 @@ let private sfHeads : Map<string, string> =
                  "airy-ai", "AiryAi"; "airy-bi", "AiryBi"
                  "airy-ai-prime", "AiryAiPrime"; "airy-bi-prime", "AiryBiPrime"
                  "legendre-p", "LegendreP"; "legendre-q", "LegendreQ"
+                 // LL.2a+: головы ортогональных многочленов — имена входного языка (m-renames), читаются обратно в MathReader
+                 "hermite-h", "hermite_h"; "laguerre-l", "laguerre_l"; "spherical-y", "spherical_y"
+                 // LL.2b: вырожденная гипергеометрическая и Уиттекер — имена входного языка
+                 "kummer-m", "kummer_m"; "kummer-u", "kummer_u"; "whittaker-m", "whittaker_m"; "whittaker-w", "whittaker_w"
                  "hypergeometric-2f1", "Hypergeometric2F1"; "appell-f1", "AppellF1" ]
 
 // Проверка: значение — математическое выражение?
