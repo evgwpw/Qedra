@@ -767,13 +767,13 @@
           (if (null? l) a (loop (cdr l) (rubi-pat-exponents (car l) a)))))
       acc))
 
-(define *rubi-exps-sign* #t)   ; RUBI.CH4: диагностика — #f выключает приём показателя с обратным знаком
 (define (rubi-exps-subset? need have)
   (let loop ((l need))
     (cond ((null? l) #t)
           ; RUBI.CH4: показатель образца может стоять у выражения обратной степенью (Sec[x]^n -> Cos[x]^-n,
-          ; см. ac-trig-reciprocal-of): принимаем и противоположный знак
-          ((and *rubi-exps-sign* (number? (car l)) (not (= (car l) 0))
+          ; см. ac-trig-reciprocal-of): принимаем и противоположный знак (отсев шире, чем нужно, — только надмножество
+          ; настоящих совпадений; в источнике индекса нет)
+          ((and (number? (car l)) (not (= (car l) 0))
                 (or (member? (car l) have) (member? (- 0 (car l)) have)))
            (loop (cdr l)))
           ((member? (car l) have) (loop (cdr l)))
@@ -1344,45 +1344,6 @@
            (cons (quote *) (map (lambda (f) (rubi-collapse-pow (list (quote ^) f (cadr a)))) (cdr (car a)))))
           (else (cons (car e) a))))))
 
-; RUBI.J1: сомножители с одинаковым основанием склеиваются, u^a u^b = u^(a+b) (a, b - числа): исходник Rubi делает это
-; автоматически (Times - Flat/Orderless), а ac-norm - нет: 1/((x^2+c) Sqrt[x^2+c] Sqrt[x^2+c]) оставался
-; произведением (u^-1)(u^-1) вместо u^-2. Верно на любой ветви: оба множителя - exp(показатель*Log u) с одним и тем же Log u.
-; Числа и числовые основания не трогаются; нечисловой показатель - сомножитель остаётся как есть.
-(define *rubi-merge-bases* #t)
-(define (rubi-mb-split f)
-  (cond ((number? f) (cons #f f))
-        ((and (pair? f) (equal? (car f) '^) (= (length f) 3))
-         (if (and (number? (caddr f)) (not (number? (cadr f)))) (cons (cadr f) (caddr f)) (cons #f f)))
-        ((pair? f) (if (equal? (car f) '*) (cons #f f) (cons f 1)))
-        ((symbol? f) (cons f 1))
-        (else (cons #f f))))
-(define (rubi-mb-add es b r)
-  (cond ((null? es) (list (cons b r)))
-        ((and (car (car es)) (equal? (car (car es)) b)) (cons (cons b (+ (cdr (car es)) r)) (cdr es)))
-        (else (cons (car es) (rubi-mb-add (cdr es) b r)))))
-(define (rubi-merge-prod fs)
-  (let ((es (let loop ((l fs) (acc '()))
-              (if (null? l)
-                  acc
-                  (let ((s (rubi-mb-split (car l))))
-                    (loop (cdr l) (if (car s) (rubi-mb-add acc (car s) (cdr s)) (append acc (list s)))))))))
-    (if (= (length es) (length fs))
-        (cons '* fs)
-        (let ((out (let loop ((l es) (acc '()))
-                     (cond ((null? l) (reverse acc))
-                           ((not (car (car l))) (loop (cdr l) (cons (cdr (car l)) acc)))
-                           ((equal? (cdr (car l)) 0) (loop (cdr l) acc))
-                           ((equal? (cdr (car l)) 1) (loop (cdr l) (cons (car (car l)) acc)))
-                           (else (loop (cdr l) (cons (list '^ (car (car l)) (cdr (car l))) acc)))))))
-          (cond ((null? out) 1)
-                ((null? (cdr out)) (car out))
-                (else (cons '* out)))))))
-(define (rubi-merge-bases e)
-  (if (not (pair? e))
-      e
-      (let ((a (map rubi-merge-bases (cdr e))))
-        (if (equal? (car e) '*) (rubi-merge-prod a) (cons (car e) a)))))
-
 ; Сомножители с противоположными основаниями u и -u: основание -u записывается как (* -1 u).
 ; Тождество -a-b*x = (-1)(a+b*x) — просто перезапись, ветви не меняются; образцы 1.4.1 #29/#30
 ; (^ (* a v) m) (^ (* b v) n) требуют общего v. Правило применяется только к произведению, где пара есть.
@@ -1457,8 +1418,6 @@
 ; ровно один (match.lisp: ?x - один аргумент). Поэтому в слагаемых суммы x-свободные множители группируются во
 ; вложенное произведение: (+ a (* -1 r x)) -> (+ a (* (* -1 r) x)); без этого a + b*x с b = -r*s, c - a*d/b + ...
 ; (все подзадачи после подстановок) не находили ни одного правила.
-(define *rubi-group-free* #t)
-(define *rubi-group-free-sum* #t)   ; RUBI.D3: то же для слагаемых суммы (флаг - для сравнения до/после)
 (define (rubi-group-term t x)
   (if (and (pair? t) (equal? (car t) '*))
       (let ((free (filter (lambda (f) (not (contains-sym? f x))) (cdr t)))
@@ -1477,7 +1436,7 @@
            ; RUBI.D3: Plus в исходнике Rubi - Flat: `a_ + b_.*x_^2` берёт ВСЕ x-свободные слагаемые как a_
            ; (c - a*d/b + d*x^2/b: a = c - a*d/b); ac-match связывает ?a с одним слагаемым - группируем
            ; x-свободные слагаемые во вложенную сумму, как x-свободные множители выше
-           (if (and *rubi-group-free-sum* (pair? free) (pair? (cdr free)) (pair? dep))
+           (if (and (pair? free) (pair? (cdr free)) (pair? dep))
                (cons '+ (cons (cons '+ free) dep))
                (cons '+ ts))))
         ; RUBI.CH3.2: показатель экспоненты F^(c d x) — тот же Flat: g_.*(e_.+f_.*x_) берёт ВСЕ x-свободные множители
@@ -1545,8 +1504,8 @@
 ; rubi-nf (автовычисление языка правил Rubi, без тождеств).
 (define (rubi-norm-input ne x)
   (let ((n (rubi-nf ne)))
-    ; вход ядра cos^-n возвращается к головам исходника (sec); шлюз на время своего Int отключает перевод
-    (if *rubi-recip-off* n (rubi-recip-heads n))))
+    ; вход ядра cos^-n возвращается к головам исходника (sec)
+    (rubi-recip-heads n)))
 ; RUBI.SYM.2: защита от цикла по паре (выражение, переменная) — как active_integral_hit эталона
 ; (symbolica-integrate, src/lib.rs:677-691, MIT): Int[v, x] внутри вычисления Int[u, x] при v = u — цикл,
 ; ответ unknown. Раньше цикл ловила только глубина rubi-max-depth (32) — она же ограничивает законные
@@ -1563,8 +1522,7 @@
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
-         (ne (let ((n0 (rubi-norm-input ne x)))
-               (if *rubi-group-free* (rubi-group-free n0 x) n0)))
+         (ne (rubi-group-free (rubi-norm-input ne x) x))
          ; RUBI.FF.4: самая глубокая подзадача прогона — по ней ставится причина budget (стек к этому
          ; моменту уже размотан исключением, поэтому запоминаем на входе, а не при отказе)
          (_ (if (and *rubi-trace* (> *rubi-depth* *rubi-trace-deep*))
@@ -1720,78 +1678,25 @@
   (not (or (equal? r 'unknown)
            (rubi-tainted? r)
            (and (pair? r) (equal? (car r) 'integrate)))))
-; RUBI.NF.CH48: под единой формой sec/csc/cot остаются головами, а правила 4.1.x/4.2.x записаны для
-; cos^-n/sin^-n: смешанные формы (sec^n вместе с sin/cos/tan) отказывают, тогда как старая форма (#f)
-; нормировала sec -> cos^-1 на входе. Шлюз после перебора переводит reciprocal-головы в степени партнёра
-; (как #f), не меняя основной путь #t: сначала пробуются правила 4.3/4.5/4.7 на головах.
-(define (rubi-recip-partner h)
-  (cond ((equal? h 'sec) 'cos) ((equal? h 'csc) 'sin) ((equal? h 'cot) 'tan) (else #f)))
-(define (rubi-recip-to-powers e)
-  (cond ((not (pair? e)) e)
-        ((equal? (car e) 'quote) e)
-        ; положительная степень cos -> sin(u+pi/2), как нормировка старой формы (#f); cos^-n (из sec) не трогаем
-        ((and (null? (cddr e)) (equal? (car e) 'cos))
-         (list 'sin (list '+ (rubi-recip-to-powers (cadr e)) (list '* 1/2 'pi))))
-        ((and (equal? (car e) '^) (= (length e) 3) (pair? (cadr e)) (null? (cddr (cadr e)))
-              (equal? (car (cadr e)) 'cos) (number? (caddr e)) (> (caddr e) 0))
-         (list '^ (list 'sin (list '+ (rubi-recip-to-powers (cadr (cadr e))) (list '* 1/2 'pi))) (caddr e)))
-        ((and (null? (cddr e)) (rubi-recip-partner (car e)))
-         (list '^ (list (rubi-recip-partner (car e)) (rubi-recip-to-powers (cadr e))) -1))
-        ((and (equal? (car e) '^) (= (length e) 3) (pair? (cadr e)) (null? (cddr (cadr e)))
-              (rubi-recip-partner (car (cadr e))))
-         (let ((n (caddr e)) (b (cadr (cadr e))))
-           (list '^ (list (rubi-recip-partner (car (cadr e))) (rubi-recip-to-powers b))
-                 (if (number? n) (- 0 n) (list '- n)))))
-        (else (cons (car e) (map rubi-recip-to-powers (cdr e))))))
-(define (rubi-recip-head-present? e)
-  (cond ((not (pair? e)) #f)
-        ((and (null? (cddr e)) (rubi-recip-partner (car e))) #t)
-        (else (any? rubi-recip-head-present? (cdr e)))))
-(define (rubi-plain-trig-present? e)
-  (cond ((not (pair? e)) #f)
-        ((and (null? (cddr e)) (member? (car e) '(sin cos tan))) #t)
-        (else (any? rubi-plain-trig-present? (cdr e)))))
-(define (rubi-recip-gateway? ne)
-  (and (rubi-recip-head-present? ne) (rubi-plain-trig-present? ne)))
-; чистые cos-формы (главы 4.2 без sec): старая форма нормировала cos -> sin(u+pi/2), правила 4.1.x брали
-(define (rubi-cos-positive-present? e)
-  (cond ((not (pair? e)) #f)
-        ((and (null? (cddr e)) (equal? (car e) 'cos)) #t)
-        ((and (equal? (car e) '^) (= (length e) 3) (pair? (cadr e)) (null? (cddr (cadr e)))
-              (equal? (car (cadr e)) 'cos) (number? (caddr e)) (> (caddr e) 0)) #t)
-        (else (any? rubi-cos-positive-present? (cdr e)))))
-(define (rubi-cos-gateway? ne)
-  (and (not (rubi-recip-head-present? ne)) (rubi-cos-positive-present? ne)))
-; шлюз возвращает форму старого вида (cos^-n): на время его Int обратный перевод rubi-recip-heads выключен
-(define *rubi-recip-off* #f)
-; локальная копия предиката utils-c (файл главы 4 грузится лениво, а символы движка должны
-; разрешаться при загрузке модуля — ModuleTests): «есть голова тригонометрии» — часть условия
+; RUBI.GW.ORDER: локальные копии предикатов utils-c (файл главы 4 грузится лениво, а символы движка
+; должны разрешаться при загрузке модуля — ModuleTests): «есть голова тригонометрии» и
 ; FunctionOfTrigOfLinearQ (IUF.m:4358).
 (define (rubi-trig-head-local? u)
   (cond ((not (pair? u)) #f)
         ((member? (car u) (rubi-trig-heads)) #t)
         (else (any? rubi-trig-head-local? (cdr u)))))
-; RUBI.FLAGS.B: шлюз зовётся только для выражений с головой тригонометрии (условие источника
-; FunctionOfTrigOfLinearQ, IUF.m:4358, требует тригонометрию внутри) и один раз на выражение —
+; RUBI.FLAGS.B + C: шлюз DeactivateTrig — правило 4.1.0.1 #1 в общем переборе (B), тело — только переписывание
+; DeactivateTrig, как в источнике (IUF.m:6189-6195); прежний перевод sec/csc/cot в степени партнёра и cos → sin(u+pi/2)
+; с обратным переводом голов (CH48) удалён (C): источник такого перевода не делает. Один раз на выражение —
 ; иначе цикл «cos -> sin(x+pi/2) -> cos».
 (define (rubi-gateway ne x)
   (if (hash-ref *rubi-gw-seen* ne #f)
       (rubi-fail 'gateway-seen)
-      (let* ((d0 (rubi-deactivate-trig ne x))
-             ; DeactivateTrig форму не изменил, а reciprocal-головы смешаны с sin/cos/tan: такие формы в
-             ; источнике берут файлы правил 4.2/4.4/4.6, которых в источнике нет (косинус идёт через это
-             ; же правило) — в порте их роль играет перевод в степени партнёра (CH48).
-             (g (and (equal? d0 ne)
-                     (or (rubi-recip-gateway? ne) (rubi-cos-gateway? ne))))
-             (d (if g (rubi-recip-to-powers ne) d0)))
+      (let ((d (rubi-deactivate-trig ne x)))
         (cond ((equal? d ne) (rubi-fail 'no-rule))
               (#t
                (hash-set! *rubi-gw-seen* ne #t)
-               (let ((r (if g
-                            (begin
-                              (set! *rubi-recip-off* #t)
-                              (unwind-protect (rubi-int d d x) (set! *rubi-recip-off* #f)))
-                            (rubi-int d d x))))
+               (let ((r (rubi-int d d x)))
                  (if (rubi-finished-primitive? r) r (rubi-fail 'gateway))))))))
 
 ; RUBI.S8: отсев по головам и форме зависит только от выражения; список прошедших кэшируется на выражение

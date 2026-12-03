@@ -849,14 +849,6 @@
   (set! rubi::*rubi-stack* '()))
 
 (deftest "rubi/J1: сомножители с одинаковым основанием склеиваются (u^a u^b = u^(a+b))"
-  (assert-equal '(^ (+ c (^ x 2)) -2) (rubi::rubi-merge-bases '(* (^ (+ c (^ x 2)) -1) (^ (+ c (^ x 2)) -1))))
-  ; сумма показателей 1 - основание; 0 - множитель исчезает; числа и нечисловые показатели не трогаются
-  (assert-equal '(* 2 (^ (+ 1 x) 1/2) (^ y n) (^ y m) (^ 2 1/2))
-                (rubi::rubi-merge-bases '(* 2 (^ x 2) x (^ (+ 1 x) -1/2) (+ 1 x) (^ y n) (^ y m) (^ x -3) (^ 2 1/2))))
-  (assert-equal '(+ 1 x) (rubi::rubi-merge-bases '(* (^ (+ 1 x) 1/2) (^ (+ 1 x) 1/2))))
-  ; разные основания (x^2+c и x^2+d) не склеиваются
-  (assert-equal '(* (^ (+ c (^ x 2)) -1) (^ (+ d (^ x 2)) -1/2))
-                (rubi::rubi-merge-bases '(* (^ (+ c (^ x 2)) -1) (^ (+ d (^ x 2)) -1/2))))
   ; 1/((x^2+c) sqrt(x^2+c) sqrt(x^2+c)) = (x^2+c)^-2: решается, ответ проходит int-check
   (let ((r (rubi-integrate (math-read "1/((x^2+c)*sqrt(x^2+c)*sqrt(x^2+c))") 'x)))
     (assert-true (not (equal? r 'unknown)))

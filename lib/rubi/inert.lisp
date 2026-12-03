@@ -41,7 +41,9 @@
 (define (rubi-power-of-func? e func x)
   (cond ((not (pair? e)) #f)
         ((equal? (car e) func)
-         (and (= (length e) 2) (rubi-freeq (cadr e) x)))
+         ; IUF.m:6488-6489: w_ — любой аргумент (FreeQ только для {a,b,c,n,p}); прежнее «w свободно от x» было
+         ; ошибкой порта и отключало клаузы 6347-6446 для линейного аргумента (RUBI.FLAGS.C)
+         (= (length e) 2))
         ((and (equal? (car e) '*) (= (length e) 3) (rubi-freeq (cadr e) x))
          (rubi-power-of-func? (caddr e) func x))
         (else #f)))

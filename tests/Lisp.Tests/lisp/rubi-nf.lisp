@@ -177,6 +177,16 @@
   ; терминальная клауза 6484: больше нечего переписывать — выражение остаётся собой
   (assert-equal (rubi::rubi-fix-inert-trig-function '(tan x) 'x) '(tan x)))
 
+; RUBI.FLAGS.C: клаузы 6347-6446 (множитель f[v]^n вместе со степенью тригонометрической суммы) не срабатывали:
+; (а) PowerOfInertTrigSumQ требовал w свободным от x (IUF.m:6488-6489: w_ любой), (б) генератор писал голову
+; значением (sin — процедура), а не символом. Теперь csc^2·(a+a sin)^(3/2) -> sin^-2·(a+a sin)^(3/2) (6376).
+(deftest "rubi-nf/flags-c: Fix с PowerOfInertTrigSumQ и линейным аргументом"
+  (assert-true (rubi::rubi-power-of-inert-trig-sumq '(^ (+ a (* a (sin (+ c (* d x))))) 3/2) 'sin 'x))
+  (assert-true (not (rubi::rubi-power-of-inert-trig-sumq '(^ (+ a (* a (sin (+ c (* d x))))) 3/2) 'cos 'x)))
+  (assert-equal (rubi::rubi-fix-inert-trig-function
+                 '(* (^ (+ a (* a (sin (+ c (* d x))))) 3/2) (^ (csc (+ c (* d x))) 2)) 'x)
+                '(* (^ (+ a (* a (sin (+ c (* d x))))) 3/2) (^ (sin (+ c (* d x))) -2))))
+
 (deftest "rubi-nf/4: prepared-образцы таблицы Unify кэшируются по форме (RUBI.SYM.4)"
   ; ac-build-prepared нормализует образец через ac-norm, а ac-norm смотрит *ac-trig-recip*: в старой
   ; форме (^ (csc v) 2) становится (^ (sin v) -2), в единой csc остаётся головой. Ключ
@@ -215,25 +225,6 @@
       (assert-true (int-check r e 'x)))
     (set! rubi::rubi-time-limit old-lim)))
 
-; (2) глава 4: под #t sec/csc/cot остаются головами, а правила 4.1.x/4.2.x записаны для cos^-n/sin^-n;
-; смешанные формы (sec/csc вместе с sin/cos) отказывали — шлюз после перебора переводит головы в степени.
-(deftest "rubi-nf/ch48: sec/csc вместе с sin/cos берутся шлюзом reciprocal-голов"
-  (assert-equal (rubi::rubi-recip-to-powers '(^ (sec x) 2)) '(^ (cos x) -2))
-  (assert-equal (rubi::rubi-recip-to-powers '(csc x)) '(^ (sin x) -1))
-  (assert-equal (rubi::rubi-recip-to-powers '(+ (^ (cot x) 3) y)) '(+ (^ (tan x) -3) y))
-  (let ((old-lim rubi::rubi-time-limit))
-    (set! rubi::rubi-time-limit 30.0)
-    (rubi::rubi-form-sync)
-    (assert-true (not (rubi::rubi-recip-gateway? '(^ (sec x) 2))))
-    (assert-true (rubi::rubi-recip-gateway? '(* (^ (sec x) 2) (sin x))))
-    (for-each
-     (lambda (s)
-       (let* ((e (math-read s)) (r (rubi-integrate e 'x)))
-         (assert-true (not (equal? r 'unknown)))
-         (assert-true (int-check r e 'x))))
-     (list "sec(c + d*x)^4/(a*sin(c + d*x) + a)^(5/2)"
-           "(a*sin(c + d*x) + a)^(3/2)*csc(c + d*x)^2"))
-    (set! rubi::rubi-time-limit old-lim)))
 
 ; --- RUBI.GEN.3: отличия единой формы из <файл>.nf.lisp реально применяются ---
 ; GEN.2 применял их до цикла загрузки (список был пуст), а каждый файл ещё и перезаписывал список, поэтому при
