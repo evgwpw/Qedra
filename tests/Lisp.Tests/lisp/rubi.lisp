@@ -510,7 +510,7 @@
 (define (s7-state)
   (string-append "ac-id-skip=" (to-string match::ac-id-skip) " ac-native=" (to-string match::*ac-native*)
                  " trig-recip=" (to-string (ac-trig-recip)) " ac-cache=" (to-string (length match::ac-cache))
-                 " rule-names=" (to-string (length match::ac-cache-rules)) " trig-nf=" (to-string *rubi-trig-nf*)
+                 " rule-names=" (to-string (length match::ac-cache-rules))
                  " rubi-time-limit=" (to-string rubi::rubi-time-limit)))
 (define (s7-identity-count pat e)
   (let* ((cc (capture-conditions (lambda () (ac-match-all pat e 100000 :identities #t))))
