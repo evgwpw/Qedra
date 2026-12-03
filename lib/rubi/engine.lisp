@@ -579,9 +579,8 @@
 ;   (fire id expr depth binds)     - правило принято (ответ прошёл int-check) на expr на глубине depth (RUBI.FUZZ;
 ;                                    binds — привязки, с которыми сработало правило)
 (define *rubi-trace* #f)
-; RUBI.CASE.2.8: общий ExpandExpression (IUF.m:3780-3798) за выключателем (по умолчанию #f);
-; функция — rubi-expand-expression-general в utils.lisp.
-(define *rubi-expand-general* #f)
+; RUBI.CASE.2.8: общий ExpandExpression (IUF.m:3780-3798) — функция rubi-expand-expression-general в utils.lisp.
+; RUBI.FLAGS.B: флаг *rubi-expand-general* удалён, ветвь источника одна.
 
 ; RUBI.NORULE (диагностика, временно): id правила, чьи привязки печатаются в журнал ('binds id ne строкой).
 (define *rubi-debug-binds* #f)
@@ -1561,19 +1560,6 @@
 (define (rubi-active-pop ne x)
   (let* ((k (list ne x)) (n (- (hash-ref *rubi-active* k 0) 1)))
     (if (<= n 0) (hash-remove! *rubi-active* k) (hash-set! *rubi-active* k n))))
-; RUBI.SYM.3: в порте нет базовых правил 6.1.1-6.1.9 исходника (∫Sinh^n, ∫Cosh^n и их линейные
-; аргументы): в эталоне (symbolica-integrate, src/rules/rubi_6_1_12_hyperbolic_functions.rs и др.)
-; Sinh/Cosh обрабатываются правилами главы 6 напрямую. Порт закрывает этот пробел шлюзом
-; DeactivateTrig (гиперболические клаузы IUF.m:6210-6218) — но шлюз стоит ПОСЛЕ перебора всех правил,
-; а выражение с sinh/cosh совпадает с 589 кандидатами (главы 1-4), у которых на холодную ещё и
-; образцы не скомпилированы: ∫sinh x не укладывалось в бюджет (≈1,5 с против 0,5 с остатка после
-; загрузки правил). Поэтому для выражений с гиперболическими головами шлюз пробуется ДО перебора:
-; он переписывает их в тригонометрию мнимого аргумента (IUF.m:6210-6218), а если форма не изменилась,
-; перебор правил идёт как обычно.
-(define (rubi-hyp-head? e)
-  (cond ((not (pair? e)) #f)
-        ((and (member? (car e) (rubi-hyperbolic-heads)) (pair? (cdr e))) #t)
-        (else (any? rubi-hyp-head? (cdr e)))))
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
@@ -1606,18 +1592,10 @@
                              base
                              (begin
                                (if *rubi-seen* (set! *rubi-seen* (cons ne *rubi-seen*)))
-                               ; RUBI.SYM.3: гиперболические головы — шлюз до перебора (см. rubi-hyp-head?)
-                               ; RUBI.GW.ORDER: как правило 4.1.0.1 #1 в Rubi — шлюз DeactivateTrig стоит
-                               ; перед остальными правилами главы 4; под #t для функций тригонометрии
-                               ; линейного аргумента зовём его до перебора, иначе распознаватели 4.7.5/3.5
-                               ; сжигают бюджет (cos^(-k/2), sec^(k/2)).
-                               (let* ((hg (cond ((rubi-hyp-head? ne) (rubi-gateway ne x))
-                                                ((rubi-trig-gateway-early? ne x)
-                                                 (rubi-gateway-deact ne x))
-                                                (else 'unknown)))
-                                      ; RUBI.SYM.2: перебор правил, и только после его отказа — шлюз DeactivateTrig
-                                      (lr (if (not (equal? hg 'unknown)) hg (rubi-loop ne orig x))))
-                                 (if (equal? lr 'unknown) (rubi-gateway ne x) lr)))))))
+                               ; RUBI.FLAGS.B: шлюз DeactivateTrig — правилом 4.1.0.1 #1 в общем
+                               ; переборе (rubi-loop*; рубрика про шлюз ниже), на своём месте в
+                               ; порядке источника. Отдельной фазы движка до и после перебора нет.
+                               (rubi-loop ne orig x))))))
                 ; RUBI.SYM.2: кэш подзадач на корневой вызов — аналог cached_integral эталона
                 ; (symbolica-integrate, src/lib.rs:680, MIT). Успех кэшируется всегда; детерминированный
                 ; отказ (нет подходящего правила, цикл, отказ шлюза) — тоже, чтобы повторная подзадача не
@@ -1726,19 +1704,17 @@
   (if (and v ts) (set! *rubi-p-scan* (+ *rubi-p-scan* (- (clock-us) ts))))
   v)
 
-; ---------- RUBI.SYM.2: шлюз DeactivateTrig как фаза движка ----------
-; Эталон (symbolica-integrate, MIT): шлюз живёт в integrate_view_scan_rules — сначала перебираются ВСЕ
-; правила, и только если ни одно не дало ответа, вызывается DeactivateTrig; ответ принимается, если форма
-; изменилась и он «готовая первообразная» (rubi_finished_primitive_q, src/lib.rs:10917).
-; В порте ту же роль играло правило «Rubi 4.1.0.1 #1», но оно стоит в таблице и потому срабатывает ДО
-; правил своей главы (4.1 < 4.5): sec^2/(a sec+a) получало уже переписанную форму, и 4.5.1.2 теряло ответ.
-; Теперь правило из перебора исключается (rubi-gateway-candidate?), а шлюз вызывается после rubi-loop.
-; *rubi-gateway* — выключатель для сравнения «как было» (со шлюзом-правилом).
-(define *rubi-gateway* #t)
+; ---------- RUBI.FLAGS.B: шлюз DeactivateTrig — правилом 4.1.0.1 #1 на месте источника ----------
+; В источнике Int[u,x] := Int[DeactivateTrig[u,x],x] /; FunctionOfTrigOfLinearQ[u,x] — первое правило
+; главы 4 (4.1 Sine/4.1.0.1 (a sin)^m (b trg)^n.m:4): оно срабатывает раньше 4.3/4.5/4.7, поэтому
+; косинус уходит в синус до распознавателей 4.7.5/3.5. В порте правило есть в таблице
+; (lib/rubi/rules/4.1.0.1.lisp), но из перебора его исключали, а шлюз звали отдельной фазой движка
+; (RUBI.SYM.2 — после перебора, чтобы 4.5.1.2 видел sec^2/(a sec+a); RUBI.GW.ORDER — до перебора,
+; чтобы 4.7.5 не жёг бюджет): одна и та же вещь в двух реализациях. Теперь правило работает в общем
+; порядке — ветка шлюза в rubi-loop* по rubi-gateway-rule?; выключателя *rubi-gateway* нет.
 (define *rubi-gateway-id* "Rubi 4.1.0.1 #1")
+(define (rubi-gateway-rule? r) (equal? (nth r 1) *rubi-gateway-id*))
 (define *rubi-gw-seen* (make-hash))      ; выражение -> #t: шлюз на нём уже срабатывал (защита от осцилляции)
-(define (rubi-gateway-candidate? r)
-  (and *rubi-gateway* (equal? (nth r 1) *rubi-gateway-id*)))
 ; Ответ — «готовая первообразная»: без меток отказа и без невычисленного Int.
 (define (rubi-finished-primitive? r)
   (not (or (equal? r 'unknown)
@@ -1788,54 +1764,24 @@
   (and (not (rubi-recip-head-present? ne)) (rubi-cos-positive-present? ne)))
 ; шлюз возвращает форму старого вида (cos^-n): на время его Int обратный перевод rubi-recip-heads выключен
 (define *rubi-recip-off* #f)
-; RUBI.GW.ORDER: локальные копии предикатов utils-c (файл главы 4 грузится лениво, а символы движка
-; должны разрешаться при загрузке модуля — ModuleTests): «есть голова тригонометрии» и
+; локальная копия предиката utils-c (файл главы 4 грузится лениво, а символы движка должны
+; разрешаться при загрузке модуля — ModuleTests): «есть голова тригонометрии» — часть условия
 ; FunctionOfTrigOfLinearQ (IUF.m:4358).
 (define (rubi-trig-head-local? u)
   (cond ((not (pair? u)) #f)
         ((member? (car u) (rubi-trig-heads)) #t)
         (else (any? rubi-trig-head-local? (cdr u)))))
-(define (rubi-trig-of-linear-local-q u x)
-  (cond ((not (pair? u)) #t)
-        ((member? (car u) (rubi-trig-heads))
-         (or (rubi-freeq (cadr u) x) (rubi-linearq (cadr u) x)))
-        ((member? (car u) (list '+ '- '* '/ '^))
-         (every? (lambda (e) (rubi-trig-of-linear-local-q e x)) (cdr u)))
-        (else #f)))
-; RUBI.GW.ORDER: тригонометрия под степенью суммы ((a+b*tan)^n, sqrt(a+b*sec^2)) — не ранний путь:
-; DeactivateTrig там меняет форму, но Int переписанной формы уходит в ветвящиеся ответы и/или
-; сжигает бюджет; такие задачи перебор решает в исходной форме (замер среза 4: 6 потерь из 7).
-(define (rubi-trig-sum-power? e)
-  (cond ((not (pair? e)) #f)
-        ((equal? (car e) 'quote) #f)
-        ((and (equal? (car e) '^) (= (length e) 3) (pair? (cadr e)) (equal? (car (cadr e)) '+)
-              (rubi-trig-head-local? (cadr e))) #t)
-        (else (any? rubi-trig-sum-power? (cdr e)))))
-; tan/cot рано не трогаем: шлюз для них не нужен (цель — cos/sec-степени), а переписывание
-; tan^(3/2)-форм уводит перебор в долгий путь (замер: 2068→4601 мс, потеря у границы).
-(define (rubi-tan-head-present? e)
-  (cond ((not (pair? e)) #f)
-        ((and (null? (cddr e)) (member? (car e) '(tan cot))) #t)
-        (else (any? rubi-tan-head-present? (cdr e)))))
-; RUBI.GW.ORDER: ранний шлюз — только для функций тригонометрии линейного аргумента (FunctionOfTrigOfLinearQ,
-; IUF.m:4358) и только если он ещё не срабатывал на этом выражении: иначе цикл «cos -> sin(x+pi/2) -> cos».
-(define (rubi-trig-gateway-early? ne x)
-  (and *rubi-gateway*
-       (not (hash-ref *rubi-gw-seen* ne #f))
-       (not (rubi-trig-sum-power? ne))
-       (not (rubi-tan-head-present? ne))
-       (rubi-trig-head-local? ne)
-       (rubi-trig-of-linear-local-q ne x)))
-(define (rubi-gateway ne x) (rubi-gateway* ne x #t))
-; RUBI.GW.ORDER: ранний путь — только переписывание DeactivateTrig (правило 4.1.0.1 #1); фолбэк
-; CH48 (sec/csc/cot -> степени партнёра, cos -> sin(u+pi/2)) остаётся на пути после перебора:
-; иначе произведения sec/tan, которые DeactivateTrig не меняет, уходили в чужой путь и теряли бюджет.
-(define (rubi-gateway-deact ne x) (rubi-gateway* ne x #f))
-(define (rubi-gateway* ne x allow-convert)
-  (if (or (not *rubi-gateway*) (hash-ref *rubi-gw-seen* ne #f))
+; RUBI.FLAGS.B: шлюз зовётся только для выражений с головой тригонометрии (условие источника
+; FunctionOfTrigOfLinearQ, IUF.m:4358, требует тригонометрию внутри) и один раз на выражение —
+; иначе цикл «cos -> sin(x+pi/2) -> cos».
+(define (rubi-gateway ne x)
+  (if (hash-ref *rubi-gw-seen* ne #f)
       (rubi-fail 'gateway-seen)
       (let* ((d0 (rubi-deactivate-trig ne x))
-             (g (and allow-convert (equal? d0 ne)
+             ; DeactivateTrig форму не изменил, а reciprocal-головы смешаны с sin/cos/tan: такие формы в
+             ; источнике берут файлы правил 4.2/4.4/4.6, которых в источнике нет (косинус идёт через это
+             ; же правило) — в порте их роль играет перевод в степени партнёра (CH48).
+             (g (and (equal? d0 ne)
                      (or (rubi-recip-gateway? ne) (rubi-cos-gateway? ne))))
              (d (if g (rubi-recip-to-powers ne) d0)))
         (cond ((equal? d ne) (rubi-fail 'no-rule))
@@ -1864,8 +1810,7 @@
                          (exps (rubi-expr-exponents ne '()))
                          ; RUBI.INDEX: набор структурных признаков выражения — один раз на выражение
                          (ifeats (and *rubi-index* (rubi-expr-feats ne)))
-                         (cs (filter (lambda (r) (and (not (rubi-gateway-candidate? r))
-                                                      (rubi-prefilter-set? (nth r 6) hs)
+                         (cs (filter (lambda (r) (and (rubi-prefilter-set? (nth r 6) hs)
                                                       (or (rubi-root-ok? (rubi-rule-root-key r) ne)
                                                           (rubi-root-suspect? r ne))
                                                       (rubi-shape-ok? r xc exps)
@@ -1953,6 +1898,22 @@
           ((rubi-scan-skip ts (hash-ref heads id #f))
            (set! *rubi-cache-hits* (+ *rubi-cache-hits* 1))
            (rubi-loop* (cdr cands) ne orig x heads xc exps))
+          ; RUBI.FLAGS.B: правило-шлюз 4.1.0.1 #1 — на своём месте в порядке источника (первое правило
+          ; главы 4). Условие источника — FunctionOfTrigOfLinearQ: без головы тригонометрии правило не
+          ; срабатывает, поэтому дешёвая проверка головы до вызова шлюза. Ответ шлюза уже прошёл int-check
+          ; внутри Int переписанной формы (переписывание — тождество); отказ — следующий кандидат.
+          ((rubi-gateway-rule? r)
+           (if (not (rubi-trig-head-local? ne))
+               (rubi-loop* (cdr cands) ne orig x heads xc exps)
+               (begin
+                 (if *rubi-trace* (set! *rubi-trace-ne* ne))
+                 (set! *rubi-tries* (+ *rubi-tries* 1))
+                 (let ((gw (rubi-gateway ne x)))
+                   (if (equal? gw 'unknown)
+                       (begin (hash-set! heads id #t)
+                              (rubi-loop* (cdr cands) ne orig x heads xc exps))
+                       (begin (if *rubi-trace* (rubi-trace-add (list 'fire id ne *rubi-depth* '())))
+                              gw))))))
           (#t
            (set! *rubi-tries* (+ *rubi-tries* 1))
            (if *rubi-trace* (set! *rubi-trace-ne* ne))
@@ -2166,6 +2127,10 @@
 ; Cosh[u] = (E^u + E^-u)/2, Sinh[u] = (E^u - E^-u)/2 — тождество, которого simplify порта не знает: ответ
 ; правила 6.7.7 #43 (Int[ExpandTrigToExp[...]]) верный, но d/dx ответа формально не сходился с исходным
 ; E^x cosh x, и правило отвергалось (∫exp x cosh x, ∫exp(asinh x) через 7.1.6 #15).
+(define (rubi-hyp-head? e)
+  (cond ((not (pair? e)) #f)
+        ((and (member? (car e) (rubi-hyperbolic-heads)) (pair? (cdr e))) #t)
+        (else (any? rubi-hyp-head? (cdr e)))))
 (define (rubi-hyp-exp-check f e x)
   (and (pair? e) (rubi-hyp-head? e)
        (let ((e2 (try (expand (rubi-trig-to-exp e)) (lambda (err) #f))))

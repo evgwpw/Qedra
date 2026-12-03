@@ -64,7 +64,8 @@
 (deftest "rubi-hyp/2: rubi-simplify-inert — единая форма оставляет гиперболические головами"
   ; RUBI.FLAGS.A: прежняя форма (вход через DeactivateTrigAux + Unify) удалена.
   ; Единая форма (#t): rubi-simplify-inert = rubi-nf (автовычисление языка правил Rubi) — тождество;
-  ; гиперболические переписывает шлюз DeactivateTrig в движке (engine.lisp: rubi-hyp-head?), не вход.
+  ; гиперболические переписывает правило-шлюз 4.1.0.1 #1 в общем переборе движка (engine.lisp:
+  ; rubi-gateway), не вход.
   (with-form #t
    (lambda ()
      (assert-same (rubi::rubi-simplify-inert '(sinh x) 'x) '(sinh x))
