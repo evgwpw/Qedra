@@ -837,8 +837,9 @@
 ; часы int-rubi-time-limit, как раньше. Число — шагов на вызов Rubi при «обычном» лимите int-rubi-time-limit (для другого лимита
 ; пропорционально: вложенный вызов, доказанная неэлементарность), часы становятся потолком от зависаний
 ; int-rubi-time-ceiling (#f — в 5 раз больше лимита вызова). Пороги — research/tests/STEPS-LIMIT.md.
-(define int-rubi-step-limit #f)
-(define int-rubi-time-ceiling #f)
+; Решение пользователя 2026-12-03: включено — 100 млн шагов (замер STEPS.LIMIT.2: 96 млн, округлено), потолок 30 с.
+(define int-rubi-step-limit 100000000)
+(define int-rubi-time-ceiling 30)
 (define (int-rubi-steps-for limit)
   (and int-rubi-step-limit (* int-rubi-step-limit (/ limit int-rubi-time-limit))))
 (define (int-rubi-within f x limit)

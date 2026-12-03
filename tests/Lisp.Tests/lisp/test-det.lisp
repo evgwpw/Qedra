@@ -27,7 +27,7 @@
   (rubi-warm-up)
   (let ((s0 rubi::rubi-step-limit) (i0 integrate::int-rubi-step-limit) (c0 integrate::int-rubi-time-ceiling))
     (assert-true (not s0))
-    (assert-true (not i0))
+    (assert-true (= 100000000 i0))   ; умолчание с 2026-12-03 — 100 млн шагов (решение пользователя)
     (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () rubi::rubi-step-limit))))
     (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () integrate::int-rubi-step-limit))))
     (assert-true (>= (with-rubi-step-limit 7000000 (lambda () rubi::rubi-time-limit)) 30))
