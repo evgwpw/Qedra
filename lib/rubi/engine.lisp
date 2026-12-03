@@ -271,13 +271,9 @@
 ; было (^ u -1/2) - 505 правил главы 1 (1.1.2.1 #16-#18 = ∫1/sqrt(a + b x^2) и др.) не срабатывали никогда;
 ; головы sqrt/exp также попадали в обязательные головы индекса, которых в выражении нет.
 (define (rubi-pat-normalize pat)
-  (if *rubi-nf*
-      ; RUBI.NF: образец нормализуется ТОЙ ЖЕ функцией формы, что и выражение (одна форма на обе стороны
-      ; сопоставления): головы sqrt/exp/I, `/`→^-1, свёртка чисел, склейка оснований, целая степень произведения
-      (rubi-nf pat)
-      (if (rubi-sqrt-head? pat)
-          (ac-strip-units (rubi-collapse-pow (ac-norm (rubi-normalize-heads pat))))
-          pat)))
+  ; RUBI.NF: образец нормализуется ТОЙ ЖЕ функцией формы, что и выражение (одна форма на обе стороны
+  ; сопоставления): головы sqrt/exp/I, `/`→^-1, свёртка чисел, склейка оснований, целая степень произведения
+  (rubi-nf pat))
 
 (define (rubi-add-rule id pat0 cond rhs)
   (set! *rubi-rules*
@@ -292,12 +288,12 @@
 ;   <файл>.lisp       (rubi-rules-data "файл" '(("id" образец условие? головы мин-множителей показатели) ...))
 ;   <файл>.body.lisp  (rubi-bodies-data '(("id" условие правая-часть) ...))
 ;   <файл>.nf.lisp    (rubi-rules-nf-data '((id образец головы мин-множителей показатели) ...)) — только те
-;                     правила, у которых образец единой формы (#t, rubi-nf) отличается от старой (#f, ac-norm);
-;                     файл читается лишь при *rubi-nf* #t (tools/rubi/precompute.mjs).
-; RUBI.GEN.2: холодный старт при #t раньше был 8,8 с против 2,95 с при #f: под #t все 8506 образцов
-; нормализовались при загрузке (rubi-rules-data) и ещё раз в rubi-build-index, и задача на стенде убивалась
-; таймаутом 5 с. Теперь обе формы предвычислены: базовая (старая) — как раньше, отличия #t — в <файл>.nf.lisp,
-; и при #t образец уже нормализован (в rubi-build-index он же идёт как «образец для индекса»).
+;                     правила, у которых образец единой формы (rubi-nf) отличается от базовой записи файла
+;                     (ac-norm); файл читается всегда (tools/rubi/precompute.mjs). RUBI.FLAGS.A: флага формы
+;                     больше нет — форма одна (единая); базовая запись остаётся данными генератора.
+; RUBI.GEN.2: все 8506 образцов нормализовались при загрузке (rubi-rules-data) и ещё раз в rubi-build-index, и
+; задача на стенде убивалась таймаутом 5 с. Теперь единая форма предвычислена: отличия — в <файл>.nf.lisp,
+; образец уже нормализован (в rubi-build-index он же идёт как «образец для индекса»).
 ; Образец нормализован (rubi-pat-normalize), поля индекса вычислены tools/rubi/precompute.mjs; условие? - есть ли
 ; условие (#t/#f). Условия и правые части занимают ≈ 70 % текста, но нужны только правилам, чей образец подошёл,
 ; поэтому файл с телами читается при первом обращении к любому его правилу (rubi-fixed, rubi-cond-fn).
@@ -677,83 +673,9 @@
 ; (сопоставитель зовёт её только после структурного совпадения); без условия - #f, как раньше.
 (define *rubi-cond-lazy* (make-hash))
 
-; RUBI.TRIG.5 (класс D, 4_1_0/391 ∫(b sec u)^(3/2) csc(u)^2): исходник Rubi различает Sin[u]^-2 и Csc[u]^2 по голове, форма ядра
-; (RUBI.TRIG.3) стирает различие, и образец «простой sin/cos» степени ?m совпадает с csc^2 при ?m = -2 (а образец
-; «обратной» головы (^ (^ cos -1) ?n) — с cos^2 при ?n = -2). В смешанном правиле (простой sin/cos × sec/csc, как
-; 4.1.0.1 #17-#20) это даёт правило, которого Rubi на таком входе не видит: 4.1.0.1 #19 (GtQ[n,1]) поднимало n на 2
-; бесконечно вместо 4.1.0.3 #7. Для смешанных образцов целый ОТРИЦАТЕЛЬНЫЙ показатель переменной при простой голове и
-; при обратной голове отвергается — такая привязка возможна только через стирание головы.
-(define (rubi-trig-sc-head? e) (and (pair? e) (member? (car e) '(sin cos)) #t))
-(define (rubi-trig-recip1? e)
-  (and (pair? e) (equal? (car e) '^) (= (length e) 3) (rubi-trig-sc-head? (cadr e)) (equal? (caddr e) -1)))
-(define (rubi-trig-factor-any? pred b)
-  (or (pred b) (and (pair? b) (equal? (car b) '*) (any? pred (cdr b)))))
-; ((простые-показатели) . (обратные-показатели)) — переменные образца в показателях степеней
-(define (rubi-trig-exp-vars p plain recip)
-  (cond ((not (pair? p)) (cons plain recip))
-        ((equal? (car p) 'quote) (cons plain recip))
-        ((and (equal? (car p) '^) (= (length p) 3) (rubi-pvar? (caddr p)))
-         (let ((b (cadr p)))
-           (cond ((rubi-trig-factor-any? rubi-trig-recip1? b) (cons plain (cons (caddr p) recip)))
-                 ((rubi-trig-factor-any? rubi-trig-sc-head? b) (cons (cons (caddr p) plain) recip))
-                 (else (cons plain recip)))))
-        (else (let loop ((l (cdr p)) (acc (cons plain recip)))
-                (if (null? l) acc (loop (cdr l) (rubi-trig-exp-vars (car l) (car acc) (cdr acc))))))))
-(define (rubi-mixed-trig-exps pat)
-  (let ((pr (rubi-trig-exp-vars pat '() '())))
-    (if (and (pair? (car pr)) (pair? (cdr pr))) (append (car pr) (cdr pr)) '())))
-; RUBI.TRIG.5 (класс F, 4_3_2_1/819-833 ∫(a+b tan)^m/√cot): 4.3.2.1 #55 — это (a+b Tan)^m·(d/Tan)^n, и Rubi применяет его
-; только к записанному 1/Tan; Cot[u]^(-1/2) под него не подходит (при Rubi берётся 4.3.7 #17 по голове Cot). Форма ядра
-; приводит d/tan и cot к одному (d cos sin^-1), и #55 срабатывает первым (файл 4.3.2.1 раньше 4.3.7) и уводит в тупик.
-; Условие #55 требует нецелого n, а нецелый показатель при стёртой голове всегда cot^n — такие правила (образец
-; (d/tan)^n, (d/cot)^n с переменной n) в форме ядра отвергают нецелое n: их место занимают правила по голове cot/tan.
-(define (rubi-recip-tc1? e)
-  (and (pair? e) (equal? (car e) '^) (= (length e) 3) (pair? (cadr e)) (member? (car (cadr e)) '(tan cot))
-       (equal? (caddr e) -1)))
-(define (rubi-recip-tc-base? b)
-  (or (rubi-recip-tc1? b)
-      (and (pair? b) (equal? (car b) '/) (= (length b) 3) (pair? (nth b 2)) (member? (car (nth b 2)) '(tan cot)))
-      (and (pair? b) (equal? (car b) '*) (any? rubi-recip-tc1? (cdr b)))))
-; переменные показателей у степеней с основанием вида d/tan(u), d/cot(u) (образец ДО перевода в форму ядра)
-(define (rubi-recip-tc-exps p)
-  (cond ((not (pair? p)) '())
-        ((equal? (car p) 'quote) '())
-        ((and (equal? (car p) '^) (= (length p) 3) (rubi-pvar? (caddr p)) (rubi-recip-tc-base? (cadr p)))
-         (list (caddr p)))
-        (else (append-map rubi-recip-tc-exps (cdr p)))))
-; id -> ((переменная . вид) ...), вид: negint (смешанный образец) или nonint (d/tan)^n); считается при загрузке
-(define *rubi-recip-guard* (make-hash))
-(define *rubi-recip-guard-on* #t)   ; #f — выключить защиту (сравнение «до/после» в пробах)
-(define (rubi-recip-guard-vars r)
-  (if (or (not *rubi-trig-nf*) (not *rubi-recip-guard-on*))
-      '()
-      (let ((c (hash-ref *rubi-recip-guard* (nth r 1) 'none)))
-        (if (equal? c 'none)
-            ; RUBI.TRIG.6: только смешанные правила 4.1.0.x ((a sin)^m (b sec)^n, где был цикл 4.1.0.1 #19); у 4.7.x
-            ; (tan^2·sec^p → 4.7.1 #5) охрана отвергала нужные привязки — 11 потерь t_4_3_0 пилота r151
-            (let ((v (if (and (>= (string-length (nth r 1)) 11) (equal? (substring (nth r 1) 0 11) "Rubi 4.1.0."))
-                         (map (lambda (s) (cons s 'negint)) (rubi-mixed-trig-exps (nth r 2)))
-                         '())))
-              (hash-set! *rubi-recip-guard* (nth r 1) v)
-              v)
-            c))))
-(define (rubi-strip-dot-sym s)
-  (let* ((t (to-string s)) (n (string-length t)))
-    (if (and (> n 1) (equal? (substring t (- n 1) n) "."))
-        (string->symbol (substring t 0 (- n 1)))
-        s)))
-(define (rubi-recip-guard-ok? vars binds)
-  (every? (lambda (vk)
-            (let ((p (or (assoc (car vk) binds) (assoc (rubi-strip-dot-sym (car vk)) binds))))
-              (if (equal? (cdr vk) 'nonint)
-                  (not (and p (number? (cadr p)) (not (integer? (cadr p)))))
-                  (not (and p (integer? (cadr p)) (< (cadr p) 0))))))
-          vars))
-(define (rubi-cond-fn r)
-  (let ((g0 (rubi-cond-fn0 r)) (gv (rubi-recip-guard-vars r)))
-    (if (null? gv)
-        g0
-        (lambda (binds) (and (rubi-recip-guard-ok? gv binds) (or (not g0) (g0 binds)))))))
+; RUBI.FLAGS.A: охрана форм ядра (RUBI.TRIG.5/.6: привязки через стёртую голову sec/csc/tan/cot) удалена вместе с
+; *rubi-trig-nf* — головы остаются головами, различие Sin[u]^-2 и Csc[u]^2 в образцах и в выражении сохраняется.
+(define (rubi-cond-fn r) (rubi-cond-fn0 r))
 (define (rubi-cond-fn0 r)
   (cond ((not (nth r 10)) #f)
         ((not (nth r 9)) (rubi-cond-fn-build r))
@@ -1172,12 +1094,9 @@
   (set! *rubi-root-keys* (make-hash))
   (set! *rubi-feats* (make-hash))
   (for-each (lambda (r)
-              ; класс корня и признаки — по нормализованному образцу (rubi-pat-normalize: под единой формой —
-              ; rubi-nf, без флага — ac-norm/ac-strip-units, как в ac-build-prepared); нормализация одна на оба индекса.
-              (let ((np (if *rubi-nf*
-                            ; RUBI.GEN.2: под #t образец пришёл нормализованным (rubi-rules-nf-data) — rubi-nf не нужен
-                            (nth r 2)
-                            (ac-strip-units (ac-norm (nth r 2))))))
+              ; класс корня и признаки — по нормализованному образцу; нормализация одна на оба индекса.
+              ; RUBI.GEN.2: образец пришёл нормализованным (rubi-rules-nf-data) — rubi-nf не нужен
+              (let ((np (nth r 2)))
                 (hash-set! *rubi-root-keys* (nth r 1) (rubi-pat-root-key np))
                 (hash-set! *rubi-feats* (nth r 1) (rubi-pat-feats np)))
               (let ((hs (rubi-unique (nth r 6) '())))
@@ -1229,99 +1148,39 @@
   ; *rubi-rules* хранится по возрастанию порядка; add-rule добавляет в голову — разворачиваем туда и обратно
   (rubi-load-chapter-utils files)
   (set! *rubi-rules* (reverse *rubi-rules*))
-  ; RUBI.GEN.2: под #t образцы заменяются предвычисленными для единой формы — нормализации нет
+  ; RUBI.GEN.2: образцы заменяются предвычисленными для единой формы — нормализации нет
   ; RUBI.GEN.3: отличия копятся во время цикла (каждый .nf.lisp добавляет свои записи) и применяются ОДНИМ
   ; проходом после загрузки всех файлов. Применять до цикла бессмысленно: там список ещё пуст.
   (set! *rubi-nf-overrides* '())
   (for-each (lambda (f)
               (load (string-append lib-dir "rubi/rules/" f ".lisp"))
-              (if *rubi-nf* (rubi-load-nf-file f)))
+              (rubi-load-nf-file f))
             files)
   (rubi-apply-nf-overrides)
-  (if (and *rubi-nf* *rubi-trig-nf*) (rubi-renf-rules))
   (set! *rubi-rules* (reverse *rubi-rules*))
   (rubi-build-index))
 
-; RUBI.TRIG: образцы единой формы приводятся к форме ядра (tan/sec/csc/cot -> sin/cos, см. nf.lisp) ПРИ ЗАГРУЗКЕ:
-; предвычисленные .nf.lisp хранят их с головами sec/tan. rubi-nf идемпотентна на готовой форме.
-(define (rubi-renf-rules)
-  (set! *rubi-rules*
-        (map (lambda (r)
-               (let ((p (nth r 2)))
-                 (if (rubi-pat-trig-head? p)
-                     (let ((pn (rubi-nf p))
-                           (tc (rubi-recip-tc-exps p)))
-                       (if (pair? tc)
-                           (hash-set! *rubi-recip-guard* (nth r 1) (map (lambda (s) (cons s 'nonint)) tc)))
-                       (list (nth r 0) (nth r 1) pn (nth r 3) (nth r 4) (nth r 5)
-                             (rubi-pat-heads pn '()) (rubi-pat-min-factors pn) (rubi-pat-exponents pn '())
-                             (nth r 9) (nth r 10)))
-                     r)))
-             *rubi-rules*)))
-(define (rubi-pat-trig-head? p)
-  (cond ((not (pair? p)) #f)
-        ((equal? (car p) 'quote) #f)
-        ((and (member? (car p) '(sec csc tan cot)) (pair? (cdr p))) #t)
-        (else (any? rubi-pat-trig-head? (cdr p)))))
 
-; RUBI.SYM.3: смена формы (*rubi-nf*) должна применяться ДО загрузки правил и до построения индекса.
-; Причина: rubi-build-index (и ac-build-prepared) нормализуют образцы и признаки через *rubi-nf* и
-; ac-norm, а ac-norm читает флаг match::*ac-trig-recip* — он выставлялся только в rubi-integrate*,
-; то есть ПОСЛЕ rubi-ensure. В результате первый вызов в процессе (он же загружает правила) строил
-; индекс в чужой форме, и задача, требующая шлюза DeactivateTrig (∫sinh x, ∫cosh(a+bx)), получала
-; unknown; второй вызов работал. Эталон (symbolica-integrate) форму не переключает — у него правила
-; собраны заранее под одну форму, поэтому в порте переключение обязано пересобрать производные кэши.
-(define *rubi-form* 'unset)
-; RUBI.GEN.2: состояние формы (правила, порядок и пакет индекса) кэшируется: переключение флага в процессе
-; (тесты, A/B) не нормализует и не индексирует 8506 образцов заново — повторный выбор формы это только
-; перестановка указателей. Новая форма читается из файлов один раз (базовые данные + <файл>.nf.lisp).
-(define *rubi-forms* (make-hash))   ; форма -> (правила порядок hindex prepared fixed cond-fns root-keys feats)
-(define (rubi-state-save)
-  (hash-set! *rubi-forms* *rubi-form*
-             (list *rubi-rules* *rubi-ord* *rubi-hindex* *rubi-prepared* *rubi-fixed*
-                   *rubi-cond-fns* *rubi-root-keys* *rubi-feats*)))
-(define (rubi-state-restore st)
-  (set! *rubi-rules* (nth st 0))
-  (set! *rubi-ord* (nth st 1))
-  (set! *rubi-hindex* (nth st 2))
-  (set! *rubi-prepared* (nth st 3))
-  (set! *rubi-fixed* (nth st 4))
-  (set! *rubi-cond-fns* (nth st 5))
-  (set! *rubi-root-keys* (nth st 6))
-  (set! *rubi-feats* (nth st 7)))
+; RUBI.SYM.3: флаг ac-norm (match::*ac-trig-recip*) должен быть выставлен ДО загрузки правил и до построения
+; индекса: ac-build-prepared нормализует образцы через ac-norm, а флаг выставлялся только в rubi-integrate*,
+; то есть ПОСЛЕ rubi-ensure. Иначе первый вызов в процессе (он же загружает правила) строил индекс в чужой
+; форме, и задача, требующая шлюза DeactivateTrig (∫sinh x, ∫cosh(a+bx)), получала unknown.
+; RUBI.FLAGS.A: форма одна (единая, rubi-nf); переключателя и кэша форм больше нет. Ниже — разовая настройка
+; на первый вызов в процессе: ac-norm не переписывает tan/sec/csc в степени sin/cos, производные кэши пересобраны.
+(define *rubi-form-ready* #f)
 (define (rubi-form-sync)
-  (if (equal? *rubi-form* *rubi-nf*)
+  (if *rubi-form-ready*
       #f
       (begin
-        (if *rubi-loaded* (rubi-state-save))
-        (set! *rubi-form* *rubi-nf*)
-        (ac-trig-recip! (not *rubi-nf*))
+        (set! *rubi-form-ready* #t)
+        (ac-trig-recip! #f)
         (set! *rubi-cands2* (make-hash))
         (set! rubi::*rubi-deact-cache* (make-hash))
-        ; RUBI.SYM.4: prepared-образцы таблицы Unify (inert.lisp) тоже зависят от формы: их нормализует
-        ; ac-norm (см. ключ в rubi-inert-prepared). Пересборка вместе с индексом держит кэш в одной форме
-        ; и не даёт ему расти на две формы сразу.
+        ; RUBI.SYM.4: prepared-образцы таблицы Unify (inert.lisp) зависят от флага ac-norm (ключ в
+        ; rubi-inert-prepared): сброс вместе с индексом держит кэш в одной форме.
         (set! *rubi-inert-prep* (make-hash))
-        (if *rubi-loaded*
-            (let ((st (hash-ref *rubi-forms* *rubi-form* #f)))
-              (cond
-                (st (rubi-state-restore st))
-                ; RUBI.GEN.3: порядок файлов не загружен (order.lisp не читался) — правила заданы кодом
-                ; (rubi-test-setup/rubi-real-setup в тестах). Перечитывать нечего: rubi-rule-files пуст,
-                ; и перезагрузка молча теряла набор правил (rubi/11: integrate → unknown). Оставляем
-                ; правила как есть и только пересобираем индекс в новой форме.
-                ((null? rubi-rule-files) (rubi-build-index))
-                (else
-                 ; формы ещё нет в кэше: перечитываем данные в новой форме
-                 (let ((manual (filter (lambda (r) (not (nth r 9))) *rubi-rules*)))
-                   (set! *rubi-rules* '())
-                   (set! *rubi-ord* 0)
-                   (rubi-load-files rubi-rule-files)
-                   ; правила, добавленные кодом (тесты) до переключения, переживают перезагрузку
-                   (if (pair? manual)
-                       (begin (set! *rubi-rules* (append *rubi-rules* manual))
-                              (set! *rubi-ord* (+ *rubi-ord* (length manual)))
-                              (rubi-build-index))))))))
+        ; Правила, уже загруженные до первого вызова (rubi-ensure, тесты): индекс пересобирается под флаг ac-norm.
+        (if *rubi-loaded* (rubi-build-index))
         #t)))
 
 (define (rubi-ensure)
@@ -1631,7 +1490,7 @@
 ; (1/Cos[u] -> Sec[u], 1/Sin[u] -> Csc[u], 1/Tan[u] -> Cot[u], и обратно: 1/Sec[u] -> Cos[u]), причём
 ; Sec[u]^2 и 1/Cos[u]^2 — один и тот же объект, поэтому правило не может их различить. Вход задачи
 ; приходит от упрощателя порта уже в старой форме (sec -> cos^-1), а образцы правил Rubi написаны
-; головами sec/csc/cot (tools/rubi/precompute.mjs, единая форма). Без возврата к головам под *rubi-nf*
+; головами sec/csc/cot (tools/rubi/precompute.mjs, единая форма). Без возврата к головам (при *rubi-trig-nf* #f)
 ; не срабатывало, например, правило 4.5.1.2 для ∫sec^2/(a sec + a) (REPORT-RUBI-SYM4.md).
 (define (rubi-recip-heads e)
   (cond ((not (pair? e)) e)
@@ -1643,21 +1502,52 @@
                 (rh (cond ((equal? h 'sin) 'csc) ((equal? h 'cos) 'sec) ((equal? h 'tan) 'cot)
                           ((equal? h 'csc) 'sin) ((equal? h 'sec) 'cos) (else 'tan))))
            (if (equal? n 1) (list rh arg) (list '^ (list rh arg) n))))
+        ((equal? (car e) '*) (rubi-tan-merge (map rubi-recip-heads (cdr e))))
         (else (cons (car e) (map rubi-recip-heads (cdr e))))))
-; RUBI.NF: норма входа одной функцией формы на всём пути Rubi (вход задачи, подзадачи, правые части).
-; Под флагом — rubi-nf (автовычисление языка правил Rubi, без тождеств); без флага — прежняя цепочка
-; normalize-heads → collapse-pow → merge-bases → ac-norm → strip-units → pair-neg-bases (сравнение вкл/выкл).
+; RUBI.FLAGS.A: ядро стирает Tan[u] в sin(u) cos(u)^-1 (math-eval), а у Rubi Tan и Sin·Sec — разные формы: правила
+; 4.3/4.4 записаны на Tan/Cot. Множители одного аргумента с показателями sin = s, cos = -s (sin^s sec^s, cos^s csc^s)
+; собираются обратно в Tan[u]^s / Cot[u]^s (восстановление введённой пользователем головы, а не тождество).
+(define (rubi-trig-sc-exps f)
+  (let* ((pw (and (pair? f) (equal? (car f) '^) (= (length f) 3) (integer? (caddr f))))
+         (b (if pw (cadr f) f))
+         (k (if pw (caddr f) 1)))
+    (if (and (pair? b) (= (length b) 2) (member? (car b) '(sin cos sec csc)))
+        (let ((h (car b)))
+          (list (cadr b)
+                (cond ((equal? h 'sin) k) ((equal? h 'csc) (- 0 k)) (else 0))
+                (cond ((equal? h 'cos) k) ((equal? h 'sec) (- 0 k)) (else 0))))
+        #f)))
+(define (rubi-tan-merge fs)
+  (let* ((info (map rubi-trig-sc-exps fs))
+         (merged
+          (filter (lambda (u)
+                    (let* ((es (filter (lambda (i) (and i (equal? (car i) u))) info))
+                           (s (apply + (map cadr es)))
+                           (c (apply + (map caddr es))))
+                      (and (>= (length es) 2) (not (equal? s 0)) (equal? c (- 0 s)))))
+                  (rubi-unique (map car (filter (lambda (i) i) info)) '()))))
+    (if (null? merged)
+        (cons '* fs)
+        (let loop ((l fs) (is info) (done '()) (acc '()))
+          (cond ((null? l)
+                 (let ((r (reverse acc))) (if (null? (cdr r)) (car r) (cons '* r))))
+                ((and (car is) (member? (car (car is)) merged))
+                 (let ((u (car (car is))))
+                   (if (member? u done)
+                       (loop (cdr l) (cdr is) done acc)
+                       (let* ((es (filter (lambda (i) (and i (equal? (car i) u))) info))
+                              (s (apply + (map cadr es)))
+                              (hd (if (> s 0) 'tan 'cot))
+                              (m (if (> s 0) s (- 0 s)))
+                              (f (if (equal? m 1) (list hd u) (list '^ (list hd u) m))))
+                         (loop (cdr l) (cdr is) (cons u done) (cons f acc))))))
+                (else (loop (cdr l) (cdr is) done (cons (car l) acc))))))))
+; RUBI.NF: норма входа одной функцией формы на всём пути Rubi (вход задачи, подзадачи, правые части):
+; rubi-nf (автовычисление языка правил Rubi, без тождеств).
 (define (rubi-norm-input ne x)
-  (if *rubi-nf*
-      (let ((n (rubi-nf ne)))
-        ; RUBI.TRIG: под *rubi-trig-nf* форма ядра, обратного перевода cos^-n -> sec нет
-        (if (or *rubi-trig-nf* *rubi-recip-off*) n (rubi-recip-heads n)))
-      (rubi-pair-neg-bases
-       (ac-strip-units
-        (ac-norm (let ((cp (rubi-collapse-pow (if (or (rubi-sqrt-head? ne) (contains-sym? ne (quote I)))
-                                             (rubi-normalize-heads ne) ne))))
-                        (if *rubi-merge-bases* (rubi-merge-bases cp) cp))))
-       x)))
+  (let ((n (rubi-nf ne)))
+    ; вход ядра cos^-n возвращается к головам исходника (sec); шлюз на время своего Int отключает перевод
+    (if *rubi-recip-off* n (rubi-recip-heads n))))
 ; RUBI.SYM.2: защита от цикла по паре (выражение, переменная) — как active_integral_hit эталона
 ; (symbolica-integrate, src/lib.rs:677-691, MIT): Int[v, x] внутри вычисления Int[u, x] при v = u — цикл,
 ; ответ unknown. Раньше цикл ловила только глубина rubi-max-depth (32) — она же ограничивает законные
@@ -1678,8 +1568,8 @@
 ; а выражение с sinh/cosh совпадает с 589 кандидатами (главы 1-4), у которых на холодную ещё и
 ; образцы не скомпилированы: ∫sinh x не укладывалось в бюджет (≈1,5 с против 0,5 с остатка после
 ; загрузки правил). Поэтому для выражений с гиперболическими головами шлюз пробуется ДО перебора:
-; он переписывает их в тригонометрию мнимого аргумента (та же форма, что даёт входной упрощатель без
-; *rubi-nf*, — старый путь порта), а если форма не изменилась, перебор правил идёт как обычно.
+; он переписывает их в тригонометрию мнимого аргумента (IUF.m:6210-6218), а если форма не изменилась,
+; перебор правил идёт как обычно.
 (define (rubi-hyp-head? e)
   (cond ((not (pair? e)) #f)
         ((and (member? (car e) (rubi-hyperbolic-heads)) (pair? (cdr e))) #t)
@@ -1721,8 +1611,8 @@
                                ; перед остальными правилами главы 4; под #t для функций тригонометрии
                                ; линейного аргумента зовём его до перебора, иначе распознаватели 4.7.5/3.5
                                ; сжигают бюджет (cos^(-k/2), sec^(k/2)).
-                               (let* ((hg (cond ((and *rubi-nf* (rubi-hyp-head? ne)) (rubi-gateway ne x))
-                                                ((and *rubi-nf* (rubi-trig-gateway-early? ne x))
+                               (let* ((hg (cond ((rubi-hyp-head? ne) (rubi-gateway ne x))
+                                                ((rubi-trig-gateway-early? ne x)
                                                  (rubi-gateway-deact ne x))
                                                 (else 'unknown)))
                                       ; RUBI.SYM.2: перебор правил, и только после его отказа — шлюз DeactivateTrig
@@ -1886,7 +1776,7 @@
         ((and (null? (cddr e)) (member? (car e) '(sin cos tan))) #t)
         (else (any? rubi-plain-trig-present? (cdr e)))))
 (define (rubi-recip-gateway? ne)
-  (and *rubi-nf* (rubi-recip-head-present? ne) (rubi-plain-trig-present? ne)))
+  (and (rubi-recip-head-present? ne) (rubi-plain-trig-present? ne)))
 ; чистые cos-формы (главы 4.2 без sec): старая форма нормировала cos -> sin(u+pi/2), правила 4.1.x брали
 (define (rubi-cos-positive-present? e)
   (cond ((not (pair? e)) #f)
@@ -1895,7 +1785,7 @@
               (equal? (car (cadr e)) 'cos) (number? (caddr e)) (> (caddr e) 0)) #t)
         (else (any? rubi-cos-positive-present? (cdr e)))))
 (define (rubi-cos-gateway? ne)
-  (and *rubi-nf* (not (rubi-recip-head-present? ne)) (rubi-cos-positive-present? ne)))
+  (and (not (rubi-recip-head-present? ne)) (rubi-cos-positive-present? ne)))
 ; шлюз возвращает форму старого вида (cos^-n): на время его Int обратный перевод rubi-recip-heads выключен
 (define *rubi-recip-off* #f)
 ; RUBI.GW.ORDER: локальные копии предикатов utils-c (файл главы 4 грузится лениво, а символы движка
@@ -2453,8 +2343,7 @@
             (string-join (cons head recs) (format "~%")))))))
 
 ; RUBI.CH-C0c: нормализация входа — simplify + DeactivateTrig + UnifyInertTrigFunction (ред. C0c.4).
-; Подробности — REPORT-RUBI-C0C.md; маскировка инертных голов живёт в lib/rubi/utils.lisp
-; (rubi-inert-mask/unmask) и по умолчанию выключена — см. комментарий у *rubi-inert-mask*.
+; Подробности — REPORT-RUBI-C0C.md; маскировка инертных голов удалена (RUBI.FLAGS.A).
 ; RUBI.CH4.3: rubi-inert-heads-of/-list и rubi-unique-inert переехали в utils.lisp (нужны и
 ; FixInertTrigFunction); в этом файле остаются только проверки формы для нормализации входа.
 ; в выражении больше одной различной тригонометрической головы?
@@ -2490,15 +2379,9 @@
         ((equal? (car u) '+) (rubi-inert-all-monomials? (cdr u)))
         ((equal? (car u) '^) (and (= (length u) 3) (rubi-inert-base-ok? (cadr u))))
         (else #f)))
-; Маскировка инертных голов (rubi-inert-mask в utils.lisp) — эксперимент шага 2: выигрыша не даёт, а теряет
-; задачи, где правила порта рассчитаны на активированную форму (sec^2 -> cos^-2 и т.п.): на наборе 4.2-4.6
-; 39/56 против 45/56 при выключенной маскировке, плюс потери sec^2/sec^4/csc^2 в 4.5/4.6. Поэтому выключена;
-; понадобится при переносе клауз IUF.m:6566-7361 (произведения двух инертных голов).
-(define *rubi-inert-mask* #f)
-(define *rubi-inert-unify* #t)
-; RUBI.CH567.3: оставлять тригонометрию мнимого аргумента без нормализации Unify (см. rubi-inert-normalize-trig).
-; #t — поведение по умолчанию (как было); #f — нормализовать и её (замер «до/после»).
-(define *rubi-inert-imag* #t)
+; RUBI.FLAGS.A: маскировка инертных голов (*rubi-inert-mask*, эксперимент шага 2: теряла задачи, где правила
+; порта рассчитаны на активированную форму) и переключатель Unify на входе (*rubi-inert-unify*) удалены —
+; обе работали только на пути прежней формы входа (simplify), которого после удаления *rubi-nf* нет.
 ; RUBI.CH4.5: отрицательная степень тригонометрической головы внутри суммы. В порте heads
 ; sec/csc/tan/cot живут как отрицательные степени sin/cos (ac-norm: sec^2 -> cos^-2), а клаузы
 ; Unify/DeactivateTrig исходника записаны для инертных голов как отдельных имён: (a+b Cos[v])^n
@@ -2524,16 +2407,10 @@
           r))
       (rubi-simplify-inert-1 e x)))
 (define (rubi-simplify-inert-1 e x)
-  (if *rubi-nf*
-      ; RUBI.NF: автовычисление языка правил Rubi не делает тригонометрических тождеств — ни общего simplify
-      ; (tan → sin/cos), ни DeactivateTrig/Fix/Unify на входе. Мост к инертной форме остаётся хвостовым
-      ; правилом 4.1.0.1 #1 (rubi-deactivate-trig), как в исходнике.
-      (rubi-nf e)
-      (let* ((m (if *rubi-inert-mask* (rubi-inert-mask e x) (list e '())))
-             (u (rubi-inert-unmask (simplify (car m)) (cadr m)))
-             (v (if (not *rubi-inert-unify*) u (rubi-inert-normalize-trig u x))))
-        (if *rubi-prof* (set! *rubi-p-inertn* (+ *rubi-p-inertn* 1)))
-        v)))
+  ; RUBI.NF: автовычисление языка правил Rubi не делает тригонометрических тождеств — ни общего simplify
+  ; (tan → sin/cos), ни DeactivateTrig/Fix/Unify на входе. Мост к инертной форме остаётся хвостовым
+  ; правилом 4.1.0.1 #1 (rubi-deactivate-trig), как в исходнике.
+  (rubi-nf e))
 ; Роль DeactivateTrig (IUF.m:6194-6195) в порте: фаза аргумента (DeactivateTrigAux, 6198-6219), затем
 ; FixInertTrigFunction (6228-6484) и UnifyInertTrigFunction (6549-7362). Этой же функцией пользуется правило
 ; 4.1.0.1 #1 (utils.lisp: rubi-deactivate-trig), поэтому повторный вызов её не меняет — самовызова нет.
@@ -2549,14 +2426,7 @@
             ; RUBI.CH4.5: sec/csc/tan/cot в порте — отрицательные степени sin/cos; «cos-сумма»
             ; из них не унифицируется, если это не произведение голов (см. ниже): иначе теряется
             ; sec-форма правила 4.5.7 #9
-            (and (rubi-inert-neg-trig-power-in-sum? v) (not (rubi-inert-unify-able? v x)))
-            ; RUBI.HYP: форма после гиперболических клауз DeactivateTrigAux (IUF.m:6210-6218) —
-            ; тригонометрия мнимого аргумента; cos[I v] -> sin[I v + Pi/2] (IUF.m:6588-6590) её
-            ; ломает (обратный переход к sinh/cosh в rubi-hyp-from-imag ждёт мнимый аргумент).
-            ; RUBI.CH567.3: флаг — для сравнения «с нормализацией мнимого аргумента» (см. замер в
-            ; research/rubi/ch567-tainted.md): гипотеза — без нормализации правила глав 2.x (индекс
-            ; записан в sin-форме) не видят cos[I v]^n и задача умирает.
-            (and *rubi-inert-imag* (contains-sym? v '%i)))
+            (and (rubi-inert-neg-trig-power-in-sum? v) (not (rubi-inert-unify-able? v x))))
         v
         ; RUBI.CH4.3: порядок исходника — сначала FixInertTrigFunction (6228-6484), затем Unify (6549+)
         (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function v x) x))))
@@ -2627,9 +2497,7 @@
                  ; RUBI.NF.2: под единой формой вход приходит как (^ E u), поэтому E в ответе разворачивается
                  ; всегда (иначе наружу уходили Ei(1+x)/E и т. п.); без флага — прежнее условие, иначе
                  ; ответы вида exp(asinh(x)) теряли форму и проверка упиралась в бюджет.
-                 (let* ((raw (let ((r1 (rubi-fold-log-e (if (or *rubi-nf* (not (contains-sym? e0 'E)))
-                                                          (rubi-restore-e r)
-                                                          r))))
+                 (let* ((raw (let ((r1 (rubi-fold-log-e (rubi-restore-e r))))
                                (if (rubi-has-ell? r1) (rubi-ell-convert r1) r1)))
                         ; RUBI.HYP: гиперболические входы Rubi сводит к тригонометрии мнимого аргумента
                         ; (IUF.m:6210-6218); обратно — как Simplify исходника Rubi на ответе.
@@ -2645,7 +2513,7 @@
                    ; RUBI.SYM.4: под единой формой ответ разворачивается из E в exp (см. выше), поэтому и вход
                    ; для сверки берётся в той же записи: иначе (^ E (* 2 x)) не сходится с (* 1/2 (exp (* 2 x)))
                    ; и готовый ответ отвергался как «другая форма» (∫E^x cosh x, ∫exp(asinh x)).
-                   (let* ((ec (if *rubi-nf* (rubi-restore-e e) e))
+                   (let* ((ec (rubi-restore-e e))
                           (fast (and (null? back) (equal? r2 r)))
                           (f1 (or fast (rubi-int-check-search r2 ec x)))
                           (f2 (and f1 (car (capture-conditions (lambda () (rubi-final-check-ok? r2 (simplify ec) x)))))))

@@ -2,7 +2,7 @@
 ; Rubi 4.17.3.0 — 4 Trig functions/4.1 Sine/4.1.3.1 (a+b sin)^m (c+d sin)^n (A+B sin).m
 ; Copyright (c) 2018 Rule-Based-Integration Organization (MIT); текст лицензии — lib/rubi/LICENSE-RUBI.txt
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
-; Отличия единой формы (*rubi-nf* #t): ("id" образец головы мин-множителей показатели); образцы уже нормализованы (rubi-nf, tools/rubi/precompute.mjs). Файл читается только при *rubi-nf* #t.
+; Отличия единой формы: ("id" образец головы мин-множителей показатели); образцы уже нормализованы (rubi-nf, tools/rubi/precompute.mjs). Файл читается всегда.
 (rubi-rules-nf-data '(
   ("Rubi 4.1.3.1 #4" (* (+ ?A. (* ?B. (sin (+ ?e. (* ?f. x))))) (^ (+ ?a (* ?b. (sin (+ ?e. (* ?f. x))))) -1/2) (^ (+ ?c (* ?d. (sin (+ ?e. (* ?f. x))))) -1/2)) (sin + sin + sin) 3 (-1/2 -1/2))
   ("Rubi 4.1.3.1 #17" (* (+ ?A. (* ?B. (sin (+ ?e. (* ?f. x))))) (^ (+ ?a (* ?b. (sin (+ ?e. (* ?f. x))))) -1/2) (^ (+ ?c. (* ?d. (sin (+ ?e. (* ?f. x))))) -1/2)) (sin sin + sin) 3 (-1/2 -1/2))

@@ -52,17 +52,14 @@
 ; прямой, а фильтр движка ослабляется в двух местах: головы csc/cot/sec считаются найденными при наличии
 ; sin/tan/cos (rubi-head-alias) и показатель образца принимается при наличии обратного по знаку
 ; (rubi-exps-subset?). Тесты 4–5 охраняют эти три места.
-; RUBI.SYM.3: форма выбирается явно. Единая форма (*rubi-nf* #t) — автовычисление языка правил Rubi:
-; sec/csc/cot остаются своими головами; старая форма (#f) — ac-norm сводит их к степеням
-; sin/cos/tan, tan/cot/sec/csc живут как отрицательные степени. Тест проверяет договорённость ТОЙ
-; формы, которую выбирает, и возвращает флаги как были.
+; RUBI.FLAGS.A: форма Rubi одна — единая (автовычисление языка правил: sec/csc/cot остаются своими
+; головами, ac-trig-recip #f). with-form выставляет только флаг матчера ac-norm: #t (умолчание match.lisp)
+; сводит sec/csc/cot к степеням sin/cos/tan — так проверяется сам ac-norm; флаг возвращается как был.
 (define (with-form nf? f)
-  (let ((saved *rubi-nf*))
-    (set! *rubi-nf* nf?)
+  (let ((saved (ac-trig-recip)))
     (ac-trig-recip! (not nf?))
     (let ((r (f)))
-      (set! *rubi-nf* saved)
-      (ac-trig-recip! (not saved))
+      (ac-trig-recip! saved)
       r)))
 
 (deftest "rubi-ch4/4: ac-norm — старая форма сводит csc/cot/sec, единая оставляет головами"
@@ -161,22 +158,8 @@
   ; FixInertTrigFunction: произведение двух голов сводится к одной (6237-6309, 6312-6318)
   (assert-equal '(* (^ (cos x) -3) (^ (sin x) -1))
                 (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 3) (^ (sin x) -1)) 'x))
-  ; Старая форма: sec^3 — «моном по одной голове», DeactivateTrig его не трогает (прогресса нет);
-  ; вложенная структура унифицируется: cos -> sin(x+Pi/2) (6588-6590), шлюз видит изменение.
-  (with-form #f
-   (lambda ()
-     (assert-equal '(^ (sec x) 3) (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x))
-     (assert-true (not (rubi::rubi-inert-trig-progress? '(^ (sec x) 3) 'x)))
-     (assert-equal '(^ (+ a (* b (sin (+ x (/ pi 2))))) 1/2)
-                   (rubi::rubi-deactivate-trig '(^ (+ a (* b (cos x))) 1/2) 'x))
-     (assert-true (not (equal? (rubi::rubi-deactivate-trig '(^ (+ a (* b (cos x))) 1/2) 'x)
-                               '(^ (+ a (* b (cos x))) 1/2))))
-     (assert-equal '(* (^ (sin x) -2) (^ (sin x) -3))
-                   (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (csc x) 3)) 'x))
-     (assert-equal '(* (^ (cot x) -2) (cot x))
-                   (rubi::rubi-fix-inert-trig-function '(* (^ (tan x) 2) (cot x)) 'x))))
-  ; Единая форма: ac-norm не сводит sec к cos^-1, поэтому DeactivateTrig видит инертную голову, а
-  ; таблица Unify при *rubi-nf* активна (inert.lisp: rubi-inert-generated-active?) — форма меняется.
+  ; Единая форма (RUBI.FLAGS.A: прежняя форма с ручным портом клауз Fix удалена): ac-norm не сводит sec к
+  ; cos^-1, поэтому DeactivateTrig видит инертную голову, а таблица Unify (inert.lisp) активна — форма меняется.
   ; Замена идёт клаузой Unify, а не FixInertTrigFunction, поэтому rubi-inert-trig-progress? (он мерит
   ; только шаг Fix) остаётся #f: изменение проверяем самим DeactivateTrig.
   (with-form #t
@@ -229,12 +212,8 @@
   ; произведение сумм одной головы (a+b Tan)^m (c+d Tan)^n клаузой не покрыто — форма не меняется
   (assert-true (not (rubi::rubi-inert-unify-product
                      (quote (* (^ (+ a (* b (tan x))) 2) (^ (+ c (* d (tan x))) 3))) (quote x))))
-  ; входной шлюз: произведение двух голов нормализуется, Fix+Unify сводят его к одной голове.
-  ; В старой форме sec записан степенью cos, в единой остаётся головой до DeactivateTrig.
-  (with-form #f
-   (lambda ()
-     (assert-equal (quote (* (^ (sec x) -1) (^ (sin x) -1)))
-                   (rubi::rubi-deactivate-trig (quote (* (cos x) (csc x))) (quote x)))))
+  ; входной шлюз: произведение двух голов нормализуется, Fix+Unify сводят его к одной голове;
+  ; в единой форме sec остаётся головой до DeactivateTrig.
   (with-form #t
    (lambda ()
      ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
@@ -248,13 +227,6 @@
   ; это делал (ветка else). Без обхода cos[x] внутри произведения с x-зависимым нетриг-множителем не
   ; переходил в sin[x+Pi/2], шлюз DeactivateTrig не менял подзадачу ∫cos x/x, правило 4.1.10 #7 не
   ; срабатывало — под единой формой ∫log x·sin x уходил в unknown (risch: R2.3).
-  ; Старая форма: ac-norm пишет Pi/2 делением.
-  (with-form #f
-   (lambda ()
-     (assert-equal '(* (sin (+ x (/ pi 2))) (^ x -1))
-                   (rubi::rubi-deactivate-trig '(* (cos x) (^ x -1)) 'x))
-     (assert-equal '(* (sin (+ x (/ pi 2))) (exp x))
-                   (rubi::rubi-deactivate-trig '(* (cos x) (exp x)) 'x))))
   ; Единая форма: таблица Unify активна, Pi/2 — произведение 1/2·Pi.
   (with-form #t
    (lambda ()
@@ -279,11 +251,7 @@
   ; «cos-сумма» из отрицательной степени не нормализуется, произведение голов — нормализуется
   (assert-equal (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2)))
                 (rubi::rubi-deactivate-trig (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2))) (quote x)))
-  ; произведение голов: форма зависит от режима — старая (sec степенью cos) и единая (голова)
-  (with-form #f
-   (lambda ()
-     (assert-equal (quote (* (^ (sec x) 2) (^ (sin x) -1)))
-                   (rubi::rubi-deactivate-trig (quote (* (^ (cos x) -2) (csc x))) (quote x)))))
+  ; произведение голов (единая форма; прежняя форма удалена, RUBI.FLAGS.A)
   (with-form #t
    (lambda ()
      ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
@@ -318,32 +286,24 @@
 ; Ответы с эллиптическими F/E: численная проверка идёт по точкам из области вещественности
 ; (int-numchk-points), иначе cos(x)^(-1/2) при x = 11/5 даёт комплексный корень и верный ответ
 ; отвергался. Проверяем обе формы и что в ответе нет невычисленного integrate.
-(deftest "rubi-ch4/16: шлюз DeactivateTrig до перебора — cos^(-k/2) и sec^(k/2) в обеих формах"
+(deftest "rubi-ch4/16: шлюз DeactivateTrig до перебора — cos^(-k/2) и sec^(k/2)"
   (rch4-fresh)
-  (let ((old rubi::rubi-time-limit) (old-nf *rubi-nf*)
+  (let ((old rubi::rubi-time-limit)
         (cases (list "sin(x)^(-1/2)" "cos(x)^(-1/2)" "cos(x)^(-3/2)" "cos(x)^(-5/2)"
                      "sec(x)^(3/2)" "sec(x)^(5/2)" "(2 + 3*cos(x))*sec(x)^(5/2)")))
     (unwind-protect
      (begin
        (set! rubi::rubi-time-limit 120.0)
+       (rubi-integrate 1 'x)                 ; загрузка правил
        (for-each
-        (lambda (nf?)
-          (set! *rubi-nf* nf?)
-          (rubi::rubi-form-sync)
-          (rubi-integrate 1 'x)                 ; загрузка правил в выбранной форме
-          (for-each
-           (lambda (s)
-             (let* ((e (math-read s))
-                    (r (rubi-integrate e 'x)))
-               (assert-true (not (equal? r 'unknown)))
-               (assert-true (not (contains-sym? r 'integrate)))
-               (assert-true (rubi::rubi-int-check r e 'x))))
-           cases))
-        (list #f #t)))
-     (begin
-       (set! rubi::rubi-time-limit old)
-       (set! *rubi-nf* old-nf)
-       (rubi::rubi-form-sync)))))
+        (lambda (s)
+          (let* ((e (math-read s))
+                 (r (rubi-integrate e 'x)))
+            (assert-true (not (equal? r 'unknown)))
+            (assert-true (not (contains-sym? r 'integrate)))
+            (assert-true (rubi::rubi-int-check r e 'x))))
+        cases))
+     (set! rubi::rubi-time-limit old))))
 
 
 (deftest "rubi-ch4/12: TryPureTanSubst по исходнику (IUF.m:6099-6107)"

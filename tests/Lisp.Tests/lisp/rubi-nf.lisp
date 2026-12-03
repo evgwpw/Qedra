@@ -43,27 +43,9 @@
   (nf-is '(sqrt (* 4 x)) '(* 2 (^ x 1/2)))
   (nf-is '(sqrt (* a b)) '(^ (* a b) 1/2)))
 
-; RUBI.TRIG: тригонометрия в rubi-nf — форма ядра (*rubi-trig-nf* #t по умолчанию); тесты головной формы идут при #f
-(define (with-trig-nf v f)
-  (let ((old *rubi-trig-nf*))
-    (set! *rubi-trig-nf* v)
-    (unwind-protect (f) (set! *rubi-trig-nf* old))))
-
-(deftest "rubi-nf: тригонометрия в форме ядра (sec -> cos^-1, tan -> sin cos^-1, как math-eval)"
-  (with-trig-nf #t
-    (lambda ()
-      (nf-is '(sec x) '(^ (cos x) -1))
-      (nf-is '(^ (csc x) 2) '(^ (sin x) -2))
-      (nf-is '(tan x) '(* (sin x) (^ (cos x) -1)))
-      (nf-is '(^ (tan x) 2) '(* (^ (sin x) 2) (^ (cos x) -2)))
-      (nf-is '(cot x) '(* (cos x) (^ (sin x) -1)))
-      (nf-is '(^ (sec x) 1/2) '(^ (^ (cos x) -1) 1/2))
-      (nf-is '(* (^ (sec x) 2) (tan x)) '(* (^ (cos x) -3) (sin x)))
-      (assert-equal (rubi::nf-acsort (rubi-nf (math-eval "tan(x)^2/sec(x)")))
-                    (rubi::nf-acsort (rubi-nf '(/ (^ (tan x) 2) (sec x))))))))
-
-(deftest "rubi-nf: тригонометрия и скобки не трогаются (одна форма — головы Rubi; *rubi-trig-nf* #f)"
- (with-trig-nf #f (lambda ()
+; RUBI.FLAGS.A: тригонометрия в rubi-nf — головы исходника Rubi (форма ядра sec -> cos^-1 удалена вместе с *rubi-trig-nf*)
+(deftest "rubi-nf: тригонометрия и скобки не трогаются (одна форма — головы Rubi)"
+ (begin
   (nf-is '(tan x) '(tan x))
   (nf-is '(sec x) '(sec x))
   (nf-is '(cot x) '(cot x))
@@ -75,7 +57,7 @@
   (assert-equal (ac-norm '(sec x)) '(sec x))
   (assert-equal (ac-norm '(^ (cot x) 2)) '(^ (cot x) 2))
   (ac-trig-recip! #t)
-  (assert-equal (ac-norm '(sec x)) '(^ (cos x) -1)))))
+  (assert-equal (ac-norm '(sec x)) '(^ (cos x) -1))))
 
 (deftest "rubi-nf: форма идемпотентна (норма дважды = норма один раз)"
   (for-each
@@ -85,8 +67,6 @@
          '(sqrt (* 4 (^ x 2))) '(* (exp x) (^ (exp x) -1)) '(+ (/ a b) (/ c d)))))
 
 (deftest "rubi-nf: интегралы, где форма решает (Rubi узнаёт правило)"
-  ; флаг включается только на время проверки: по умолчанию единая форма выключена (шаги 2–3 карточки)
-  (set! *rubi-nf* #t)
   (ac-trig-recip! #f)
   ; tan и sec остаются головами: правила 4.1/4.2 на них есть, на sin·cos^-1 — нет
   (assert-equal (integrate '(tan x) 'x) '(* -1 (log (cos x))))
@@ -94,7 +74,6 @@
                 '(log (* (+ 1 (sin x)) (^ (cos x) -1))))
   (assert-equal (integrate '(* (sin x) (cos x)) 'x) '(* 1/2 (^ (sin x) 2)))
   (assert-equal (integrate '(/ 1 (+ 1 (^ x 2))) 'x) '(atan x))
-  (set! *rubi-nf* #f)
   (ac-trig-recip! #t))
 
 
@@ -157,9 +136,7 @@
 
 (deftest "rubi-nf/conf: расхождения, которые исходник Rubi тоже не сводит, остаются"
   ; нет тригонометрических тождеств; x (x y)^r с символьным произведением и 2^(2+u) против 4·2^u не склеиваются
-  ; (при *rubi-trig-nf* #f; в форме ядра sec = 1/cos, это целиком смысл RUBI.TRIG)
-  (assert-true (not (equal? (with-trig-nf #f (lambda () (rubi-nf '(sec x)))) (rubi-nf '(/ 1 (cos x))))))
-  (assert-equal (with-trig-nf #t (lambda () (rubi-nf '(sec x)))) (rubi-nf '(/ 1 (cos x))))
+  (assert-true (not (equal? (rubi-nf '(sec x)) (rubi-nf '(/ 1 (cos x))))))
   (assert-true (not (equal? (rubi-nf '(* x y (^ (* x y) 1/2))) (rubi-nf '(^ (* x y) 3/2)))))
   (assert-true (not (equal? (rubi-nf '(^ 2 (+ 2 u))) (rubi-nf '(* 4 (^ 2 u)))))))
 
@@ -190,20 +167,15 @@
 
 (deftest "rubi-nf/2: FixInertTrigFunction по таблице сводит обратные головы"
   ; IUF 6237: csc[v]^m*(c*sin[w])^n -> sin[v]^(-m)*(c*sin[w])^n
-  ; (таблица написана на головах: в форме ядра rubi-nf до неё раскладывает csc/sec/tan, поэтому проверка при *rubi-trig-nf* #f)
-  (let ((old rubi::*rubi-inert-generated*))
-    (rubi::rubi-inert-generated! #t)
-    (with-trig-nf #f
-      (lambda ()
-        ; RUBI.TRIG.4: csc^m теперь совпадает и со степенью sin (m = -k), поэтому таблица доводит произведение до конца:
-        ; sin^-2 sin^3 -> sin (раньше результат оставался как после одной клаузы 6237)
-        (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (sin x) 3)) 'x)
-                      '(sin x))
-        (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 2) (^ (cos x) 2)) 'x)
-                      1)
-        ; терминальная клауза 6484: больше нечего переписывать — выражение остаётся собой
-        (assert-equal (rubi::rubi-fix-inert-trig-function '(tan x) 'x) '(tan x))))
-    (rubi::rubi-inert-generated! old)))
+  ; (таблица написана на головах)
+  ; RUBI.TRIG.4: csc^m теперь совпадает и со степенью sin (m = -k), поэтому таблица доводит произведение до конца:
+  ; sin^-2 sin^3 -> sin (раньше результат оставался как после одной клаузы 6237)
+  (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (sin x) 3)) 'x)
+                '(sin x))
+  (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 2) (^ (cos x) 2)) 'x)
+                1)
+  ; терминальная клауза 6484: больше нечего переписывать — выражение остаётся собой
+  (assert-equal (rubi::rubi-fix-inert-trig-function '(tan x) 'x) '(tan x)))
 
 (deftest "rubi-nf/4: prepared-образцы таблицы Unify кэшируются по форме (RUBI.SYM.4)"
   ; ac-build-prepared нормализует образец через ac-norm, а ac-norm смотрит *ac-trig-recip*: в старой
@@ -221,35 +193,27 @@
         (assert-true (not (contains-sym? (car p2) 'sin))) ; единая: csc остаётся головой
         (assert-true (not (equal? p1 p2)))))
     (ac-trig-recip! old))
-  ; rubi-form-sync пересобирает кэш вместе с индексом: после смены формы он пуст
-  (let ((oldn *rubi-nf*))
-    (set! *rubi-nf* #f)
-    (rubi::rubi-form-sync)
-    (set! *rubi-nf* #t)
-    (rubi::rubi-form-sync)          ; смена формы -> кэш пуст
-    (rubi::rubi-fix-inert-trig-function '(^ (csc x) 4) 'x)
-    (assert-true (> (hash-count rubi::*rubi-inert-prep*) 0))
-    (set! *rubi-nf* #f)
-    (rubi::rubi-form-sync)          ; снова смена формы -> кэш пуст
-    (assert-equal 0 (hash-count rubi::*rubi-inert-prep*))
-    (set! *rubi-nf* oldn)))
+  ; rubi-form-sync (разовая настройка на первый вызов) сбрасывает кэш вместе с пересборкой индекса
+  (rubi::rubi-form-sync)
+  (rubi::rubi-fix-inert-trig-function '(^ (csc x) 4) 'x)
+  (assert-true (> (hash-count rubi::*rubi-inert-prep*) 0))
+  (set! rubi::*rubi-form-ready* #f)
+  (rubi::rubi-form-sync)
+  (assert-equal 0 (hash-count rubi::*rubi-inert-prep*)))
 
 ; --- RUBI.NF.CH48: классы потерь единой формы в главах 4 и 8 ---
 ; (1) глава 8.9: образцы .nf.lisp записаны именами исходника Rubi (ProductLog); подмена ставила их в правило
 ; без переименования в голову диалекта lambert_w — правила 8.9 не совпадали вовсе.
 (deftest "rubi-nf/ch48: ProductLog из .nf.lisp совпадает с lambert_w (8.9)"
-  (let ((old *rubi-nf*) (old-lim rubi::rubi-time-limit))
+  (let ((old-lim rubi::rubi-time-limit))
     (set! rubi::rubi-time-limit 30.0)
-    (set! *rubi-nf* #t)
     (rubi::rubi-form-sync)
     (let* ((e (math-read "lambert_w(a*x)^2/x^4"))
            (r (rubi-integrate e 'x)))
       (assert-true (not (equal? r 'unknown)))
       (assert-true (not (contains-sym? r 'integrate)))
       (assert-true (int-check r e 'x)))
-    (set! rubi::rubi-time-limit old-lim)
-    (set! *rubi-nf* old)
-    (rubi::rubi-form-sync)))
+    (set! rubi::rubi-time-limit old-lim)))
 
 ; (2) глава 4: под #t sec/csc/cot остаются головами, а правила 4.1.x/4.2.x записаны для cos^-n/sin^-n;
 ; смешанные формы (sec/csc вместе с sin/cos) отказывали — шлюз после перебора переводит головы в степени.
@@ -257,8 +221,7 @@
   (assert-equal (rubi::rubi-recip-to-powers '(^ (sec x) 2)) '(^ (cos x) -2))
   (assert-equal (rubi::rubi-recip-to-powers '(csc x)) '(^ (sin x) -1))
   (assert-equal (rubi::rubi-recip-to-powers '(+ (^ (cot x) 3) y)) '(+ (^ (tan x) -3) y))
-  (let ((old *rubi-nf*) (old-lim rubi::rubi-time-limit))
-    (set! *rubi-nf* #t)
+  (let ((old-lim rubi::rubi-time-limit))
     (set! rubi::rubi-time-limit 30.0)
     (rubi::rubi-form-sync)
     (assert-true (not (rubi::rubi-recip-gateway? '(^ (sec x) 2))))
@@ -270,64 +233,45 @@
          (assert-true (int-check r e 'x))))
      (list "sec(c + d*x)^4/(a*sin(c + d*x) + a)^(5/2)"
            "(a*sin(c + d*x) + a)^(3/2)*csc(c + d*x)^2"))
-    (set! rubi::rubi-time-limit old-lim)
-    (set! *rubi-nf* old)
-    (rubi::rubi-form-sync)))
+    (set! rubi::rubi-time-limit old-lim)))
 
 ; --- RUBI.GEN.3: отличия единой формы из <файл>.nf.lisp реально применяются ---
 ; GEN.2 применял их до цикла загрузки (список был пуст), а каждый файл ещё и перезаписывал список, поэтому при
 ; *rubi-nf* #t движок работал со старыми образцами — «быстрый» холодный старт был быстрым именно из-за этого.
 (define (rubi-gen3-nf-same? o r)
   ; запись .nf.lisp: (id образец головы мин-множителей показатели); запись правила: те же поля 2, 6, 7, 8
-  ; RUBI.TRIG: образцы с головами sec/csc/tan/cot приводятся к форме ядра при загрузке (rubi-renf-rules), а поля индекса
-  ; пересчитываются, поэтому у них сравнивается образец после rubi-nf
-  (if (and *rubi-trig-nf* (rubi::rubi-pat-trig-head? (nth o 1)))
-      (equal? (rubi-nf (nth o 1)) (nth r 2))
-      (and (equal? (nth o 1) (nth r 2))
-           (equal? (nth o 2) (nth r 6))
-           (equal? (nth o 3) (nth r 7))
-           (equal? (nth o 4) (nth r 8)))))
+  (and (equal? (nth o 1) (nth r 2))
+       (equal? (nth o 2) (nth r 6))
+       (equal? (nth o 3) (nth r 7))
+       (equal? (nth o 4) (nth r 8))))
 
 (deftest "rubi-nf/gen3: отличия единой формы из <файл>.nf.lisp применяются"
-  (let ((oldn *rubi-nf*))
-    ; базовая форма загружена целиком и снята: id -> образец
-    (set! *rubi-nf* #f)
-    (rubi::rubi-form-sync)
-    (rubi::rubi-ensure)
-    (let ((base (make-hash)))
-      (for-each (lambda (r) (hash-set! base (nth r 1) (nth r 2))) rubi::*rubi-rules*)
-      ; переключение в единую форму: отличия применяются при загрузке, кэш отличий пуст
-      (set! *rubi-nf* #t)
-      (rubi::rubi-form-sync)
-      (assert-equal '() rubi::*rubi-nf-overrides*)
-      (let ((rules (make-hash)))
-        (for-each (lambda (r) (hash-set! rules (nth r 1) r)) rubi::*rubi-rules*)
-        ; читаем все .nf.lisp сами: каждая запись должна совпасть с образцом правила в памяти
-        (set! rubi::*rubi-nf-overrides* '())
-        (for-each (lambda (f) (rubi::rubi-load-nf-file f)) rubi::rubi-rule-files)
-        (let* ((entries rubi::*rubi-nf-overrides*)
-               (res (let loop ((l entries) (bad 0) (miss 0))
-                      (if (null? l)
-                          (list bad miss)
-                          (let ((o (car l)) (r (hash-ref rules (car (car l)) #f)))
-                            (cond ((not r) (loop (cdr l) bad (+ miss 1)))
-                                  ((rubi-gen3-nf-same? o r) (loop (cdr l) bad miss))
-                                  (else (loop (cdr l) (+ bad 1) miss))))))))
-          (assert-true (> (length entries) 1500))
-          (assert-equal 0 (car res))    ; несовпадений образцов/полей — 0
-          (assert-equal 0 (cadr res)))  ; правил с id из .nf.lisp, которых нет в памяти, — 0
-        (set! rubi::*rubi-nf-overrides* '()))
-      ; обратно на #f: образцы снова базовые (снимок до переключения)
-      (set! *rubi-nf* #f)
-      (rubi::rubi-form-sync)
-      (let ((bad (let loop ((l rubi::*rubi-rules*) (n 0))
-                   (if (null? l)
-                       n
-                       (loop (cdr l)
-                             (if (equal? (nth (car l) 2) (hash-ref base (nth (car l) 1) #f)) n (+ n 1)))))))
-        (assert-equal 0 bad)))
-    (set! *rubi-nf* oldn)
-    (rubi::rubi-form-sync)))
+  ; правила загружаются заново целиком (как rbt-fresh в rubi-backtrack.lisp): отличия применяются при загрузке
+  (set! rubi::*rubi-rules* '())
+  (set! rubi::*rubi-ord* 0)
+  (set! rubi::*rubi-loaded* #f)
+  (set! rubi::*rubi-stage* 0)
+  (set! rubi::*rubi-bodies* (make-hash))
+  (set! rubi::*rubi-bodies-loaded* (make-hash))
+  (rubi::rubi-ensure)
+  (assert-equal '() rubi::*rubi-nf-overrides*)
+  (let ((rules (make-hash)))
+    (for-each (lambda (r) (hash-set! rules (nth r 1) r)) rubi::*rubi-rules*)
+    ; читаем все .nf.lisp сами: каждая запись должна совпасть с образцом правила в памяти
+    (set! rubi::*rubi-nf-overrides* '())
+    (for-each (lambda (f) (rubi::rubi-load-nf-file f)) rubi::rubi-rule-files)
+    (let* ((entries rubi::*rubi-nf-overrides*)
+           (res (let loop ((l entries) (bad 0) (miss 0))
+                  (if (null? l)
+                      (list bad miss)
+                      (let ((o (car l)) (r (hash-ref rules (car (car l)) #f)))
+                        (cond ((not r) (loop (cdr l) bad (+ miss 1)))
+                              ((rubi-gen3-nf-same? o r) (loop (cdr l) bad miss))
+                              (else (loop (cdr l) (+ bad 1) miss))))))))
+      (assert-true (> (length entries) 1500))
+      (assert-equal 0 (car res))    ; несовпадений образцов/полей — 0
+      (assert-equal 0 (cadr res)))  ; правил с id из .nf.lisp, которых нет в памяти, — 0
+    (set! rubi::*rubi-nf-overrides* '())))
 
 (deftest "rubi-nf/2: Log[E] сворачивается в готовом ответе"
   ; В правых частях Rubi пишет Log[F] при F = E; исходник Rubi вычисляет это в 1. Если не свернуть,

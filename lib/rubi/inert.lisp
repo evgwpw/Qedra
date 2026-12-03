@@ -16,26 +16,16 @@
 (module rubi)
 
 (define *rubi-inert-tables* (make-hash))
-; Выключатель: #t — сгенерированная таблица клауз, #f — ручной порт (utils.lisp). Включено с MATCH.ONE:
-; сопоставитель умеет вырожденные узлы + и * (OneIdentity, как в исходнике Rubi), поэтому клаузы
-; (a_.+b_.*cos[e_.+f_.*x_])^n_. совпадают и с голым cos[x]^n. Значение #f оставлено как запасной путь:
-; с ним работает ручной порт клауз, и любой дефект таблицы можно изолировать.
-(define *rubi-inert-generated* #t)
-; Действует ли таблица СЕЙЧАС. Клаузы исходника написаны на языке инертных голов (sec/csc/cot как есть) —
-; это форма автовычисления языка правил Rubi, т.е. *rubi-nf* (шаг 1). В старой форме порта (*rubi-nf* #f)
-; упрощатель и ac-norm сводят sec -> 1/cos, csc -> 1/sin, и к такой записи клаузы не применимы (проверено:
-; с включённой таблицей в старой форме падают rubi-ch4/10,11,13, rubi-c ×3, rubi-hyp/2 — все «другая
-; форма, равная по значению», — и теряются ответы rubi-ch4/6, rubi-backtrack/2). Там работает ручной
-; порт клауз (utils.lisp), написанный под эту форму; таблица включается вместе с единой формой.
-(define (rubi-inert-generated-active?) (and *rubi-inert-generated* *rubi-nf*))
+; RUBI.FLAGS.A: таблица клауз действует всегда (раньше — флаг *rubi-inert-generated*, #t с MATCH.ONE: сопоставитель
+; умеет вырожденные узлы + и * (OneIdentity, как в исходнике Rubi), поэтому клаузы (a_.+b_.*cos[e_.+f_.*x_])^n_.
+; совпадают и с голым cos[x]^n). Ручной порт клауз Fix удалён; ручной обход аргументов Unify остался как
+; продолжение таблицы (rubi-unify-inert-trig-function). Клаузы написаны на языке инертных голов — форма
+; автовычисления языка правил Rubi (единая форма, nf.lisp).
 
 ; регистрация таблицы из lib/rubi/inert-rules.lisp (вызывается при загрузке файла)
 (define (rubi-inert-clauses name entries) (hash-set! *rubi-inert-tables* name entries))
 
-; доступ к таблице и переключатель для тестов: set! на переменную модуля снаружи не действует
-; (та же причина, что у ac-trig-recip!)
 (define (rubi-inert-table name) (hash-ref *rubi-inert-tables* name))
-(define (rubi-inert-generated! v) (set! *rubi-inert-generated* v) v)
 
 ; --- вспомогательные предикаты клауз ---
 (define (rubi-integersq &rest xs) (every? integer? xs))

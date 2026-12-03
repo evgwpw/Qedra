@@ -14,28 +14,26 @@
 (define rubi-real-files
   '("1.1.1.1" "1.1.1.2" "1.1.1.3" "1.1.1.4" "1.1.1.5" "1.1.1.6" "1.1.1.7"))
 
-(define (rubi-real-setup)
+(define (rubi-real-setup-files files)
   (set! rubi::*rubi-rules* '())
   (set! rubi::*rubi-ord* 0)
-  (for-each (lambda (f) (load (string-append lib-dir "rubi/rules/" f ".lisp"))) rubi-real-files)
+  (for-each (lambda (f) (load (string-append lib-dir "rubi/rules/" f ".lisp"))) files)
   (set! rubi::*rubi-rules* (reverse rubi::*rubi-rules*))
-  ; RUBI.NF.ON: под единой формой (#t) образцы правил берутся из <файл>.nf.lisp — как в боевой загрузке
-  ; (rubi-rules-nf-data + rubi-apply-nf-overrides). Без этого тесты грузили старые образцы и под #t
-  ; получали unknown (∫1/(x+y) dy и др.): форма входа не совпадала с образцом.
-  (if *rubi-nf*
-      (begin
-        (for-each rubi::rubi-load-nf-file rubi-real-files)
-        (rubi::rubi-apply-nf-overrides)))
+  ; образцы правил берутся из <файл>.nf.lisp — как в боевой загрузке (rubi-rules-nf-data +
+  ; rubi-apply-nf-overrides). Без этого тесты грузили бы базовые образцы, а форма входа — единая:
+  ; ∫1/(x+y) dy и др. давали unknown.
+  (for-each rubi::rubi-load-nf-file files)
+  (rubi::rubi-apply-nf-overrides)
   (rubi::rubi-build-index)
   (set! rubi::*rubi-loaded* #t))
+(define (rubi-real-setup) (rubi-real-setup-files rubi-real-files))
 
-; RUBI.NF.ON: часть тестов ниже записана под старую форму утилит — выполняем их с #f и возвращаем флаг.
-(define (with-form nf? f)
-  (let ((saved *rubi-nf*))
-    (set! *rubi-nf* nf?)
-    (ac-trig-recip! (not nf?))
-    (let ((r (unwind-protect (f) (set! *rubi-nf* saved))))
-      (ac-trig-recip! (not saved))
+; RUBI.FLAGS.A: проверки матчера, записанные под договорённость ac-norm «csc/cot/sec -> степени sin/tan/cos»
+; (*ac-trig-recip* #t, умолчание match.lisp) выполняем с этим флагом явно и возвращаем прежнее значение.
+(define (with-ac-recip v f)
+  (let ((saved (ac-trig-recip)))
+    (ac-trig-recip! v)
+    (let ((r (unwind-protect (f) (ac-trig-recip! saved))))
       r)))
 
 (deftest "rubi: правило применяется и ответ проверяется"
@@ -512,7 +510,7 @@
 (define (s7-state)
   (string-append "ac-id-skip=" (to-string match::ac-id-skip) " ac-native=" (to-string match::*ac-native*)
                  " trig-recip=" (to-string (ac-trig-recip)) " ac-cache=" (to-string (length match::ac-cache))
-                 " rule-names=" (to-string (length match::ac-cache-rules)) " rubi-nf=" (to-string *rubi-nf*)
+                 " rule-names=" (to-string (length match::ac-cache-rules)) " trig-nf=" (to-string *rubi-trig-nf*)
                  " rubi-time-limit=" (to-string rubi::rubi-time-limit)))
 (define (s7-identity-count pat e)
   (let* ((cc (capture-conditions (lambda () (ac-match-all pat e 100000 :identities #t))))
@@ -547,8 +545,8 @@
   (assert-equal (rubi::rubi-pair-neg-bases (quote (* x (^ (+ a (* b x)) 1/2) (^ (+ c (* d x)) -1/2))) (quote x))
                 (quote (* x (^ (+ a (* b x)) 1/2) (^ (+ c (* d x)) -1/2))))
   ; по умолчанию ac-match не находит (a=1, v=u); с флагом — находит; результаты по умолчанию не менялись.
-  ; RUBI.NF.ON: это договорённость старой формы (ac-trig-recip), под #t она другая — проверяем явно с #f.
-  (with-form #f
+  ; Это договорённость матчера при ac-trig-recip #t (умолчание match.lisp; движок Rubi ставит #f) — проверяем явно.
+  (with-ac-recip #t
    (lambda ()
   (let ((pat (quote (* (^ (* ?a ?v) ?m) (^ (* ?b ?v) ?n))))
         (e (quote (* (^ (+ a x) 1/2) (^ (* -1 (+ a x)) -1/2)))))
@@ -561,23 +559,16 @@
     (set! match::ac-id-skip #t)
     (assert-equal (ac-match-all (quote (+ ?a ?b)) (quote (+ x y)))  (begin (set! match::ac-id-skip #f) (ac-match-all (quote (+ ?a ?b)) (quote (+ x y))))))
     (assert-equal #f match::ac-id-skip)))
-  ; RUBI.NF.ON: ниже — старые образцы правил (.lisp) и договорённость формы #f; под #t они уже другие.
-  (with-form #f
-   (lambda ()
-  (set! rubi::*rubi-rules* (quote ()))
-  (set! rubi::*rubi-ord* 0)
-  (for-each (lambda (f) (load (string-append lib-dir "rubi/rules/" f ".lisp")))
-            (append rubi-real-files (quote ("1.4.1" "1.4.2"))))
-  (set! rubi::*rubi-rules* (reverse rubi::*rubi-rules*))
-  (rubi::rubi-build-index)
-  (set! rubi::*rubi-loaded* #t)
+  ; RUBI.FLAGS.A: ниже — правила в единой форме (раньше этот блок шёл в старой форме с #f).
+  (rubi-real-setup-files (append rubi-real-files (quote ("1.4.1" "1.4.2"))))
   ; sqrt(a+bx)/sqrt(-a-bx) и sqrt(c*x^2)
+  (begin
   (let ((r (s7-rubi (quote (* x (sqrt (+ a (* b x))) (^ (sqrt (+ (* -1 a) (* -1 b x))) -1))))))
     (assert-true (not (equal? r (quote unknown)))))
   (let* ((f (quote (* x (sqrt (* c (^ x 2))) (^ (+ a (* b x)) -1))))
          (r (s7-rubi f)))
     (assert-true (not (equal? r (quote unknown))))
-    (assert-true (int-check r f (quote x)))))))
+    (assert-true (int-check r f (quote x))))))
 
 (deftest "rubi/S8: деление многочленов без броска, множество голов, файлы правил с готовыми именами"
   ; коэффициент c^-1 — для poly-* не многочлен; RUBI.C1: деление своим длинным делением (раньше запасное значение
