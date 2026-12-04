@@ -208,10 +208,7 @@
 
 (deftest "rubi-c: rubi-inert-heads-of — набор голов для пропуска унификации (регрессия пилота C0c)"
   (assert-equal '(sin) (rubi::rubi-inert-heads-of '(* a (^ (sin x) 2))))
-  (assert-equal '(sin cos) (rubi::rubi-inert-heads-of '(* (^ (sin x) 4) (^ (cos x) 3))))
-  (assert-true (rubi::rubi-inert-multi-heads? '(* (sin x) (cos x))))
-  (assert-true (not (rubi::rubi-inert-multi-heads? '(* a (sec x)))))
-  (assert-true (not (rubi::rubi-inert-multi-heads? 'a))))
+  (assert-equal '(sin cos) (rubi::rubi-inert-heads-of '(* (^ (sin x) 4) (^ (cos x) 3)))))
 
 (deftest "rubi-c: rubi-simplify-inert — унификация только при одной голове (регрессия пилота C0c)"
   ; Единая форма — это rubi-nf: вход тождественен, форму создают образцы и шлюз DeactivateTrig.

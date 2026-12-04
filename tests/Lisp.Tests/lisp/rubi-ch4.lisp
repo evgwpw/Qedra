@@ -151,9 +151,10 @@
     (assert-true (not (string-contains? t "not-equal?")))))
 
 (deftest "rubi-ch4/10: DeactivateTrig/FixInertTrigFunction по исходнику (IUF.m:6189-6484)"
-  ; Уже нормализованная форма не меняется: голый sin/cos остаются как есть (условия формы C0c),
-  ; поэтому шлюз на них не срабатывает — самовызова нет. Верно в обеих формах.
-  (assert-equal '(cos x) (rubi::rubi-deactivate-trig '(cos x) 'x))
+  ; RUBI.FLAGS.DEF: условия формы C0c сняты, поэтому и голый cos проходит таблицу Unify —
+  ; Cos[v] -> Sin[v+Pi/2] (IUF.m:6588-6590). Прежнее ожидание (cos x) охраняло портовскую
+  ; охрану формы, а не поведение источника. sin — уже канон, он не меняется.
+  (assert-equal '(sin (+ (* 1/2 pi) x)) (rubi::rubi-deactivate-trig '(cos x) 'x))
   (assert-equal '(sin x) (rubi::rubi-deactivate-trig '(sin x) 'x))
   ; FixInertTrigFunction: произведение двух голов сводится к одной (6237-6309, 6312-6318)
   (assert-equal '(* (^ (cos x) -3) (^ (sin x) -1))
@@ -239,17 +240,18 @@
      ; старой форме (там тоже sin-форма, см. ветку #f ниже)
      (assert-equal '(^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) 2))) 1/2)
                    (rubi::rubi-deactivate-trig '(^ (+ a (* b (^ (cos x) 2))) (/ 1 2)) 'x))
-     ; RUBI.CH4.5: отрицательная степень cos в сумме не унифицируется — форма 4.5.7 #9 сохраняется
-     (assert-equal '(^ (+ a (* b (^ (cos x) -2))) (/ 1 2))
+     ; RUBI.FLAGS.DEF: условия формы C0c сняты — сумма с ОТРИЦАТЕЛЬНОЙ степенью cos унифицируется
+     ; так же, как с положительной (в источнике Unify знак степени не различает: 6798-6800 —
+     ; (a+b (c Cos)^n)^p с любым n). Прежнее ожидание охраняло форму правила 4.5.7 #9; что
+     ; ∫√(a+b sec²) при этом берётся, проверяет rubi-ch4/13.
+     (assert-equal '(^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) -2))) 1/2)
                    (rubi::rubi-deactivate-trig '(^ (+ a (* b (^ (cos x) -2))) (/ 1 2)) 'x)))))
 
-(deftest "rubi-ch4/13: sqrt(a+b sec^2) — порядок нормализаций (RUBI.CH4.5)"
-  ; Порядок в исходнике: активированная форма (sec как голова) идёт в правило 4.5.7 #9, а не в
-  ; DeactivateTrig/Unify: ac-norm порта сводит sec^2 к cos^-2, и клауза (a+b Cos)^n (IUF.m:6588)
-  ; переписывала её в sin[x+Pi/2]^-2 — форма 4.5.7 #9 терялась (регрессия после CH4.3).
-  (assert-true (rubi::rubi-inert-neg-trig-power-in-sum? (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2)))))
-  ; «cos-сумма» из отрицательной степени не нормализуется, произведение голов — нормализуется
-  (assert-equal (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2)))
+(deftest "rubi-ch4/13: sqrt(a+b sec^2) — порядок нормализаций (RUBI.FLAGS.DEF)"
+  ; RUBI.FLAGS.DEF: условия формы C0c сняты — DeactivateTrig применяет Fix и Unify безусловно
+  ; (IUF.m:6194-6195), поэтому сумма с cos^-2 нормализуется в sin[x+Pi/2]^-2. Прежняя охрана
+  ; (RUBI.CH4.5) защищала форму правила 4.5.7 #9, но интеграл берётся и без неё (проверка ниже).
+  (assert-equal (quote (^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) -2))) 1/2))
                 (rubi::rubi-deactivate-trig (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2))) (quote x)))
   ; произведение голов (единая форма; прежняя форма удалена, RUBI.FLAGS.A)
   (with-form #t

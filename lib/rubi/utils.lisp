@@ -2256,16 +2256,39 @@
                                 (else (list '* (- 0 s) '%i (list 'csch zz)))))
                         w))))
             w))))
+; Слагаемое, кратное Pi: Pi -> 1, (* m Pi) -> m, (/ Pi n) -> 1/n, (/ (* m Pi) n) -> m/n; иначе #f.
+; RUBI.FLAGS.DEF: фазу записывает само Unify — cos[v] -> sin[v+Pi/2] строит (+ v (/ Pi 2))
+; (rubi-unify-trig-power), и такая запись встречается в аргументах на пути правил. Прежний split
+; понимал только Pi и (* m Pi), поэтому фаза (/ Pi 2) уходила в «остаток» и не снималась: у
+; cot(c+d·x)^(3/2) шлюз даёт -tan(c+d·x+Pi/2), фаза оставалась внутри аргумента, Tan-форма правила
+; 4.3.2.1 #46 не находилась (F2/F3, tools/rubi/cases/trig-losses.lisp).
+(define (rubi-inert-pi-multiple? t)
+  (cond ((equal? t 'pi) 1)
+        ((and (pair? t) (equal? (car t) '*))
+         (let loop ((fs (cdr t)) (coef #f) (pi? #f))
+           (cond ((null? fs) (if pi? (if coef coef 1) #f))
+                 ((equal? (car fs) 'pi) (if pi? #f (loop (cdr fs) coef #t)))
+                 ((number? (car fs)) (if coef #f (loop (cdr fs) (car fs) pi?)))
+                 (else #f))))
+        ((and (pair? t) (equal? (car t) '/) (= (length t) 3) (number? (caddr t)))
+         (let ((num (rubi-inert-pi-multiple? (cadr t))))
+           (if num (/ num (caddr t)) #f)))
+        (else #f)))
 ; аргумент v = m*Pi + u с рациональным m -> (m . u); иначе #f (тогда ReduceInertTrig[func,u], IUF.m:6504)
+; RUBI.FLAGS.DEF: фаза может стоять и во вложенной подсумме — при сборке коэффициентов порт даёт
+; (+ (+ (* %i a) (* 1/2 pi)) (* (* %i b) x)). Такой узел разбирается рекурсивно, но структура остатка
+; сохраняется: подсумма без фазы остаётся подсуммой.
 (define (rubi-inert-phase-split v x)
   (if (and (pair? v) (equal? (car v) '+))
       (let loop ((ts (cdr v)) (m 0) (rest '()))
         (cond ((null? ts) (if (equal? m 0) #f (cons m (rubi-inert-sum-of (reverse rest)))))
-              ((equal? (car ts) 'pi) (loop (cdr ts) (+ m 1) rest))
-              ((and (pair? (car ts)) (equal? (car (car ts)) '*)
-                    (member? 'pi (cdr (car ts))) (number? (cadr (car ts))))
-               (loop (cdr ts) (+ m (cadr (car ts))) rest))
-              (else (loop (cdr ts) m (cons (car ts) rest)))))
+              (else (let* ((t (car ts))
+                           (c (rubi-inert-pi-multiple? t))
+                           (sub (and (not c) (pair? t) (rubi-inert-phase-split t x))))
+                      (cond (c (loop (cdr ts) (+ m c) rest))
+                            (sub (loop (cdr ts) (+ m (car sub))
+                                       (if (equal? (cdr sub) 0) rest (cons (cdr sub) rest))))
+                            (else (loop (cdr ts) m (cons t rest))))))))
       #f))
 (define (rubi-inert-sum-of ts)
   (cond ((null? ts) 0) ((null? (cdr ts)) (car ts)) (else (cons '+ ts))))

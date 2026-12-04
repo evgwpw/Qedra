@@ -2217,63 +2217,12 @@
             (set! *rubi-trace-log* '())
             (string-join (cons head recs) (format "~%")))))))
 
-; RUBI.CH-C0c: нормализация входа — simplify + DeactivateTrig + UnifyInertTrigFunction (ред. C0c.4).
+; RUBI.CH-C0c: нормализация входа — DeactivateTrig = DeactivateTrigAux + FixInertTrigFunction + UnifyInertTrigFunction.
 ; Подробности — REPORT-RUBI-C0C.md; маскировка инертных голов удалена (RUBI.FLAGS.A).
-; RUBI.CH4.3: rubi-inert-heads-of/-list и rubi-unique-inert переехали в utils.lisp (нужны и
-; FixInertTrigFunction); в этом файле остаются только проверки формы для нормализации входа.
-; в выражении больше одной различной тригонометрической головы?
-
-(define (rubi-inert-multi-heads? u)
-  (let ((hs (rubi-inert-heads-of u)))
-    (and (pair? hs) (pair? (cdr hs)))))
-; моном по одной тригонометрической голове: множители без тригонометрии (числа, параметры, полиномы по x),
-; голая голова (trig arg) с аргументом без тригонометрии и её степень, произведение таких множителей.
-; Именно для этих форм в исходнике есть клаузы UnifyInertTrigFunction (IUF.m:6549-6565: u_^n_. с
-; тригонометрической головой). Вложенные структуры не унифицируем — правила порта 4.1/4.2 записаны для
-; cos-формы (регрессия: sqrt(a*cos(x)^2) — master 72 мс, с унификацией упиралось в бюджет).
-(define (rubi-inert-all-monomials? fs)
-  (or (null? fs) (and (rubi-inert-monomial? (car fs)) (rubi-inert-all-monomials? (cdr fs)))))
-; база степени: (b*cos(x))^(3/2) годится (произведение голых голов), а (a*cos(x)^2)^(1/2) — нет:
-; степень cos внутри радикала после унификации не сопоставляется ни одним правилом 4.1/4.2
-(define (rubi-inert-base-ok? b)
-  (cond ((not (pair? b)) #t)
-        ((null? (rubi-inert-heads-of b)) #t)
-        ((member? (car b) (rubi-trig-heads))
-         (and (pair? (cdr b)) (null? (rubi-inert-heads-of (cadr b)))))
-        ((equal? (car b) '*) (rubi-inert-all-bases? (cdr b)))
-        ((equal? (car b) '+) (rubi-inert-all-monomials? (cdr b)))
-        (else #f)))
-(define (rubi-inert-all-bases? bs)
-  (or (null? bs) (and (rubi-inert-base-ok? (car bs)) (rubi-inert-all-bases? (cdr bs)))))
-(define (rubi-inert-monomial? u)
-  (cond ((not (pair? u)) #t)
-        ((null? (rubi-inert-heads-of u)) #t)       ; нет тригонометрии — множитель/слагаемое как есть
-        ((member? (car u) (rubi-trig-heads))
-         (and (pair? (cdr u)) (null? (rubi-inert-heads-of (cadr u)))))
-        ((equal? (car u) '*) (rubi-inert-all-monomials? (cdr u)))
-        ((equal? (car u) '+) (rubi-inert-all-monomials? (cdr u)))
-        ((equal? (car u) '^) (and (= (length u) 3) (rubi-inert-base-ok? (cadr u))))
-        (else #f)))
-; RUBI.FLAGS.A: маскировка инертных голов (*rubi-inert-mask*, эксперимент шага 2: теряла задачи, где правила
-; порта рассчитаны на активированную форму) и переключатель Unify на входе (*rubi-inert-unify*) удалены —
-; обе работали только на пути прежней формы входа (simplify), которого после удаления *rubi-nf* нет.
-; RUBI.CH4.5: отрицательная степень тригонометрической головы внутри суммы. В порте heads
-; sec/csc/tan/cot живут как отрицательные степени sin/cos (ac-norm: sec^2 -> cos^-2), а клаузы
-; Unify/DeactivateTrig исходника записаны для инертных голов как отдельных имён: (a+b Cos[v])^n
-; (6588-6590), (a+b (c Cos[v])^n)^p (6798-6800) — там Cos стоит БЕЗ степени. Переписывание
-; cos^-2 как «cos-суммы» даёт sin[x+Pi/2]^-2 и убивает sec-форму правила 4.5.7 #9 (регрессия
-; sqrt(a+b sec^2), база 5f4e465), поэтому такие суммы не нормализуем; произведения голов —
-; по-прежнему нормализуем (6601-6612 и т. п.).
-(define (rubi-inert-neg-trig-power? u)
-  (cond ((not (pair? u)) #f)
-        ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u)) (< (caddr u) 0)
-              (pair? (cadr u)) (member? (car (cadr u)) '(sin cos)))
-         #t)
-        (else (any? rubi-inert-neg-trig-power? (cdr u)))))
-(define (rubi-inert-neg-trig-power-in-sum? u)
-  (cond ((not (pair? u)) #f)
-        ((and (equal? (car u) '+) (any? rubi-inert-neg-trig-power? (cdr u))) #t)
-        (else (any? rubi-inert-neg-trig-power-in-sum? (cdr u)))))
+; RUBI.FLAGS.DEF: условия формы C0c (несколько голов / не моном / отрицательная степень головы в сумме)
+; сняты — в источнике DeactivateTrig применяет Fix и Unify безусловно (IUF.m:6194-6195). Предикаты
+; rubi-inert-multi-heads?, rubi-inert-monomial? с помощниками и rubi-inert-neg-trig-power(-in-sum)?
+; удалены вместе с условиями: правил они больше не отбирают.
 (define (rubi-simplify-inert e x)
   (if *rubi-prof*
       (let ((t0 (clock-us)))
@@ -2289,22 +2238,10 @@
 ; Роль DeactivateTrig (IUF.m:6194-6195) в порте: фаза аргумента (DeactivateTrigAux, 6198-6219), затем
 ; FixInertTrigFunction (6228-6484) и UnifyInertTrigFunction (6549-7362). Этой же функцией пользуется правило
 ; 4.1.0.1 #1 (utils.lisp: rubi-deactivate-trig), поэтому повторный вызов её не меняет — самовызова нет.
-; Условия формы (C0c) — ниже: голый sin/cos, произведения двух голов, вложенные структуры и мнимый аргумент
-; остаются как есть, потому что правила порта записаны для этих форм.
+; RUBI.FLAGS.DEF: условия формы C0c сняты — в источнике DeactivateTrig применяет Fix и Unify безусловно
+; (IUF.m:6194-6195: UnifyInertTrigFunction[FixInertTrigFunction[DeactivateTrigAux[u,x],x],x]).
 (define (rubi-inert-normalize-trig u x)
-  (let ((v (rubi-deactivate-trig-aux u x)))
-    (if (or (and (pair? v) (member? (car v) '(sin cos)) (null? (cddr v)))
-            ; RUBI.CH4.4: произведения голов, к которым применима клауза Unify (IUF.m:6566-7361),
-            ; нормализуются и при нескольких головах — за это и отвечает rubi-inert-unify-able?
-            (and (rubi-inert-multi-heads? v) (not (rubi-inert-unify-able? v x)))
-            (and (not (rubi-inert-monomial? v)) (not (rubi-inert-unify-able? v x)))
-            ; RUBI.CH4.5: sec/csc/tan/cot в порте — отрицательные степени sin/cos; «cos-сумма»
-            ; из них не унифицируется, если это не произведение голов (см. ниже): иначе теряется
-            ; sec-форма правила 4.5.7 #9
-            (and (rubi-inert-neg-trig-power-in-sum? v) (not (rubi-inert-unify-able? v x))))
-        v
-        ; RUBI.CH4.3: порядок исходника — сначала FixInertTrigFunction (6228-6484), затем Unify (6549+)
-        (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function v x) x))))
+  (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function (rubi-deactivate-trig-aux u x) x) x))
 
 
 ; RUBI.D2: нормализованный вход задачи (как его видит rubi-int) - для форм корпуса в диагностике
