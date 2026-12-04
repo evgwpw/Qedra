@@ -156,7 +156,8 @@
 ; Применяет первую подходящую клаузу таблицы (порядок — как в IUF.m). Это переписывание ОДНОГО узла:
 ; рекурсию по подвыражениям делают сами правые части (они зовут rubi-fix-inert-trig-function).
 (define (rubi-inert-apply table u x)
-  (let ((entries (hash-ref *rubi-inert-tables* table)))
+  (let ((entries (hash-ref *rubi-inert-tables* table))
+        (nu #f))   ; RUBI.SPEED.TREE: rubi-inert-norm u — один раз на вызов, а не на каждую клаузу (u не меняется)
     (if (or (null? entries) (> rubi-inert-depth rubi-inert-depth-max))
         u
         (let loop ((es entries))
@@ -165,7 +166,7 @@
                 (else
                  (let* ((e (car es))
                         (binds (rubi-inert-first-binds (rubi-inert-prepared (nth e 1))
-                                                       (rubi-inert-norm u) x (nth e 2))))
+                                                       (or nu (begin (set! nu (rubi-inert-norm u)) nu)) x (nth e 2))))
                    (if binds
                        (let ((r (try (car (capture-conditions
                                            (lambda ()
