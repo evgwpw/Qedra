@@ -85,10 +85,9 @@
 ; объяснение отказа Rubi остаётся, но перебор правил (сколько и каких успело до бюджета) не зависит от скорости
 ; машины. Движок и проверки не меняются, пишется только журнал.
 (define *rubi-step-log* #t)
-; Семантика Rubi: первое правило, чьи образец и условие подошли, окончательное — даже если его правая
-; часть дала `unknown` (вложенный Int отказал). Перебор следующего кандидата — только после ошибки правой
-; части или провала int-check. Флаг оставлен, чтобы сравнивать с прежним поведением одним set!.
-(define *rubi-first-rule-final* #t)
+; Семантика источника: первое правило, чьи образец и условие подошли, окончательное — даже если его правая
+; часть дала `unknown` (вложенный Int отказал): Int остаётся невычисленным, следующее правило не пробуется.
+; Перебор следующего кандидата — только после ошибки правой части или провала int-check (RUBI.19, RUBI.FLAGS.D).
 
 ; ---------- RUBI.BACKTRACK (шаг 0): счётчики откатов ----------
 ; Откат — переход к следующему кандидату после того, как подошедшее по образцу и условию правило не дало принятого
@@ -101,21 +100,13 @@
 (define *rubi-bt-wins* 0)
 (define *rubi-bt-9x* '())                ; id правила главы 9, к которому пришёл откат -> сколько раз
 (define *rubi-bt-9x-n* 0)
-(define *rubi-bt-9x-task* #f)            ; в этой задаче откат уходил в главу 9
-(define *rubi-bt-no9-ne* (make-hash))    ; выражение -> #t: правило 1–8 отказало, глава 9 для него закрыта
 (define (rubi-bt-reset)
   (set! *rubi-bt-n* 0)
   (set! *rubi-bt-ne* (make-hash))
   (set! *rubi-bt-win* '())
   (set! *rubi-bt-wins* 0)
   (set! *rubi-bt-9x* '())
-  (set! *rubi-bt-9x-n* 0)
-  (set! *rubi-bt-9x-task* #f)
-  (set! *rubi-bt-no9-ne* (make-hash))
-  (set! *rubi-bt-9x-base* (make-hash))
-  (set! *rubi-bt-ne-n* (make-hash))
-  (set! *rubi-bt-ne-max* 0)
-  (set! *rubi-bt-ne-max-expr* #f))
+  (set! *rubi-bt-9x-n* 0))
 ; счётчик в alist «ключ -> число» (без set-cdr!: пересборка, как в rubi-note-reason)
 (define (rubi-bt-bump alst k)
   (let* ((old (assoc k alst))
@@ -129,20 +120,10 @@
 (define (rubi-bt-fallback ne id nx)
   (set! *rubi-bt-n* (+ *rubi-bt-n* 1))
   (hash-set! *rubi-bt-ne* ne #t)
-  (let ((k (+ 1 (hash-ref *rubi-bt-ne-n* ne 0))))
-    (hash-set! *rubi-bt-ne-n* ne k)
-    (if (> k *rubi-bt-ne-max*)
-        (begin (set! *rubi-bt-ne-max* k) (set! *rubi-bt-ne-max-expr* ne))))
-  ; RUBI.BACKTRACK: правило своей главы отказало — перебор главы 9 для этого подвыражения ограничен
-  (if (and *rubi-bt-no9* (not (equal? (rubi-rule-chapter id) "9")))
-      (hash-set! *rubi-bt-no9-ne* ne #t))
-  ; RUBI.BACKTRACK: начало перебора главы 9 на этом подвыражении — от него считаем потраченные попытки
-  (if (and nx (equal? (rubi-rule-chapter nx) "9") (not (hash-ref *rubi-bt-9x-base* ne #f)))
-      (hash-set! *rubi-bt-9x-base* ne *rubi-tries*))
+  ; счётчик: откат пришёл к правилу главы 9 (диагностика, на выбор ответа не влияет)
   (if (and nx (equal? (rubi-rule-chapter nx) "9"))
       (begin (set! *rubi-bt-9x-n* (+ *rubi-bt-9x-n* 1))
-             (set! *rubi-bt-9x* (rubi-bt-bump *rubi-bt-9x* nx))
-             (set! *rubi-bt-9x-task* #t)))
+             (set! *rubi-bt-9x* (rubi-bt-bump *rubi-bt-9x* nx))))
   #t)
 ; ответ на выражении ne дало правило id; если до этого на ne был откат — это «ответ через откат»
 (define (rubi-bt-win ne id)
@@ -151,34 +132,11 @@
              (set! *rubi-bt-win* (rubi-bt-bump *rubi-bt-win* id))))
   #t)
 
-; ---------- RUBI.BACKTRACK (шаг 1): ограничение отката ----------
-; Замер шага 0 (срезы 1.1 и 4): откат нужен — на slice-4 через него получено 5 057 ответов из 671 ok, —
-; но на задачи у края бюджета откат превращается в перебор главы 9 (подстановки): rubi-ell1/3 перебирает
-; 9.x на одном подвыражении 26 тыс. попыток и ответа не находит, хотя при ограничении решается за 16 с.
-; В Rubi такой цепочки нет: правило окончательно, а правило с 0^(-1) в правой части не прошло бы условие.
-; Ограничение: на подвыражении, где правило своей главы уже подошло и отказало, перебор главы 9 не должен
-; стоить больше *rubi-bt-9x-tries* попыток сопоставления — дальше кандидаты 9.x пропускаются.
-; 0 — предел выключен (поведение до RUBI.BACKTRACK, для сравнения «как было»); *rubi-bt-no9* #f — то же.
-; Пределы «б» (число откатов на подвыражение) и «в» (жёсткое закрытие главы 9) проверены и отклонены:
-; см. REPORT-RUBI-BACKTRACK.md (потери 67 задач slice-4 и 17 задач slice-1.1).
-(define *rubi-bt-no9* #t)
-(define *rubi-bt-9x-tries* 5000)
-(define *rubi-bt-9x-base* (make-hash))    ; выражение -> число попыток на начале перебора главы 9
-
-; замер: откаты на подвыражении (сколько и на каком именно — для отчёта и разбора)
-(define *rubi-bt-ne-n* (make-hash))
-(define *rubi-bt-ne-max* 0)
-(define *rubi-bt-ne-max-expr* #f)
-
-; Пропустить кандидата главы 9: подвыражение уже потратило на перебор 9.x больше предела попыток.
-(define (rubi-bt-9x-skip ne id)
-  (and *rubi-bt-no9*
-       (> *rubi-bt-9x-tries* 0)
-       (equal? (rubi-rule-chapter id) "9")
-       (hash-ref *rubi-bt-no9-ne* ne #f)
-       (> (- *rubi-tries* (hash-ref *rubi-bt-9x-base* ne 0)) *rubi-bt-9x-tries*)))
-
-
+; ---------- RUBI.FLAGS.D: ограничение перебора главы 9 снято ----------
+; Прежний предел *rubi-bt-9x-tries* (5 000 попыток на подвыражение после отказа правила своей главы)
+; и признак *rubi-bt-no9* были костылём RUBI.BACKTRACK: на rubi-ell1/3 перебор 9.x съедал бюджет.
+; В источнике такого ограничения нет — перебор идёт по порядку файлов до конца, а отказ правила с
+; 0^(-1) в правой части предотвращает условие правила, а не предел попыток (см. реестр, RUBI.FLAGS.D).
 
 ; Журнал причин отказа: alist (причина . число), чтобы гистограмму можно было напечатать в профиле.
 (define (rubi-note-reason why)
@@ -213,7 +171,6 @@
   (set! *rubi-p-idxn* 0)
   (set! *rubi-p-int-acc* 0)
   (set! *rubi-cond-calls* 0)
-  (set! *rubi-cond-timeouts* 0)
   (set! *rubi-cond-slow* '())
   (set! *rubi-chk-how* (make-hash))
   (set! *rubi-p-candhit* 0)
@@ -257,7 +214,6 @@
         (cons 'cand-miss *rubi-p-candmiss*)
         (cons 'cand-n *rubi-p-candn*)
         (cons 'cond-us *rubi-p-cond*)
-        (cons 'cond-timeouts *rubi-cond-timeouts*)
         (cons 'cond-slow *rubi-cond-slow*)
         (cons 'fail-reasons *rubi-fail-reasons*)
         (cons 'tries *rubi-tries*)
@@ -526,12 +482,8 @@
       (list e)))
 
 ; Замер одного вычисления условия правила: при выключенном профиле — прямой вызов без накладных.
-; Лимит на одно условие (этап B): превышение считается ложью — тяжёлое условие
-; (expand/poly-q на большом Px) иначе съедает сотни миллисекунд бюджета одной попытки.
-; ВЫКЛЮЧЕН по умолчанию (#f): на Linux-раннере call-with-time-limit на каждом условии привёл к
-; регрессии пилота (OK 46 % -> 15,6 %, 83 % таймаутов). Включать только после замера на стенде.
-(define *rubi-cond-limit* #f)
-(define *rubi-cond-timeouts* 0)
+; Лимита времени на условие нет (RUBI.FLAGS.D): в источнике условие — часть правила и своего бюджета
+; не имеет; прежний call-with-time-limit стоил ≈15 мкс на условие и давал регрессию пилота.
 (define *rubi-cond-errors* 0)   ; сколько условий упало с ошибкой (диагностика)
 
 (define (rubi-cond-check id f binds)
@@ -546,12 +498,7 @@
                      (let ((m (string-append id " | cond | " (substring (to-string err) 0 (min 80 (string-length (to-string err)))))))
                        (hash-set! *rubi-errors* m (+ 1 (hash-ref *rubi-errors* m 0))))
                      #f))))
-         (w (if *rubi-cond-limit*
-                (call-with-time-limit *rubi-cond-limit* g)
-                (list 'ok (g))))
-         (v (if (and (pair? w) (equal? (car w) 'ok))
-                (cadr w)
-                (begin (set! *rubi-cond-timeouts* (+ *rubi-cond-timeouts* 1)) #f))))
+         (v (g)))
     (if t0
         (let ((us (- (clock-us) t0)))
           (set! *rubi-p-cond* (+ *rubi-p-cond* us))
@@ -1616,15 +1563,10 @@
 ; (symbolica-integrate, src/lib.rs:677-691, MIT): Int[v, x] внутри вычисления Int[u, x] при v = u — цикл,
 ; ответ unknown. Раньше цикл ловила только глубина rubi-max-depth (32) — она же ограничивает законные
 ; цепочки правил, поэтому порог приходилось держать большим, а самоповтор на другой глубине не ловился.
-(define *rubi-cycle-guard* #f)          ; RUBI.SYM.2.2: защита от цикла по (выражение, переменная) — выключена, см. rubi-int-body
-(define *rubi-active* (make-hash))       ; (выражение переменная) -> сколько раз на текущей цепочке
-(define (rubi-active-hit? ne x) (> (hash-ref *rubi-active* (list ne x) 0) 0))
-(define (rubi-active-push ne x)
-  (let* ((k (list ne x)) (n (+ 1 (hash-ref *rubi-active* k 0))))
-    (hash-set! *rubi-active* k n)))
-(define (rubi-active-pop ne x)
-  (let* ((k (list ne x)) (n (- (hash-ref *rubi-active* k 0) 1)))
-    (if (<= n 0) (hash-remove! *rubi-active* k) (hash-set! *rubi-active* k n))))
+; RUBI.SYM.2.2: отдельной защиты «этот интеграл уже считается в цепочке» нет (RUBI.FLAGS.D): пилот defd37c
+; показал −2 402 (1 702 быстрых потери) — наша нормализация сводит к одному ne разные для Rubi формы, и
+; законный шаг правила выглядел циклом. Настоящий цикл ловят таблица «правило + выражение» в rubi-loop*
+; (проверка *rubi-stack*) и предел глубины rubi-max-depth, как и в источнике (порядок файлов + окончательность).
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
@@ -1637,39 +1579,32 @@
                 #f))
          (_ (if tn (set! *rubi-p-norm* (+ *rubi-p-norm* (- (clock-us) tn))))))
     (cond
-      ; RUBI.SYM.2: самоповтор интеграла на текущей цепочке — цикл шлюза/правила, а не задача
-      ; выключено по умолчанию (*rubi-cycle-guard* #f): пилот defd37c −2 402 (1 702 быстрых потери) — наша
-      ; нормализация сводит к одному ne разные для Rubi формы, и законный шаг правила выглядел циклом
-      ((and *rubi-cycle-guard* (rubi-active-hit? ne x)) (rubi-fail 'cycle))
       ; детерминированный бюджет: предел числа попыток сопоставления на задачу
       ((> *rubi-tries* *rubi-tries-limit*) (rubi-fail 'tries))
       ((rubi-steps-over?) (rubi-fail 'budget))
       ((> *rubi-depth* rubi-max-depth) (rubi-fail 'depth))
       (#t
-       (rubi-active-push ne x)
-       (unwind-protect
-        (let ((memo (hash-ref *rubi-memo* ne #f)))
-          (if memo
-              (cdr memo)
-              (let ((r (let ((base (rubi-base-int ne x)))
-                         (if base
-                             base
-                             (begin
-                               (if *rubi-seen* (set! *rubi-seen* (cons ne *rubi-seen*)))
-                               ; RUBI.FLAGS.B: шлюз DeactivateTrig — правилом 4.1.0.1 #1 в общем
-                               ; переборе (rubi-loop*; рубрика про шлюз ниже), на своём месте в
-                               ; порядке источника. Отдельной фазы движка до и после перебора нет.
-                               (rubi-loop ne orig x))))))
-                ; RUBI.SYM.2: кэш подзадач на корневой вызов — аналог cached_integral эталона
-                ; (symbolica-integrate, src/lib.rs:680, MIT). Успех кэшируется всегда; детерминированный
-                ; отказ (нет подходящего правила, цикл, отказ шлюза) — тоже, чтобы повторная подзадача не
-                ; пересчитывалась. Отказы по бюджету/лимиту попыток/глубине зависят от контекста и в кэш
-                ; не пишутся (прежнее поведение).
-                (cond ((not (equal? r 'unknown)) (hash-set! *rubi-memo* ne (cons #t r)))
-                      ((member? *rubi-last-reason* '(no-rule cycle gateway gateway-seen))
-                       (hash-set! *rubi-memo* ne (cons #f r))))
-                r)))
-        (rubi-active-pop ne x))))))
+       (let ((memo (hash-ref *rubi-memo* ne #f)))
+         (if memo
+             (cdr memo)
+             (let ((r (let ((base (rubi-base-int ne x)))
+                        (if base
+                            base
+                            (begin
+                              (if *rubi-seen* (set! *rubi-seen* (cons ne *rubi-seen*)))
+                              ; RUBI.FLAGS.B: шлюз DeactivateTrig — правилом 4.1.0.1 #1 в общем
+                              ; переборе (rubi-loop*; рубрика про шлюз ниже), на своём месте в
+                              ; порядке источника. Отдельной фазы движка до и после перебора нет.
+                              (rubi-loop ne orig x))))))
+               ; RUBI.SYM.2: кэш подзадач на корневой вызов — аналог cached_integral эталона
+               ; (symbolica-integrate, src/lib.rs:680, MIT). Успех кэшируется всегда; детерминированный
+               ; отказ (нет подходящего правила, цикл, отказ шлюза) — тоже, чтобы повторная подзадача не
+               ; пересчитывалась. Отказы по бюджету/лимиту попыток/глубине зависят от контекста и в кэш
+               ; не пишутся (прежнее поведение).
+               (cond ((not (equal? r 'unknown)) (hash-set! *rubi-memo* ne (cons #t r)))
+                     ((member? *rubi-last-reason* '(no-rule cycle gateway gateway-seen))
+                      (hash-set! *rubi-memo* ne (cons #f r))))
+               r)))))))
 
 ; Базовые определения Int из ядра Rubi (Kernel/*.mx, в .m-правилах их нет):
 ; константа, линейность суммы, вынесение множителя, не зависящего от x.
@@ -1843,21 +1778,6 @@
                     (let ((h (make-hash))) (hash-set! *rubi-failed* ne h) h))
                 xc exps)))
 
-; Правило id уже трижды на стеке, и размеры (rubi-leaf-count) его выражений вместе с текущим строго растут, причём
-; текущее больше самого раннего из трёх не меньше чем в 1,5 раза. Стек: новые в голове, элемент (id выражение).
-(define *rubi-growth-fuse* #t)
-(define (rubi-growth-cycle? id ne)
-  (and *rubi-growth-fuse*
-       (let loop ((l *rubi-stack*) (es '()))
-         (cond ((null? l)
-                (and (>= (length es) 3)
-                     (let* ((e1 (car es)) (e2 (cadr es)) (e3 (caddr es))
-                            (n (rubi-leaf-count ne)) (l1 (rubi-leaf-count e1))
-                            (l2 (rubi-leaf-count e2)) (l3 (rubi-leaf-count e3)))
-                       (and (> n l1) (> l1 l2) (> l2 l3) (>= (* 2 n) (* 3 l3))))))
-               ((equal? (car (car l)) id) (loop (cdr l) (if (< (length es) 3) (append es (list (cadr (car l)))) es)))
-               (else (loop (cdr l) es))))))
-
 ; EX.EXPLAIN: рамка шага правила Rubi — только если журнал правил включён (*rubi-step-log*).
 ; При #f тело выполняется как обычно (стек/глубина/обработка ошибок — в теле), но ни шага, ни попытки нет.
 (define (rubi-rule-step id orig x thunk)
@@ -1889,15 +1809,6 @@
           
           ; пара «правило + выражение» уже на стеке — правило зацикливается
           ((rubi-scan-skip ts (member? key *rubi-stack*)) (rubi-loop* (cdr cands) ne orig x heads xc exps))
-          ; предохранитель RUBI.C1 (не исправление причины): то же правило в четвёртый раз по цепочке с монотонно
-          ; растущей формой (коэффициенты вида b c/(b c - a d) без сокращения: 1.1.1.3 #69/#72, 1.1.1.2 #39, ...)
-          ((rubi-scan-skip ts (rubi-growth-cycle? id ne))
-           (if *rubi-trace* (rubi-trace-add (list 'growth id ne)))
-           (rubi-loop* (cdr cands) ne orig x heads xc exps))
-          ; RUBI.BACKTRACK: перебор главы 9 на этом подвыражении исчерпал предел попыток
-          ((rubi-bt-9x-skip ne id)
-           (if *rubi-trace* (rubi-trace-add (list 'no9 id ne)))
-           (rubi-loop* (cdr cands) ne orig x heads xc exps))
           ; детерминированная неудача этого правила на этом выражении в текущем вызове
           ((rubi-scan-skip ts (hash-ref heads id #f))
            (set! *rubi-cache-hits* (+ *rubi-cache-hits* 1))
@@ -2013,14 +1924,13 @@
                                        (if *rubi-trace* (rubi-trace-rhs-fail id ne 'check))
                                        (hash-set! heads id #t)
                                        (rubi-loop* (cdr cands) ne orig x heads xc exps)))))
-                         ; «Первое правило окончательное» (флаг): unknown вложенного Int — окончательный.
-                         ; По умолчанию — старое поведение: пробуем следующий кандидат.
+                         ; Первое правило окончательно (как в источнике): unknown вложенного Int — окончательный.
                          ; RUBI.C11.2: если правило совпало только групповой привязкой (grouped), неизвестность
-                         ; не окончательна и при флаге — совпадение «формально», следующее правило файла может
+                         ; не окончательна — совпадение «формально», следующее правило файла может
                          ; дать ответ (4.1.7/454, 4.1.7/466, 1.2.1.6/52).
                          ((equal? ans 'unknown)
                           (if *rubi-trace* (rubi-trace-rhs-fail id ne 'unknown))
-                          (if (and *rubi-first-rule-final* (not grouped))
+                          (if (not grouped)
                               'unknown
                               (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                      (rubi-loop* (cdr cands) ne orig x heads xc exps))))
@@ -2383,7 +2293,6 @@
                 (set! rubi::*rubi-posq-cache* (make-hash))
                 (set! rubi::*rubi-deact-cache* (make-hash))
                 (set! *rubi-gw-seen* (make-hash))
-                (set! *rubi-active* (make-hash))
                 (set! *rubi-memo* (make-hash))
                 (set! *rubi-fail-reasons* '())
                 (if *rubi-trace* (rubi-trace-reset))

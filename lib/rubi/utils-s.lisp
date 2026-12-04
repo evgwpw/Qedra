@@ -375,23 +375,22 @@
 ; Smallest[num1,num2] (IUF.m:3092-3099)
 (define (rubi-s-smallest d1 d2)
   (if (> d1 0) (if (> d2 0) (min d1 d2) 0) (if (> d2 0) 0 (max d1 d2))))
+; Частные — деление члена на общий множитель (как в CommonFactors: lst[[i+1]] = lst[[i]]/lst[[1]]).
+; Раньше здесь собирались q_b/q_c по продукту pb и остатку rc, из-за чего для членов без общих
+; множителей (FunctionOfLinear: b=d, коэффициент d? ) частное выходило b*c вместо c — и 9.3 #51 давал лишний сдвиг.
 (define (rubi-s-common-factors2 b c)
   (let* ((pb (rubi-s-term-parts b)) (pc (rubi-s-term-parts c))
          (num (rubi-gcd (car pb) (car pc))))
-    (let loop ((l (cadr pb)) (rc (cadr pc)) (common (list num)) (qb (list (/ (car pb) num))) (qc (list (/ (car pc) num))))
+    (let loop ((l (cadr pb)) (rc (cadr pc)) (common (list num)))
       (if (null? l)
-          (list (apply * common)
-                (apply * (append qb (map (lambda (p) (rubi-s-simp (list '^ (car p) (cdr p)))) rc)))
-                (apply * qc))
+          (let ((cm (apply * common)))
+            (list cm (rubi-s-simp (list '/ b cm)) (rubi-s-simp (list '/ c cm))))
           (let* ((bp (car l)) (m (assoc (car bp) rc)))
             (if (and m (rubi-rationalq (cdr bp)) (rubi-rationalq (cdr m)))
                 (let ((s (rubi-s-smallest (cdr bp) (cdr m))))
                   (loop (cdr l) (rubi-delete-one m rc)
-                        (if (equal? s 0) common (cons (rubi-s-simp (list '^ (car bp) s)) common))
-                        (cons (rubi-s-simp (list '^ (car bp) (- (cdr bp) s))) qb)
-                        (cons (rubi-s-simp (list '^ (car bp) (- (cdr m) s))) qc)))
-                (loop (cdr l) rc common
-                      (cons (rubi-s-simp (list '^ (car bp) (cdr bp))) qb) qc)))))))
+                        (if (equal? s 0) common (cons (rubi-s-simp (list '^ (car bp) s)) common))))
+                (loop (cdr l) rc common)))))))
 ; результат CommonFactors2: (общий, частное для b, частное для c), как lst[[1]], lst[[2]], lst[[3]] в IUF.m
 
 ; FunctionOfLinear[u,x,a,b,flag] (IUF.m:4176-4203): (a b) или #f
