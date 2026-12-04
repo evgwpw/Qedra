@@ -65,8 +65,21 @@
   (cond ((number? e) #t)
         ((pair? e) (and (member? (car e) '(+ * ^ / -)) (every? rubi-numeric-tree? (cdr e))))
         (else #f)))
+; Simplify источника сокращает отношение разностей ((q-n)/(n-q) -> -1), simplify порта — нет (docs/rubi-deviations.md,
+; «наш simplify слабее Simplify источника»). Условия IntegerQ[Simplify[...]]/FractionQ[Simplify[...]] правил
+; 1.1.4.2 #6/#7 и подобных на это опираются (Rubi 1.1.4.2/438: (m+1)/n = (q-n)/(n-q) при замене t = x^(n-q)).
+; Доводим до канонической рациональной формы (Together, как TogetherSimplify в IUF.m) только формы с делением —
+; на остальных не считаем: проверка целости в условиях — горячий путь.
+(define (rubi-quotient-form? e)
+  (cond ((not (pair? e)) #f)
+        ((equal? (car e) '/) #t)
+        ((and (equal? (car e) '^) (= (length e) 3) (number? (caddr e)) (< (caddr e) 0)) #t)
+        (else (any? rubi-quotient-form? (cdr e)))))
 (define (rubi-num-canon x)
-  (if (and (pair? x) (rubi-numeric-tree? x)) (try (simplify x) (lambda (err) x)) x))
+  (cond ((not (pair? x)) x)
+        ((rubi-numeric-tree? x) (try (simplify x) (lambda (err) x)))
+        ((rubi-quotient-form? x) (try (simplify (together x)) (lambda (err) x)))
+        (else x)))
 ; RUBI.UTIL.2: IntegerQ в исходнике Rubi ОДНОместный (IUF.m:71 — IntegersQ[__Integer] для нескольких).
 ; Вызов IntegerQ[p, q] не вычисляется, то есть в условии ложен; в правилах 5.1.3/5.1.4 он встречается
 ; 13 раз (это ошибка исходника Rubi), раньше такая форма давала «ожидает 1 аргумент» — исключение в условии.
