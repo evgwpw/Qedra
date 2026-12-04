@@ -936,6 +936,17 @@
                   (int-guard-raw (lambda () (int-hidden-subst f x))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r))))
 
+; INT.SUBST.1: вложенный радикал от линейного (integrate/nested.lisp): t = (a + b·(c+dx)^(1/m))^(1/n) делает f рациональной по t;
+; после скрытой подстановки, до приёма по структуре; не после доказанной неэлементарности; бюджет int-nested-time-limit.
+(define (int-nested-fallback f x)
+  (and (nb-applicable? f x)
+       (not (int-ne-proved? f x))
+       (let ((r (with-step ('nested-subst "Подстановка вложенного радикала" (int-form f x)
+                                   :comment "запасная стратегия: все радикалы — степени N = (a + b·(c+dx)^(1/m))^(1/n) и (c+dx)^(1/m); замена t = N делает подынтегральное рациональным по t, ответ проверен дифференцированием и численно"
+                                   :after (lambda (v) (if v (int-p v) "")))
+                  (int-guard-raw (lambda () (int-nested-subst f x))))))
+         (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r))))
+
 ; INT.HEUR: приёмы «как у модели» (integrate/heur.lisp): e^(n·обратная гиперболическая) → алгебраическое, подстановка обратной
 ; функцией x = φ(t); после скрытой подстановки, до анзаца; не после доказанной неэлементарности; бюджет int-heur-time-limit.
 (define (int-heur-fallback f x)
@@ -1222,11 +1233,12 @@
                                    ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
                                    ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,
                                    ; а частичный ответ возвращается, только если и они отказали
-                                   (and G (or (int-blake-fallback f x) (int-subst-fallback f x) (int-heur-fallback f x) G))
+                                   (and G (or (int-blake-fallback f x) (int-subst-fallback f x) (int-nested-fallback f x) (int-heur-fallback f x) G))
                                    (int-rubi-fallback (int-pre-trig f) x)
                                    (int-hz-fallback f x)
                                    (int-blake-fallback f x)
                                    (int-subst-fallback f x)
+                                   (int-nested-fallback f x)
                                    (int-heur-fallback f x)
                                    (int-ansatz-fallback f x)
                                    (begin (int-note-refusal-steps f x)

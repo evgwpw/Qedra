@@ -329,6 +329,8 @@
 (load (string-append lib-dir "integrate/subst.lisp"))
 ; Шаг INT.HEUR: приёмы «как у модели» (e^(обратная гиперболическая), подстановка обратной функцией, анзац по структуре)
 (load (string-append lib-dir "integrate/heur.lisp"))
+; Шаг INT.SUBST.1: вложенный радикал от линейного — рационализирующая подстановка t = (a + b·(c+dx)^(1/m))^(1/n)
+(load (string-append lib-dir "integrate/nested.lisp"))
 ; Шаг INT.ANSATZ.8: строгая часть метода Блейка (эрмитова форма, сертификат неэлементарности) для S(x)·√q(x)
 (load (string-append lib-dir "integrate/ansatz-cert.lisp"))
 ; Шаг INT.OWN.B9: определённые интегралы с параметрами через размерности + квадратура + PSLQ (эксперимент, до api)
