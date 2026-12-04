@@ -401,6 +401,14 @@
   (assert-equal (rubi-integrate-form '(foo x) 'x) '(integrate (foo x) x))
   (assert-equal (math-eval "integrate_rubi(foo(x), x)") '(integrate (foo x) x)))
 
+(deftest "rubi/S1: бюджет вызова третьим аргументом, прежний лимит восстанавливается (ELL.31)"
+  (rubi-test-setup (list (list "первое" '(/ 1 x) '() '(log (quote x)))))
+  (let ((old rubi::rubi-time-limit))
+    (assert-equal (rubi-integrate-form '(/ 1 x) 'x 20.0) '(log x))
+    (assert-equal (rubi-integrate-form '(foo x) 'x 20.0) '(integrate (foo x) x))
+    (assert-equal (math-eval "integrate_rubi(1/x, x, 20.0)") '(log x))
+    (assert-true (= old rubi::rubi-time-limit))))
+
 (define rubi-shape-probes
   '((* (^ (+ 1 x) 1/2) (^ (+ 2 x) -2))
     (* x (^ (+ 1 x) 1/3) (^ (+ 2 x) 3/2))

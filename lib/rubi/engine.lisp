@@ -2078,8 +2078,13 @@
 
 ; Вход из математического языка (integrate_rubi): отказ — невычисленная форма integrate, как у integrate,
 ; иначе статус ответа JSON/MCP принимал голый символ unknown за answer (pretty = "unknown").
-(define (rubi-integrate-form e x)
-  (let ((r (rubi-integrate e x)))
+; ELL.32: третий аргумент — бюджет вызова в секундах (стенд передаёт свой timeout_s); без него действует
+; rubi-time-limit движка. rubi-integrate-within сам возвращает прежний лимит, поэтому остальные вызовы не затронуты.
+(define (rubi-integrate-form e x &rest opt)
+  (let* ((limit (and (pair? opt) (car opt)))
+         (r (if (and (number? limit) (> limit 0))
+                (or (rubi-integrate-within e x limit) 'unknown)
+                (rubi-integrate e x))))
     (if (equal? r 'unknown) (list 'integrate e x) r)))
 
 ; RUBI.NORULE: запись корня в ответе. В .m-правилах Sqrt[Pi] (генератор пишет (sqrt pi)), а остальной порт

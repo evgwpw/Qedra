@@ -109,3 +109,15 @@ int-ansatz-hermite
 int-ansatz-ne-info
 ac-trig-recip!
 ac-trig-recip
+
+# Эллиптические численные помощники (ELL.2–ELL.3): значения F, E, Π, K, R_F/R_C и преобразования аргументов.
+# Вызываются из int-cx-at и int-ell-*, пользователю доступны вердикты проверки, а не сами значения.
+elliptic-pi-num
+elliptic-pi-quad
+elliptic-num-expr
+elliptic-atan2-num
+elliptic-f-num
+elliptic-e-num
+elliptic-k-num
+elliptic-ec-num
+elliptic-rf-num
