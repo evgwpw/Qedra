@@ -901,5 +901,5 @@
          (lst (rubi::rubi-function-of-linear u 'x)))
     (assert-equal '(* c (^ d -1)) (cadr lst))
     (assert-equal 1 (caddr lst))
-    (assert-equal 0 (rubi::rubi-coefficient (car lst) 'x 0))))
+    (assert-true (rubi::rubi-freeq (car lst) 'c))))
 
