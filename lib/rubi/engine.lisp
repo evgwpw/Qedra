@@ -29,7 +29,6 @@
 (define *rubi-failed* (make-hash))    ; выражение → (таблица id → #t): неудачи одного вызова rubi-integrate
 (define *rubi-cache-hits* 0)          ; сколько раз кэш неудач сэкономил попытку
 (define *rubi-cands2* (make-hash))    ; выражение → кандидаты, прошедшие отсев по головам и форме (RUBI.S8)
-(define *rubi-cands* (make-hash))     ; выражение → список кандидатов (в пределах вызова)
 (define *rubi-errors* (make-hash))    ; текст ошибки вычисления правила → число (диагностика)
 (define *rubi-loaded* #f)
 (define *rubi-depth* 0)
@@ -790,7 +789,6 @@
 ; надмножество настоящих совпадений). Пусто — индекс ничего не потерял. Обязательные головы
 ; здесь не проверяются повторно: берутся правила из rubi-candidates, то есть уже отобранные.
 (define (rubi-shape-lost e x)
-  (set! *rubi-cands* (make-hash))
   (let* ((ne (ac-strip-units (ac-norm (if (rubi-sqrt-head? e) (rubi-normalize-heads e) e))))
          (heads (rubi-expr-heads ne '()))
          (xc (rubi-expr-xfactors ne x))
@@ -926,6 +924,8 @@
 
 ; списки правил в корзинах идут по убыванию номера порядка (cons при сборке индекса);
 ; слияние итеративное — рекурсия на 7.5 тыс. правил давала переполнение стека.
+; Правило из нескольких корзин (тот же номер порядка) остаётся в списке повторно, подряд: счётчики попыток
+; (*rubi-tries*, предел 9.x) считают повторы, и их снятие меняет ответы (RUBI.SPEED.1, задача 4.2.4.2/1142).
 (define (rubi-merge2 a b)
   (let loop ((a a) (b b) (acc '()))
     (cond ((null? a) (append (reverse acc) b))
@@ -941,14 +941,49 @@
 ; Кандидаты — объединение корзин по головам, которые требует образец: правило с непустым
 ; набором обязательных голов может подойти, только если все они есть в выражении (rubi-prefilter?).
 ; Правила без таких голов (чистая алгебра) лежат в корзине none и перебираются всегда.
+; RUBI.SPEED.1: слитый список зависит только от набора голов (таблица правил после загрузки неизменна), поэтому
+; кэшируется на весь процесс по ключу «номера голов, известных индексу, по возрастанию»; сбрасывается в rubi-build-index.
+; Головы вне индекса пустых корзин не дают и в ключ не входят.
+(define *rubi-sig-heads* (make-hash))   ; голова → номер (все головы корзин и обязательные головы образцов)
+(define *rubi-sig-feats* (make-hash))   ; структурный признак образца → номер (только признаки, которые чей-то образец требует)
+(define *rubi-merged-cache* (make-hash)) ; ключ-набор голов → слитый список кандидатов
+(define *rubi-sel-cache* (make-hash))    ; подпись отбора → (список кандидатов)
+(define *rubi-sel-size* 0)               ; сколько ячеек списков лежит в *rubi-sel-cache* (предел памяти)
+(define rubi-sel-cache-max 3000000)
+
+; показатели выражения, значимые для rubi-exps-subset?: совпадающие с показателем какого-то образца или с противоположным
+; ему (ослабление CH4); остальные ни на один отсев не влияют и в ключ не входят. Порядок — по возрастанию, если
+; показатели сравнимы (иначе как есть).
+(define *rubi-sig-exps* (make-hash))
+(define (rubi-sig-exps-key exps)
+  (let ((l (let loop ((l exps) (acc '()))
+             (cond ((null? l) acc)
+                   ((and (hash-ref *rubi-sig-exps* (car l) #f) (not (member? (car l) acc)))
+                    (loop (cdr l) (cons (car l) acc)))
+                   (else (loop (cdr l) acc))))))
+    (try (sort l <) (lambda (e) l))))
+
+(define (rubi-sig-head-key heads)
+  (let loop ((l heads) (acc '()))
+    (if (null? l)
+        (sort acc <)
+        (let ((i (hash-ref *rubi-sig-heads* (car l) #f)))
+          (loop (cdr l) (if (and i (not (member? i acc))) (cons i acc) acc))))))
+
+(define (rubi-merged-cands heads)
+  (let* ((k (rubi-sig-head-key heads))
+         (hit (hash-ref *rubi-merged-cache* k #f)))
+    (if hit
+        (car hit)
+        (let* ((hs (rubi-unique heads '()))
+               (ls (cons (rubi-bucket 'none) (map rubi-bucket hs)))
+               (ls (filter (lambda (l) (not (null? l))) ls))
+               (v (reverse (rubi-merge-lists ls))))
+          (hash-set! *rubi-merged-cache* k (list v))
+          v))))
+
 (define (rubi-candidates e heads)
-  (or (hash-ref *rubi-cands* e #f)
-      (let* ((hs (rubi-unique heads '()))
-             (ls (cons (rubi-bucket 'none) (map rubi-bucket hs)))
-             (ls (filter (lambda (l) (not (null? l))) ls))
-             (v (reverse (rubi-merge-lists ls))))
-        (hash-set! *rubi-cands* e v)
-        v)))
+  (rubi-merged-cands heads))
 
 ; RUBI.INDEX: дерево признаков образца и отсев кандидатов по нему.
 ; Совпадение с правилом возможно, только если в выражении есть все структурные признаки образца:
@@ -1068,7 +1103,6 @@
 ; выражением (условие правила не проверяется — это надмножество настоящих совпадений).
 ; Пусто — индекс ничего не потерял.
 (define (rubi-index-lost e)
-  (set! *rubi-cands* (make-hash))
   (let ((fh (rubi-expr-feats e)))
     (filter (lambda (r)
               (and (not (rubi-feats-ok? r fh))
@@ -1085,7 +1119,67 @@
              (begin (set! *rubi-index-bad* (cons (list (nth r 1) ne) *rubi-index-bad*)) #t)
              #f))))
 
+; RUBI.SPEED.1: отбор кандидатов — точная функция подписи: (номера голов выражения, известных индексу; класс корня
+; выражения — голова и число аргументов; xc; значимые показатели; номера признаков выражения, которые требует
+; чей-то образец; три флага индексов). Ровно эти входы читают prefilter / root-ok / shape-ok / feats-ok, поэтому
+; одинаковая подпись даёт тот же список в том же порядке. Выражение-атом и режимы диагностики (root-check,
+; index-check: у них побочный журнал) идут мимо кэша.
+(define (rubi-sig-feat-key fh)
+  (and fh
+       (let loop ((l (hash-keys fh)) (acc '()))
+         (if (null? l)
+             (sort acc <)
+             (let ((i (hash-ref *rubi-sig-feats* (car l) #f)))
+               (loop (cdr l) (if i (cons i acc) acc)))))))
+
+(define (rubi-filter-cands ne hs bcands xc exps ifeats)
+  (filter (lambda (r) (and (rubi-prefilter-set? (nth r 6) hs)
+                           (or (rubi-root-ok? (rubi-rule-root-key r) ne)
+                               (rubi-root-suspect? r ne))
+                           (rubi-shape-ok? r xc exps)
+                           (or (rubi-feats-ok? r ifeats)
+                               (rubi-index-suspect? r ne ifeats))))
+          bcands))
+
+; Четыре предиката независимы и без побочных эффектов, поэтому отбор идёт ступенями (головы, корень, форма,
+; признаки), и результат каждой ступени кэшируется по ключу своих входов: общие префиксы подписи не пересчитываются.
+(define (rubi-sel-memo key thunk)
+  (let ((hit (hash-ref *rubi-sel-cache* key #f)))
+    (if hit
+        (car hit)
+        (let ((v (thunk)))
+          (if (> (+ *rubi-sel-size* (length v)) rubi-sel-cache-max)
+              (begin (set! *rubi-sel-cache* (make-hash)) (set! *rubi-sel-size* 0)))
+          (set! *rubi-sel-size* (+ *rubi-sel-size* (length v)))
+          (hash-set! *rubi-sel-cache* key (list v))
+          v))))
+
+(define (rubi-select-cands ne heads xc exps ifeats)
+  (if (or *rubi-root-check* *rubi-index-check* (not (pair? ne)))
+      (rubi-filter-cands ne (rubi-head-set heads) (rubi-merged-cands heads) xc exps ifeats)
+      (let* ((fl (list *rubi-index* *rubi-shape-index* *rubi-root-filter*))
+             (hk (rubi-sig-head-key heads))
+             (rk (cons (car ne) (length (cdr ne))))
+             (ek (rubi-sig-exps-key exps))
+             (l1 (rubi-sel-memo (list 1 hk fl)
+                                (lambda ()
+                                  (let ((hs (rubi-head-set heads)))
+                                    (filter (lambda (r) (rubi-prefilter-set? (nth r 6) hs))
+                                            (rubi-merged-cands heads))))))
+             (l2 (rubi-sel-memo (list 2 hk rk fl)
+                                (lambda () (filter (lambda (r) (rubi-root-ok? (rubi-rule-root-key r) ne)) l1))))
+             (l3 (rubi-sel-memo (list 3 hk rk xc ek fl)
+                                (lambda () (filter (lambda (r) (rubi-shape-ok? r xc exps)) l2)))))
+        (rubi-sel-memo (list 4 hk rk xc ek (rubi-sig-feat-key ifeats) fl)
+                       (lambda () (filter (lambda (r) (rubi-feats-ok? r ifeats)) l3))))))
+
 (define (rubi-build-index)
+  (set! *rubi-sig-heads* (make-hash))
+  (set! *rubi-sig-feats* (make-hash))
+  (set! *rubi-sig-exps* (make-hash))
+  (set! *rubi-merged-cache* (make-hash))
+  (set! *rubi-sel-cache* (make-hash))
+  (set! *rubi-sel-size* 0)
   (set! *rubi-hindex* (make-hash))
   (set! *rubi-prepared* (make-hash))
   (set! *rubi-fixed* (make-hash))
@@ -1097,7 +1191,19 @@
               ; RUBI.GEN.2: образец пришёл нормализованным (rubi-rules-nf-data) — rubi-nf не нужен
               (let ((np (nth r 2)))
                 (hash-set! *rubi-root-keys* (nth r 1) (rubi-pat-root-key np))
-                (hash-set! *rubi-feats* (nth r 1) (rubi-pat-feats np)))
+                (hash-set! *rubi-feats* (nth r 1) (rubi-pat-feats np))
+                (for-each (lambda (f)
+                            (if (not (hash-ref *rubi-sig-feats* f #f))
+                                (hash-set! *rubi-sig-feats* f (+ 1 (hash-count *rubi-sig-feats*)))))
+                          (hash-ref *rubi-feats* (nth r 1) '()))
+                (for-each (lambda (h)
+                            (if (not (hash-ref *rubi-sig-heads* h #f))
+                                (hash-set! *rubi-sig-heads* h (+ 1 (hash-count *rubi-sig-heads*)))))
+                          (nth r 6))
+                (for-each (lambda (n)
+                            (hash-set! *rubi-sig-exps* n #t)
+                            (if (number? n) (hash-set! *rubi-sig-exps* (- 0 n) #t)))
+                          (nth r 8)))
               (let ((hs (rubi-unique (nth r 6) '())))
                 (if (null? hs)
                     (hash-set! *rubi-hindex* 'none (cons r (rubi-bucket 'none)))
@@ -1709,21 +1815,14 @@
          (cached (hash-ref *rubi-cands2* ne #f))
          (ent (or cached
                   (let* ((heads (rubi-expr-heads ne '()))
-                         (hs (rubi-head-set heads))
-                         (bcands (rubi-candidates ne heads))
                          (xc (rubi-expr-xfactors ne x))
                          (exps (rubi-expr-exponents ne '()))
                          ; RUBI.INDEX: набор структурных признаков выражения — один раз на выражение
                          (ifeats (and *rubi-index* (rubi-expr-feats ne)))
-                         (cs (filter (lambda (r) (and (rubi-prefilter-set? (nth r 6) hs)
-                                                      (or (rubi-root-ok? (rubi-rule-root-key r) ne)
-                                                          (rubi-root-suspect? r ne))
-                                                      (rubi-shape-ok? r xc exps)
-                                                      (or (rubi-feats-ok? r ifeats)
-                                                          (rubi-index-suspect? r ne ifeats))))
-                                     bcands)))
+                         ; RUBI.SPEED.1: слияние корзин и четыре предиката — по подписи, на весь процесс
+                         (cs (rubi-select-cands ne heads xc exps ifeats)))
                     (if (and *rubi-prof* ifeats)
-                        (set! *rubi-p-idxn* (+ *rubi-p-idxn* (- (length bcands) (length cs)))))
+                        (set! *rubi-p-idxn* (+ *rubi-p-idxn* (- (length (rubi-merged-cands heads)) (length cs)))))
                     (hash-set! *rubi-cands2* ne (list cs xc exps))
                     (if *rubi-prof*
                         (begin (set! *rubi-p-candmiss* (+ *rubi-p-candmiss* 1))
@@ -2276,7 +2375,6 @@
                 (set! *rubi-depth* 0)
                 (set! *rubi-stack* '())
                 (set! *rubi-failed* (make-hash))
-                (set! *rubi-cands* (make-hash))
                 (set! *rubi-cands2* (make-hash))
                 (set! rubi::*rubi-polyq-cache* (make-hash))
                 (set! rubi::*rubi-polyq-full-cache* (make-hash))
