@@ -100,7 +100,11 @@ let private slowCases : Set<string * string> =
           // PDE.5: квадратура и суммы рядов в сертификатах — секунды
           "pde-green.lisp", "PDE.5: green-solve-sl — интеграл не берётся: ответ-интеграл, численная проверка"
           "pde-green.lisp", "PDE.5: билинейный ряд на прямоугольнике — двойной ряд против ряда с замкнутым множителем sinh по y"
-          "pde-green.lisp", "PDE.5: каталог — Гельмгольц 3D e^{ikr}/(4πr) точно, 2D (i/4)H₀⁽¹⁾(kr) численно" ]
+          "pde-green.lisp", "PDE.5: каталог — Гельмгольц 3D e^{ikr}/(4πr) точно, 2D (i/4)H₀⁽¹⁾(kr) численно"
+          // DG.2.0/DG.2.1: Вейль на S⁴ и Райсснер — Нордстрём (Риман 4-мерный с функциями) — секунды
+          "dg-cartan.lisp", "weyl-check: Вейль без члена с R (S⁴, R = 12) → #f; настоящий — #t"
+          "dg-cartan.lisp", "weyl-check: подделки → #f (Риман вместо Вейля, изменённая компонента)"
+          "dg-cartan.lisp", "Картан: Райсснер — Нордстрём — все проверки, Ω в координатах = riemann" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
@@ -120,7 +124,7 @@ let private fileWeights : Map<string, float> =
           "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
           "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
           "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
-          "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
+          "dg-cartan.lisp", 4.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
 
 // Номер осколка (0-based) — по имени сборки «Lisp.Tests.LispK»; без номера (-1) — выполнять всё
 let private shardIndex : int =

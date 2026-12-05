@@ -14,6 +14,8 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 * `(tensor-slot-sign name perm)`: `1`, `-1`, `zero` (the tensor vanishes) or `#f` for a permutation of slots `perm` (images from 1), meaning `T(x1..xn) = s T(x_perm(1)..x_perm(n))`; `(tensor-slot-equal? t1 t2)`: the same for two terms without dummies.
 * `(tensor-canon m)`: canonical form of a monomial (Butler-Portugal, double coset): factors by head name, each index at the smallest representative under the slot symmetries, swaps of equal factors and, for dummy pairs, renaming and an up/down swap (the metric is built in); the sign goes to the coefficient, `0` if the monomial equals minus itself. `(tensor-canon-sum e)`: canon of every summand (brackets expanded) and collection of like terms. Free indices keep their names and order (by name, then `up` before `down`); dummies become `d1, d2, ...` in order of appearance, the first one down. Self-contractions: `R^a_{bac} = Ric_{bc}`, `Ric^a_a = Rs`, `g`/`delta` contractions are removed.
 * `(tensor-components e g coords)`: components of `e` for the metric matrix `g` (curvature convention of `curvature`): a tensor over the free indices or a scalar; dummies are summed.
+* `(weyl g xs)`, `(weyl-square g xs)`, `(weyl-check g xs c)`: Weyl tensor `C_abcd` (n >= 3; zero for n = 3 and for conformally flat metrics), `C_abcd C^abcd`, and `#t` only for a traceless tensor equal to `weyl`.
+* Orthonormal frames (module `cartan`, same sign conventions as `riemann`): `(make-coframe g xs rows)` (rows: 1-forms or the matrix `E^a_mu`) or `(coframe-diagonal g xs [signs])`; `(cartan-connection cf)` gives `omega^a_b` from `de^a + omega^a_b ^ e^b = 0`, `(cartan-curvature cf)` gives `Omega^a_b = d omega + omega ^ omega = 1/2 R^a_bcd e^c ^ e^d`; `(riemann-frame cf)`, `(riemann-from-cartan cf)` (coordinates, equals `riemann`); `(cartan-check cf)` and `cartan-structure-check`, `cartan-curvature-check`, `cartan-bianchi-check` (`#t`/`#f`, they reject forged `omega`, `Omega`).
 
 ## Examples
 
@@ -41,6 +43,18 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 
 (tensor-components '(Rs) '((1 0) (0 (^ (sin th) 2))) '(th ph))
 ;=> 2
+
+(define cf (coframe-diagonal '((1 0) (0 (^ (sin th) 2))) '(th ph)))
+;=> cf
+
+(map form->expr (coframe-forms cf))
+;=> (dth (* (sin th) dph))
+
+(map (lambda (r) (map form->expr r)) (cartan-curvature cf))
+;=> ((0 (* (sin th) (wedge dth dph))) ((* -1 (sin th) (wedge dth dph)) 0))
+
+(cartan-check cf)
+;=> #t
 ```
 
 ## Pitfalls

@@ -415,6 +415,8 @@
 (load (string-append lib-dir "tensorabs.lisp"))
 ; Шаг PDE.6: Лаплас–Бельтрами, градиент и дивергенция по метрике в криволинейных координатах (после forms и curvature)
 (load (string-append lib-dir "curvilinear.lisp"))
+; Шаг DG.2.1: реперы и структурные уравнения Картана (после forms и curvature)
+(load (string-append lib-dir "cartan.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)

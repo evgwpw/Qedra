@@ -151,10 +151,13 @@ quantile-dist
 curve-binormal curve-normal curve-tangent frenet-frame
 
 [curvature — метрика и кривизна (шаг TEN); internal] служебная печать/нормализация внутри модуля
-curvature-normalize
+curvature-normalize weyl-check weyl-square
 
 [tensorabs — абстрактные тензорные выражения (шаг DG.3a); internal] абстрактные тензорные выражения: во входный язык пока не выводятся (DG.3), компоненты даёт riemann/ricci/einstein
 tensor-canon tensor-canon-sum tensor-check-expr tensor-components tensor-declare tensor-declare-eps tensor-dummies tensor-free-indices tensor-lower tensor-raise tensor-rename-dummies tensor-simplify tensor-slot-equal? tensor-slot-sign tensor-symmetry-group tensor-valid?
+
+[cartan — реперы и структурные уравнения Картана (шаг DG.2.1); internal] репер, связность и 2-формы кривизны — данные Lisp (формы модуля forms); во входный язык пока не выводятся, ответ в координатах даёт riemann
+cartan-bianchi-check cartan-check cartan-connection cartan-curvature cartan-curvature-check cartan-structure-check coframe-diagonal coframe-forms coframe-inverse coframe-matrix coframe-signature coframe? make-coframe riemann-frame riemann-from-cartan
 
 [homology — гомологии симплициальных комплексов и нормальная форма Смита (шаг HOM); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 complex-from-simplices
