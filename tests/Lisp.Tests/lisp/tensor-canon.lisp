@@ -172,9 +172,8 @@
   (for-each (lambda (m) (assert-equal (tensor-canon (tensor-canon m)) (tensor-canon m)))
             (list (tc-R 'd 'b 'a 'c) (list '* (tc-R 'h 'g 'f 'e) (tc-t 'tc-A 'b 'a)) (tc-t 'tc-Q 'd 'c 'b 'a))))
 
-(deftest "tensor-canon: ошибки — немой индекс (DG.3.3b), сумма в tensor-canon, неверное выражение"
-  (assert-true (string-contains? (tc-msg (lambda () (tensor-canon '(Ric (down a) (up a))))) "DG.3.3b"))
-  (assert-true (string-contains? (tc-msg (lambda () (tensor-canon '(* (tc-T (down a)) (tc-T (up a)))))) "DG.3.3b"))
+(deftest "tensor-canon: ошибки — сумма в tensor-canon, неверное выражение, свёртка с одинаковой вариантностью"
+  (assert-true (string-contains? (tc-msg (lambda () (tensor-canon '(* (tc-T (down a)) (tc-T (down a)))))) "вариантностью"))
   (assert-true (string-contains? (tc-msg (lambda () (tensor-canon '(+ (tc-T (down a)) (tc-U (down a)))))) "tensor-canon-sum"))
   (assert-true (tc-err? (lambda () (tensor-canon-sum '(+ (tc-T (down a)) (tc-T (down b)))))))
   (assert-true (tc-err? (lambda () (tensor-canon '(tc-undeclared (down a)))))))
@@ -334,3 +333,224 @@
                  (tc-perms '(0 1 2)))))
     (assert-equal (tensor-canon-sum (cons '+ ms))
                   (list '* 6 (tc-R 'a 'b 'c 'd) (tc-R 'e 'f 'g 'h) (tc-R 'i 'j 'k 'l)))))
+
+; ---------- 4. немые индексы (DG.3.3b): двойной смежный класс S·g·D ----------
+; Метрика встроена: обмен верх/низ внутри немой пары — симметрия (T^a S_a = T_a S^a). Канон немых: d1, d2, … по порядку
+; первого появления, первое появление — нижний индекс. Свёртка внутри R/Ric: R^a_{bac} = Ric_{bc}, Ric^a_a = Rs.
+
+(define (tc-u x) (list 'up x))
+(define (tc-ud head vars &rest names) (cons head (map2 list vars names)))
+(define tc-kre (list '* (list 'R '(down d1) '(down d2) '(down d3) '(down d4)) (list 'R '(up d1) '(up d2) '(up d3) '(up d4))))
+
+(deftest "tensor-canon/немые: R_{abcd}R^{cdab} = R_{abcd}R^{abcd} (Кречман) в разных записях — одна форма"
+  (assert-equal (tensor-canon '(* (R (down a) (down b) (down c) (down d)) (R (up c) (up d) (up a) (up b)))) tc-kre)
+  (assert-equal (tensor-canon '(* (R (up a) (up b) (up c) (up d)) (R (down a) (down b) (down c) (down d)))) tc-kre)
+  ; смешанная вариантность и перестановки внутри пар (знаки сокращаются)
+  (assert-equal (tensor-canon '(* (R (up a) (down b) (down c) (down d)) (R (down a) (up b) (up c) (up d)))) tc-kre)
+  (assert-equal (tensor-canon '(* (R (down x) (down y) (up z) (up w)) (R (up y) (up x) (down w) (down z)))) tc-kre)
+  (assert-equal (tensor-canon '(* (R (down q) (down p) (down s) (down r)) (R (up p) (up q) (up r) (up s)))) tc-kre)
+  (assert-equal (tensor-canon-sum '(- (* (R (down a) (down b) (down c) (down d)) (R (up c) (up d) (up a) (up b)))
+                                     (* (R (down e) (down f) (down g) (down h)) (R (up e) (up f) (up g) (up h)))))
+                0)
+  (assert-equal (tensor-canon-sum '(+ (* (R (down a) (down b) (down c) (down d)) (R (up c) (up d) (up a) (up b)))
+                                     (* 3 (R (up e) (down f) (up g) (down h)) (R (down e) (up f) (down g) (up h)))))
+                (list '* 4 (nth tc-kre 1) (nth tc-kre 2))))
+
+(deftest "tensor-canon/немые: R_{abcd}R^{acbd} — независимая форма (Бьянки не кодируется), 0 не даёт"
+  (let ((m '(* (R (down a) (down b) (down c) (down d)) (R (up a) (up c) (up b) (up d)))))
+    (assert-equal (tensor-canon m) '(* (R (down d1) (down d2) (down d3) (down d4)) (R (up d1) (up d3) (up d2) (up d4))))
+    (assert-true (not (equal? (tensor-canon-sum (list '- m (list '* 1/2 tc-kre))) 0)))
+    (assert-true (not (equal? (tensor-canon m) 0)))
+    ; обе формы по-прежнему согласованы с компонентами (тождество Бьянки выполняется числом, не перестановкой)
+    (assert-true (tc-same-comps? m (tensor-canon m) tc-s3 tc-s3x))))
+
+(deftest "tensor-canon/немые: свёртки — R^a_{abc} = 0, R^a_{bac} = Ric_{bc}, знак у R^a_{bca}, след Ric и R^{ab}_{ab} = Rs"
+  (assert-equal (tensor-canon '(R (up a) (down a) (down b) (down c))) 0)
+  (assert-equal (tensor-canon '(R (down a) (down b) (up c) (down c))) 0)
+  (assert-equal (tensor-canon '(R (up a) (down b) (down a) (down c))) '(Ric (down b) (down c)))
+  (assert-equal (tensor-canon '(R (down a) (down b) (up a) (down c))) '(Ric (down b) (down c)))
+  (assert-equal (tensor-canon '(R (up a) (down b) (down c) (down a))) '(* -1 (Ric (down b) (down c))))
+  (assert-equal (tensor-canon '(R (down b) (up a) (down a) (down c))) '(* -1 (Ric (down b) (down c))))
+  (assert-equal (tensor-canon '(R (down c) (up a) (down b) (down a))) '(Ric (down b) (down c)))
+  (assert-equal (tensor-canon '(Ric (up a) (down a))) '(Rs))
+  (assert-equal (tensor-canon '(R (up a) (up b) (down a) (down b))) '(Rs))
+  (assert-equal (tensor-canon '(R (down a) (down b) (up b) (up a))) '(* -1 (Rs)))
+  (assert-equal (tensor-canon '(* 3 (R (up a) (down b) (down a) (down c)) (Rs))) '(* 3 (Ric (down b) (down c)) (Rs)))
+  ; свёртка с g: g^{ab} R_{acbd} = Ric_{cd}, g^{ab} Ric_{ab} = Rs
+  (assert-equal (tensor-canon '(* (g (up a) (up b)) (R (down a) (down c) (down b) (down d)))) '(Ric (down c) (down d)))
+  (assert-equal (tensor-canon '(* (g (up a) (up b)) (Ric (down a) (down b)))) '(Rs))
+  ; свёртка внутри R через второй Римана: R^a_{bac} R^{bc} с Ric вместо — сводится к Ric_{bc} Ric^{bc}
+  (assert-equal (tensor-canon '(* (R (up a) (down b) (down a) (down c)) (Ric (up b) (up c))))
+                '(* (Ric (down d1) (down d2)) (Ric (up d1) (up d2)))))
+
+(deftest "tensor-canon/немые: антисимметричный × симметричный = 0, свёртка с одним индексом, T_{ab}^b = T_{ac}^c"
+  (assert-equal (tensor-canon '(* (tc-A (down a) (down b)) (tc-S (up a) (up b)))) 0)
+  (assert-equal (tensor-canon '(* (tc-A (up a) (down b)) (tc-S (down a) (up b)))) 0)
+  (assert-equal (tensor-canon '(* (tc-S (down b) (down a)) (tc-A (up a) (up b)))) 0)
+  (assert-equal (tensor-canon-sum '(+ (* (tc-A (down a) (down b)) (tc-S (up a) (up b))) (Rs))) '(Rs))
+  ; A_{ab} A^{ab} не нуль; A_{ab} A^{ba} = −A_{ab} A^{ab}
+  (let ((aa (tensor-canon '(* (tc-A (down a) (down b)) (tc-A (up a) (up b))))))
+    (assert-equal aa '(* (tc-A (down d1) (down d2)) (tc-A (up d1) (up d2))))
+    (assert-equal (tensor-canon '(* (tc-A (down a) (down b)) (tc-A (up b) (up a)))) (list '* -1 (nth aa 1) (nth aa 2)))
+    (assert-equal (tensor-canon-sum '(+ (* (tc-A (down a) (down b)) (tc-A (up a) (up b)))
+                                       (* (tc-A (down a) (down b)) (tc-A (up b) (up a)))))
+                  0))
+  (assert-equal (tensor-canon '(tc-N (down a) (down b) (up b))) '(tc-N (down a) (down d1) (up d1)))
+  (assert-equal (tensor-canon '(tc-N (down a) (down b) (up b))) (tensor-canon '(tc-N (down a) (down c) (up c))))
+  (assert-equal (tensor-canon '(tc-N (down a) (up c) (down c))) (tensor-canon '(tc-N (down a) (down c) (up c))))
+  ; разные положения свёртки — разные формы
+  (assert-true (not (equal? (tensor-canon '(tc-N (down a) (down b) (up b))) (tensor-canon '(tc-N (down b) (down a) (up b))))))
+  ; симметричный тензор: S_a^a и S^a_a — одно и то же, A_a^a = 0
+  (assert-equal (tensor-canon '(tc-S (down a) (up a))) (tensor-canon '(tc-S (up b) (down b))))
+  (assert-equal (tensor-canon '(tc-A (down a) (up a))) 0)
+  (assert-equal (tensor-canon '(tc-Z (down a) (up a))) 0))
+
+(deftest "tensor-canon/немые: свёртка двух векторов, имена немых и свободных не пересекаются, метрика g, δ"
+  (assert-equal (tensor-canon '(* (tc-T (down a)) (tc-U (up a)))) '(* (tc-T (down d1)) (tc-U (up d1))))
+  (assert-equal (tensor-canon '(* (tc-T (up a)) (tc-U (down a)))) '(* (tc-T (down d1)) (tc-U (up d1))))
+  (assert-equal (tensor-canon '(* (tc-U (down z)) (tc-T (up z)))) '(* (tc-T (down d1)) (tc-U (up d1))))
+  ; свободные индексы с именами d1, d2 — немым достаются d3, d4
+  (assert-equal (tensor-canon '(* (tc-S (down d1) (down a)) (tc-S (up a) (down d2))))
+                '(* (tc-S (down d1) (down d3)) (tc-S (down d2) (up d3))))
+  (assert-equal (tensor-canon '(* (tc-N (down d2) (down x) (down y)) (tc-N (up x) (up y) (down d1))))
+                '(* (tc-N (down d2) (down d3) (down d4)) (tc-N (up d3) (up d4) (down d1))))
+  ; g_{ab} T^a U^b и δ^a_b T^b U_a
+  (assert-equal (tensor-canon '(* (g (down a) (down b)) (tc-T (up a)) (tc-U (up b)))) '(* (tc-T (down d1)) (tc-U (up d1))))
+  (assert-equal (tensor-canon '(* (delta (up a) (down b)) (tc-T (up b)) (tc-U (down a)))) '(* (tc-T (down d1)) (tc-U (up d1))))
+  ; симметричный тензор с двумя свободными и одной парой в разном порядке
+  (assert-equal (tensor-canon '(* (tc-P (down b) (down x) (down a)) (tc-T (up x)))) (tensor-canon '(* (tc-P (down a) (down x) (down b)) (tc-T (up x)))))
+  ; порядок: свободные индексы идут раньше немых, даже если у немого имя «меньше»
+  (assert-equal (tensor-canon '(* (tc-N (down z) (down a) (up a)) (tc-T (down y))))
+                '(* (tc-N (down z) (down d1) (up d1)) (tc-T (down y)))))
+
+(deftest "tensor-canon/немые: sum — подобные члены после канонизации, коэффициенты-выражения"
+  (assert-equal (tensor-canon-sum '(+ (* p (tc-T (down a)) (tc-U (up a))) (* q (tc-U (down b)) (tc-T (up b)))))
+                (list '* '(+ p q) '(tc-T (down d1)) '(tc-U (up d1))))
+  (assert-equal (tensor-canon-sum '(+ (R (up a) (down b) (down a) (down c)) (* -1 (Ric (down b) (down c))))) 0)
+  (assert-equal (tensor-canon-sum '(- (* (g (up a) (up b)) (R (down a) (down c) (down b) (down d))) (Ric (down c) (down d)))) 0)
+  (assert-equal (tensor-canon-sum '(+ (* (R (down a) (down b) (down c) (down d)) (R (up a) (up b) (up c) (up d)))
+                                     (* (Ric (down a) (down b)) (Ric (up a) (up b)))))
+                (list '+ tc-kre (list '* '(Ric (down d1) (down d2)) '(Ric (up d1) (up d2)))))
+  ; скобки: (T_a + U_a) V^a
+  (assert-equal (tensor-canon-sum '(* (+ (tc-T (down a)) (tc-U (down a))) (tc-T (up a))))
+                '(+ (* (tc-T (down d1)) (tc-T (up d1))) (* (tc-T (down d1)) (tc-U (up d1)))))
+  ; идемпотентность
+  (for-each (lambda (m) (assert-equal (tensor-canon-sum (tensor-canon-sum m)) (tensor-canon-sum m)))
+            (list '(* (R (down a) (down b) (down c) (down d)) (R (up c) (up d) (up a) (up b)))
+                  '(* (R (down a) (up b) (up a) (down c)) (tc-S (up c) (down b)))
+                  '(* (tc-A (down a) (down b)) (tc-S (up a) (up c)) (tc-T (up b)) (tc-U (down c))))))
+
+; ---------- 5. немые: случайные мономы, мост к компонентам ----------
+
+; моном по форме с npairs немыми парами: свободные — первые буквы, немые — p q r s t u; позиции случайные
+(define td-dnames '(p q r s t u))
+(define (tc-random-dmono shape npairs)
+  (let* ((heads (car shape)) (ranks (cadr shape)) (n (foldl + 0 ranks))
+         (pos (tc-shuffle (range n)))
+         (dpos (take pos (* 2 npairs))) (fpos (drop pos (* 2 npairs)))
+         (names (make-vector n #f)) (vars (make-vector n #f)))
+    (map2 (lambda (p nm) (vset! names p nm) (vset! vars p (if (= (tc-rand 3) 0) 'up 'down)) #t)
+          fpos (take (tc-shuffle tc-letters) (length fpos)))
+    (let loop ((l dpos) (ds td-dnames))
+      (if (null? l)
+          #t
+          (let ((flip (= (tc-rand 2) 0)))
+            (vset! names (car l) (car ds)) (vset! names (cadr l) (car ds))
+            (vset! vars (car l) (if flip 'up 'down)) (vset! vars (cadr l) (if flip 'down 'up))
+            (loop (cddr l) (cdr ds)))))
+    (tc-mono heads ranks (vector->list names) (vector->list vars))))
+
+; все компоненты выражения равны нулю
+(define (td-zero-comps? e metric coords)
+  (let ((c (tensor-components e metric coords)))
+    (if (null? (tc-names e))
+        (tc-zero? c)
+        (every? (lambda (vals) (tc-zero? (apply tref (cons c vals)))) (tc-assignments (length (tc-names e)) (length coords))))))
+
+(define td-shapes
+  '(((R Ric) (4 2) 1) ((R Ric) (4 2) 2) ((R Ric) (4 2) 3) ((R g) (4 2) 1) ((R g) (4 2) 2) ((Ric Ric) (2 2) 1) ((Ric Ric) (2 2) 2)
+    ((R) (4) 1) ((R) (4) 2) ((R R) (4 4) 3) ((R R) (4 4) 4) ((Ric g Ric) (2 2 2) 3) ((R Ric Rs) (4 2 0) 2) ((g R g) (2 4 2) 3)))
+
+(deftest "tensor-canon/немые: 20 случайных мономов со свёртками (R, Ric, g, Rs) — канон и исходник дают одинаковые компоненты на S³"
+  (set! tc-seed 20261205)
+  (for-each (lambda (k)
+              (let* ((sh (nth td-shapes (modulo k (length td-shapes))))
+                     (m (tc-random-dmono sh (nth sh 2)))
+                     (c (tensor-canon m)))
+                (if (equal? c 0)
+                    (assert-true (td-zero-comps? m tc-s3 tc-s3x))
+                    (begin
+                      (assert-true (tc-same-comps? m c tc-s3 tc-s3x))
+                      (assert-equal (tensor-canon c) c)))))
+            (range 20)))
+
+(deftest "tensor-canon/немые: мономы со свёртками на Шварцшильде — канон и исходник"
+  (set! tc-seed 515)
+  (for-each (lambda (k)
+              (let* ((sh (nth '(((R) (4) 1) ((R Ric) (4 2) 2) ((Ric Ric) (2 2) 1) ((R g) (4 2) 2)) k))
+                     (m (tc-random-dmono sh (nth sh 2)))
+                     (c (tensor-canon m)))
+                (if (equal? c 0)
+                    (assert-true (td-zero-comps? m tc-sch tc-schx))
+                    (assert-true (tc-same-comps? m c tc-sch tc-schx)))))
+            (range 4)))
+
+; числовое значение монома со свёртками: плоская метрика — вариантность не влияет, немые суммируются по 0…tc-dim−1
+(define (tc-num-d e assign)
+  (let sum ((ds (tensor-dummies e)) (env assign))
+    (if (null? ds)
+        (tc-num e env)
+        (foldl (lambda (acc v) (+ acc (sum (cdr ds) (cons (cons (car ds) v) env)))) 0 (range tc-dim)))))
+
+(define (tc-num-same-d? e1 e2)
+  (let ((names (tc-names e1)))
+    (every? (lambda (vals) (= (tc-num-d e1 (map2 cons names vals)) (if (equal? e2 0) 0 (tc-num-d e2 (map2 cons names vals)))))
+            (tc-assignments (length names) tc-dim))))
+
+(hash-set! tc-ranks 'tc-Z 2)
+
+(define td-own-shapes
+  '(((tc-S tc-S) (2 2) 1) ((tc-A tc-S) (2 2) 2) ((tc-A tc-A) (2 2) 2) ((tc-A tc-A) (2 2) 1) ((tc-P tc-T) (3 1) 1)
+    ((tc-W tc-W) (4 4) 2) ((tc-W tc-S) (4 2) 2) ((tc-Q tc-T tc-U) (4 1 1) 1) ((tc-N tc-N) (3 3) 2) ((tc-N) (3) 1)
+    ((tc-Q tc-A) (4 2) 2) ((tc-S tc-A tc-T) (2 2 1) 2) ((tc-P tc-P) (3 3) 3) ((tc-Z tc-S) (2 2) 1)))
+
+(deftest "tensor-canon/немые: 28 мономов со своими тензорами и свёртками — числовые тензоры с симметриями дают то же значение"
+  (set! tc-seed 6006)
+  (for-each (lambda (k)
+              (let* ((sh (nth td-own-shapes (modulo k (length td-own-shapes))))
+                     (m (tc-random-dmono sh (nth sh 2)))
+                     (c (tensor-canon m)))
+                (assert-true (tc-num-same-d? m c))
+                (assert-equal (tensor-canon c) c)))
+            (range 28)))
+
+(deftest "tensor-canon/немые: канон не зависит от записи — случайные переименования немых, перестановка множителей и пар"
+  (set! tc-seed 31)
+  (for-each (lambda (k)
+              (let* ((sh (nth td-shapes (modulo k (length td-shapes))))
+                     (m (tc-random-dmono sh (nth sh 2)))
+                     (fs (if (equal? (car m) '*) (cdr m) (list m)))
+                     ; перестановка множителей и переименование немых p…u → u…p, вариантность пар меняется на обратную
+                     (flip (lambda (i) (let ((p (assoc (cadr i) '((p u) (q t) (r s) (s r) (t q) (u p)))))
+                                         (if p (list (if (equal? (car i) 'up) 'down 'up) (cadr p)) i))))
+                     (m2 (cons '* (map (lambda (f) (cons (car f) (map flip (cdr f)))) (reverse fs)))))
+                (assert-equal (tensor-canon m2) (tensor-canon m))))
+            (range 14)))
+
+(deftest "tensor-canon/немые: время — два Римана мгновенно, три и четыре со свёрткой всех индексов быстро"
+  (let ((t3 '(* (R (down e) (down f) (up a) (up b)) (R (up c) (up d) (down a) (down b)) (R (down c) (up e) (down d) (up f))))
+        (t3b '(* (R (down a) (down b) (up c) (up d)) (R (down c) (down d) (up e) (up f)) (R (down f) (down e) (up b) (up a)))))
+    ; цепочка R_{ab}^{cd} R_{cd}^{ef} R_{ef}^{ab} (t3b) и «скрученное» произведение (t3) — разные инварианты
+    (assert-equal (tensor-canon t3b)
+                  '(* (R (down d1) (down d2) (down d3) (down d4)) (R (up d1) (up d2) (down d5) (down d6))
+                      (R (up d3) (up d4) (up d5) (up d6))))
+    (assert-equal (tensor-canon '(* (R (down e) (down f) (up a) (up b)) (R (down a) (down b) (up c) (up d))
+                                    (R (down c) (down d) (up e) (up f))))
+                  (tensor-canon t3b))
+    (assert-equal (tensor-canon t3)
+                  '(* (R (down d1) (down d2) (down d3) (down d4)) (R (up d1) (up d2) (down d5) (down d6))
+                      (R (up d3) (up d5) (up d4) (up d6)))))
+  (assert-equal (tensor-canon '(* (R (down a) (down b) (up c) (up d)) (R (down c) (down d) (up e) (up f))
+                                  (R (down e) (down f) (up g) (up h)) (R (down g) (down h) (up a) (up b))))
+                '(* (R (down d1) (down d2) (down d3) (down d4)) (R (up d1) (up d2) (down d5) (down d6))
+                    (R (up d3) (up d4) (down d7) (down d8)) (R (up d5) (up d6) (up d7) (up d8)))))

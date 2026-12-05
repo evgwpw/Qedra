@@ -1047,6 +1047,25 @@ let private table : (string * Entry) list =
                              "Цилиндр: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); коэффициенты — проекции данных на торцах с весом r",
                              "Cylinder: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); the coefficients are projections of the end-face data with weight r" ]
 
+      // --- PDE.5: функции Грина ---
+      "pde-green", e (t "Функция Грина" "Green's function")
+                     [ "фундаментальное решение: L G = 0 при r ≠ 0 и поток через малую сферу равен 1 (для тепла — ∫G = 1)",
+                       "fundamental solution: L G = 0 for r ≠ 0 and the flux through a small sphere equals 1 (for heat — ∫G = 1)"
+                       "отражение: G = G₀(x, ξ) − (R/ρ)·G₀(x, ξ*), ξ* = R²ξ/ρ² — инверсия Кельвина; на сфере |x| = R обе части равны",
+                       "reflection: G = G₀(x, ξ) − (R/ρ)·G₀(x, ξ*), ξ* = R²ξ/ρ² is the Kelvin inversion; on the sphere |x| = R both parts are equal"
+                       "отражение: G = G₀(x, ξ) ± G₀(x, ξ*), ξ* — зеркальное отражение источника в границе; знак (− Дирихле, + Нейман) — из условия на границе",
+                       "reflection: G = G₀(x, ξ) ± G₀(x, ξ*), ξ* is the mirror image of the source in the boundary; the sign (− Dirichlet, + Neumann) comes from the boundary condition"
+                       "Штурм — Лиувилль: u₁ — решение однородного уравнения с левым условием, u₂ — с правым, G = −u₁(x<)·u₂(x>)/(p·W), p·W = const",
+                       "Sturm–Liouville: u₁ solves the homogeneous equation with the left condition, u₂ with the right one, G = −u₁(x<)·u₂(x>)/(p·W) with the Wronskian W, p·W = const"
+                       "ответ: u(x) = ∫ G(x, ξ) f(ξ) dξ = −(u₂(x)∫ₐˣ u₁f dξ + u₁(x)∫ₓᵇ u₂f dξ)/(p·W) плюс решение однородного уравнения с краевыми данными",
+                       "answer: u(x) = ∫ G(x, ξ) f(ξ) dξ = −(u₂(x)∫ₐˣ u₁f dξ + u₁(x)∫ₓᵇ u₂f dξ)/(p·W) plus the homogeneous solution carrying the boundary data"
+                       "билинейный ряд: G = Σ φₙ(x)φₙ(ξ)/(λₙ‖φₙ‖²) по собственным функциям задачи Штурма — Лиувилля; проверка — замкнутая форма в 5 точках",
+                       "bilinear series: G = Σ φₙ(x)φₙ(ξ)/(λₙ‖φₙ‖²) over the eigenfunctions of the Sturm–Liouville problem; check — the closed form at 5 points"
+                       "суперпозиция точечных источников: Δu = −Σ qᵢδ(x − xᵢ) даёт u = Σ qᵢ·G(|x − xᵢ|), G — фундаментальное решение −ΔG = δ",
+                       "superposition of point sources: Δu = −Σ qᵢδ(x − xᵢ) gives u = Σ qᵢ·G(|x − xᵢ|), G is the fundamental solution −ΔG = δ"
+                       "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ",
+                       "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ" ]
+
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []
       "sum-empty", e (t "Пустой диапазон" "Empty range") []

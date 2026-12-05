@@ -702,12 +702,16 @@
   (let ((sv (rubi-sign-of-factor u)))
     (if (equal? (car sv) 1) (cdr sv) (rubi-absorb-minus-sign (cdr sv)))))
 ; IUF.m:2148-2157: v = NLTS[NormalizeIntegrandAux[Simplify[u],x]]; LeafCount[v] < 4/5 LeafCount[u] -> v;
-; v != NLTS[u] -> v; иначе u. Simplify — наш simplify под защитой «не больше исходного» (в исходнике Rubi Simplify
-; не раздувает). Приведение суммы и степеней дробей делает NormalizeIntegrandAux на месте источника
-; (IUF.m:1999-2047), как в RUBI.FF.17; точечной правки FF.14 в rubi-subst-for больше нет.
+; v != NLTS[u] -> v; иначе u. Simplify источника для выражения с делением — это Together[Simplify[Together[u]]]
+; (Simplify источника приводит дроби к общему знаменателю и сокращает общий множитель). Порт в этом случае
+; зовёт rubi-together-simplify (он же TogetherSimplify с охраной LeafCount); на формах без деления — прежний
+; simplify под охраной «не больше исходного» (Together там нечего сокращать и он дорог).
+; Без этого дробь вида (1-i a x)^2/(1-i a x)^2 не сокращалась, и правила 5.3.4 не узнавали форму
+; (R175.K2, 5.3.4/260: узел после 1.1.2.1 #10).
 (define (rubi-simplify-integrand u x)
-  (let ((v (rubi-normalize-lead-term-signs
-            (rubi-simp-guard u (rubi-normalize-integrand-aux (rubi-simp-guard u (simplify u)) x)))))
+  (let* ((s (if (rubi-has-division? u) (rubi-together-simplify u) (rubi-simp-guard u (simplify u))))
+         (v (rubi-normalize-lead-term-signs
+             (rubi-simp-guard u (rubi-normalize-integrand-aux s x)))))
     (cond ((< (* 5 (rubi-form-size v)) (* 4 (rubi-form-size u))) v)
           ((not (equal? v (rubi-normalize-lead-term-signs u))) v)
           (else u))))

@@ -378,7 +378,8 @@
 ; знак умножается на знак u_δ. Точки между базовыми определяются выбранными образами. Уровни с базовой точкой ≥ N
 ; (элемент, фиксирующий все слоты и меняющий знаковую пару) означают T = −T, то есть 0.
 ; Порядок индексов: по имени (string<? от имени символа), затем (up …) раньше (down …). Порядок множителей: по имени
-; головы (устойчиво); равные головы упорядочивает сам поиск. Немые индексы (DG.3.3b) пока — ошибка.
+; головы (устойчиво); равные головы упорядочивает сам поиск. Немые индексы — ниже (двойной смежный класс, DG.3.3b);
+; без немых буквы — только свободные, поиск совпадает с поиском DG.3.3a.
 
 (define (tn-lbl<? x y)
   (let ((nx (to-string (tn-name x))) (ny (to-string (tn-name y))))
@@ -427,26 +428,154 @@
             (hash-set! tn-bsgs-cache key r)
             r)))))
 
-; множители монома (термы с индексами) → (знак термы) или 0; термы уже отсортированы по голове
-(define (tn-canon-mono terms)
+; ---------- немые индексы: двойной смежный класс S·g·D (DG.3.3b) ----------
+;
+; Немые пары — «цвета» слотов: D = перестановки имён немых пар и обмен верх/низ внутри пары (метрика g встроена, поэтому
+; T^a S_a = T_a S^a). Нормальная форма расстановки (слово): свободный индекс — буква (0 имя вариантность); немая пара при
+; просмотре слева направо: первое появление — (2), второе — ссылка (1 k), k — номер пары по порядку первых появлений.
+; Слово не зависит от имён и вариантности немых, то есть оно — функция класса по D. Порядок букв: свободные < ссылки < новые.
+; Канон = слово, минимальное по орбите S (знак — по знаковой паре). Поиск — по цепочке стабилизаторов (Португал: на каждом
+; уровне базы отсекаются образы с большей буквой): буква в базовой точке p зависит только от образа δ (позиции левее p
+; неподвижны) — ссылка, если партнёр δ левее p; все «новые» буквы равны, поэтому ветвимся только по ним. Одно слово
+; с обоими знаками — моном равен нулю.
+
+(define (tn-free-letter c) (list 0 (to-string (tn-name c)) (if (equal? (tn-var c) 'up) 0 1)))
+
+(define (tn-letter<? x y)
+  (cond ((< (car x) (car y)) #t)
+        ((> (car x) (car y)) #f)
+        ((= (car x) 0) (cond ((string<? (cadr x) (cadr y)) #t)
+                             ((string<? (cadr y) (cadr x)) #f)
+                             (else (< (caddr x) (caddr y)))))
+        ((= (car x) 1) (< (cadr x) (cadr y)))
+        (else #f)))
+
+(define (tn-word<? w1 w2)
+  (cond ((null? w1) #f)
+        ((tn-letter<? (car w1) (car w2)) #t)
+        ((tn-letter<? (car w2) (car w1)) #f)
+        (else (tn-word<? (cdr w1) (cdr w2)))))
+
+; немые имена в порядке первого появления среди позиций 0…p−1
+(define (tn-seen a p free)
+  (let loop ((j 0) (seen '()))
+    (if (>= j p)
+        seen
+        (let ((nm (tn-name (vref a j))))
+          (loop (+ j 1) (if (or (member? nm free) (member? nm seen)) seen (append seen (list nm))))))))
+
+(define (tn-cand-letter c seen free)
+  (let ((nm (tn-name c)))
+    (if (member? nm free)
+        (tn-free-letter c)
+        (let ((k (tn-pos nm seen))) (if k (list 1 k) (list 2))))))
+
+(define (tn-word a n free)
+  (let loop ((j 0) (seen '()) (acc '()))
+    (if (= j n)
+        (reverse acc)
+        (let* ((c (vref a j)) (nm (tn-name c)))
+          (if (member? nm free)
+              (loop (+ j 1) seen (cons (tn-free-letter c) acc))
+              (let ((k (tn-pos nm seen)))
+                (if k
+                    (loop (+ j 1) seen (cons (list 1 k) acc))
+                    (loop (+ j 1) (append seen (list nm)) (cons (list 2) acc)))))))))
+
+; best — вектор (слово расстановка знак нуль?)
+(define (tn-bump! best w a sign)
+  (let ((bw (vref best 0)))
+    (cond ((not bw) (vset! best 0 w) (vset! best 1 a) (vset! best 2 sign) (vset! best 3 #f))
+          ((tn-word<? w bw) (vset! best 0 w) (vset! best 1 a) (vset! best 2 sign) (vset! best 3 #f))
+          ((and (equal? w bw) (not (= sign (vref best 2)))) (vset! best 3 #t))
+          (else #t))))
+
+(define (tn-dfs levels a sign n free best)
+  (if (null? levels)
+      (tn-bump! best (tn-word a n free) a sign)
+      (let* ((lv (car levels)) (p (- (nth lv 0) 1))
+             (seen (tn-seen a p free)) (trans (nth lv 3))
+             (letters (map (lambda (d) (cons d (tn-cand-letter (vref a d) seen free))) (nth lv 2)))
+             (mn (foldl (lambda (m x) (if (tn-letter<? (cdr x) m) (cdr x) m)) (cdr (car letters)) (cdr letters))))
+        (for-each (lambda (x)
+                    (if (equal? (cdr x) mn)
+                        (let ((u (hash-ref trans (car x))))
+                          (tn-dfs (cdr levels) (list->vector (map (lambda (j) (vref a (vref u j))) (range n)))
+                                  (if (= (vref u n) n) sign (- sign)) n free best))
+                        #t))
+                  letters))))
+
+; немые — d1, d2, … по порядку первого появления (имена свободных пропускаются); первое появление — нижний, второе — верхний
+(define (tn-label-dummies al free)
+  (let loop ((l al) (m '()) (used free) (k 1) (acc '()))
+    (if (null? l)
+        (reverse acc)
+        (let* ((c (car l)) (nm (tn-name c)))
+          (cond ((member? nm free) (loop (cdr l) m used k (cons c acc)))
+                ((assoc nm m) (loop (cdr l) m used k (cons (list 'up (cdr (assoc nm m))) acc)))
+                (else (let ((s (tn-gen-name k used)))
+                        (loop (cdr l) (cons (cons nm s) m) (cons s used) (+ k 1) (cons (list 'down s) acc)))))))))
+
+; множители монома (термы с индексами, отсортированы по голове), free — имена свободных → (знак термы) или 0
+(define (tn-canon-mono terms free)
   (let* ((n (foldl + 0 (map (lambda (t) (length (cdr t))) terms)))
          (levels (cadr (tn-mono-bsgs terms n))))
     (if (any? (lambda (lv) (>= (- (nth lv 0) 1) n)) levels)
         0
-        (let loop ((lv levels) (a (list->vector (append-map cdr terms))) (sign 1))
-          (if (or (null? lv) (>= (- (nth (car lv) 0) 1) n))
-              (let rebuild ((ts terms) (k 0) (acc '()))
-                (if (null? ts)
-                    (list sign (reverse acc))
-                    (let ((r (length (cdr (car ts)))))
-                      (rebuild (cdr ts) (+ k r)
-                               (cons (cons (car (car ts)) (map (lambda (i) (vref a (+ k i))) (range r))) acc)))))
-              (let* ((orbit (nth (car lv) 2)) (trans (nth (car lv) 3))
-                     (best (foldl (lambda (m d) (if (tn-lbl<? (vref a d) (vref a m)) d m)) (car orbit) (cdr orbit)))
-                     (u (hash-ref trans best)))
-                (loop (cdr lv)
-                      (list->vector (map (lambda (j) (vref a (vref u j))) (range n)))
-                      (if (= (vref u n) n) sign (- sign)))))))))
+        (let ((best (make-vector 4 #f)))
+          (tn-dfs levels (list->vector (append-map cdr terms)) 1 n free best)
+          (if (vref best 3)
+              0
+              (let ((al (tn-label-dummies (vector->list (vref best 1)) free)))
+                (let rebuild ((ts terms) (l al) (acc '()))
+                  (if (null? ts)
+                      (list (vref best 2) (reverse acc))
+                      (let ((r (length (cdr (car ts)))))
+                        (rebuild (cdr ts) (drop l r)
+                                 (cons (tn-normalize-metric (cons (car (car ts)) (take l r))) acc)))))))))))
+
+; свёртка внутри одного тензора: R^a_{bac} → Ric_{bc} (знак — по симметриям слотов; пара в антисимметричной паре → 0),
+; Ric^a_a → Rs; прочие — #f (их свёртку учитывает двойной класс: например, антисимметричный тензор → 0)
+(define (tn-dup-pair args)
+  (let ((names (map tn-name args)) (n (length args)))
+    (let loop ((i 0))
+      (if (>= i n)
+          #f
+          (let ((j (let f ((j (+ i 1)))
+                     (cond ((>= j n) #f) ((equal? (nth names j) (nth names i)) j) (else (f (+ j 1)))))))
+            (if j (list i j) (loop (+ i 1))))))))
+
+(define (tn-sc-term t)
+  (let ((p (if (member? (car t) '(R Ric)) (tn-dup-pair (cdr t)) #f)) (args (cdr t)))
+    (cond ((not p) #f)
+          ((equal? (car t) 'Ric) (list 1 (list 'Rs)))
+          (else
+           (let* ((i (car p)) (j (cadr p))
+                  (rest (filter (lambda (k) (and (not (= k i)) (not (= k j)))) (range 4)))
+                  (k (car rest)) (l (cadr rest)))
+             (let loop ((as (list (list i k j l) (list i l j k) (list j k i l) (list j l i k))))
+               (if (null? as)
+                   0
+                   (let ((s (tensor-slot-sign 'R (map (lambda (x) (+ x 1)) (car as)))))
+                     (cond ((equal? s 'zero) 0)
+                           (s (list s (list 'Ric (nth args k) (nth args l))))
+                           (else (loop (cdr as))))))))))))
+
+(define (tn-simp-all fs)
+  (let ((r (tn-simp-step fs #f)))
+    (if r (tn-simp-all r) (map tn-normalize-metric fs))))
+
+; множители → (знак термы) | 0: свёртки с g/δ, затем свёртки внутри R и Ric — до неподвижной точки
+(define (tn-reduce terms)
+  (let loop ((ts (tn-simp-all terms)) (sign 1))
+    (let ((hit (let find ((i 0))
+                 (if (>= i (length ts))
+                     #f
+                     (let ((r (tn-sc-term (nth ts i))))
+                       (if r (list i r) (find (+ i 1))))))))
+      (cond ((not hit) (list sign ts))
+            ((equal? (cadr hit) 0) 0)
+            (else (loop (tn-simp-all (tn-replace ts (car hit) (cadr (cadr hit)))) (* sign (car (cadr hit)))))))))
 
 ; выражение → список мономов ((коэффициенты…) . (тензор-термы…)); скобки раскрываются
 (define (tn-monos e)
@@ -471,17 +600,17 @@
 
 (define (tn-head<? a b) (string<? (to-string (car a)) (to-string (car b))))
 
-; моном → (коэффициент термы) | 0; ошибка при немых индексах
+; моном → (коэффициент термы) | 0
 (define (tn-canon-term m)
-  (let* ((terms (sort (cdr m) tn-head<?))
-         (r (tn-resolve (append-map cdr terms))))
-    (if (not (null? (cadr r)))
-        (error "tensor-canon: немой индекс — канонизация со свёрткой (DG.3.3b) ещё не сделана" (cadr r))
-        #t)
-    (let ((c (tn-canon-mono terms)))
-      (if (equal? c 0)
-          0
-          (list (tn-coef (cons (car c) (car m))) (cadr c))))))
+  (let ((r0 (tn-reduce (cdr m))))
+    (if (equal? r0 0)
+        0
+        (let* ((terms (sort (cadr r0) tn-head<?))
+               (free (map tn-name (car (tn-resolve (append-map cdr terms)))))
+               (c (tn-canon-mono terms free)))
+          (if (equal? c 0)
+              0
+              (list (tn-coef (cons (* (car r0) (car c)) (car m))) (cadr c)))))))
 
 (define (tn-build-term c terms)
   (cond ((null? terms) c)

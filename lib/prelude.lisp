@@ -480,6 +480,8 @@
 (load (string-append lib-dir "pde/transform.lisp"))
 ; Шаг PDE.6: Лаплас в круге/шаре (Пуассон, Лежандр, Y_lm), тепло в круге (J₀), цилиндр; сертификат рядов Бесселя
 (load (string-append lib-dir "pde/curv.lisp"))
+; Шаг PDE.5: функции Грина — каталог фундаментальных решений, отражения, Грин Штурма — Лиувилля, билинейный ряд
+(load (string-append lib-dir "pde/green.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

@@ -875,6 +875,11 @@
                     (pde-inf-sign (nth rhs 3)) (pde-inf-sign (nth rhs 4)))
                (let ((h (hook 'integral-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; ответ-интеграл по полупрямой ∫₀^∞ … ds (тепло на полупрямой, отражение): green.lisp
+              ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5)
+                    (equal? (nth rhs 3) 0) (equal? (pde-inf-sign (nth rhs 4)) 1))
+               (let ((h (hook 'half-integral-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               ; интеграл Пуассона по периоду ∫₀^{2π} … ds (круг): curv.lisp
               ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5) (equal? (nth rhs 3) 0) (pde-has? (nth rhs 4) 'pi))
                (let ((h (hook 'periodic-check)))
@@ -975,6 +980,10 @@
 
 ; (pdsolve eq (u x t) [условия] [:domain …] [:coords c] [:method m] [:terms N])
 (define (pdsolve eq uv &rest args)
+  (if (and (pair? uv) (= (length uv) 2) (symbol? (car uv)) (symbol? (cadr uv)) (not (null? (pde-hooks 'get 'green-bvp)))
+           (any? (lambda (a) (pde-domain-entry? a (cdr uv))) args))
+      ; краевая задача с одной переменной (u x) и отрезком (x a b): функция Грина (green.lisp)
+      ((pde-hooks 'get 'green-bvp) eq uv args)
   (if (not (pde-uvars-ok? uv))
       (error "pdsolve: второй аргумент — (u x t) с двумя и более переменными")
       (let* ((u (car uv)) (vars (cdr uv))
@@ -1016,7 +1025,9 @@
                                       (if (and (not (null? h)) (or (not want) (equal? want 'separation-curvilinear)))
                                           (h eq uv cls pc dom opts conds)
                                           #f))))
-                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3)) (not r4)
+                            ; функция Грина (green.lisp): точечные источники Пуассона, тепло на полупрямой с общими данными
+                            (r5 (if (or (pde-ok? r1) (pde-ok? r2) (pde-ok? r3) (pde-ok? r4)) #f (hook-run 'green)))
+                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3)) (not r4) (not (pde-ok? r5))
                                           (member? 'separation cands) (or (not want) (equal? want 'separation)) (not (null? run)))
                                      (run eq uv cls pc dom opts)
                                      #f)))
@@ -1024,6 +1035,7 @@
                              ((pde-ok? r2) r2)
                              ((pde-ok? r3) r3)
                              ((pde-ok? r4) r4)
+                             ((pde-ok? r5) r5)
                              ((and sep (equal? (pde-status sep) 'ok))
                               ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
                              (else
@@ -1031,7 +1043,8 @@
                                             :class cls :hint cands :requested want
                                             :comment (cond (sep (string-append "разделение переменных: " (pde-field sep :comment)))
                                                            ((pde-fail-comment r4) (pde-fail-comment r4))
+                                                           ((pde-fail-comment r5) (pde-fail-comment r5))
                                                            ((pde-fail-comment r2) (pde-fail-comment r2))
                                                            ((pde-fail-comment r3) (pde-fail-comment r3))
                                                            ((pde-fail-comment r1) (pde-fail-comment r1))
-                                                           (else (pde-refusal-comment cls cands))))))))))))))
+                                                           (else (pde-refusal-comment cls cands)))))))))))))))
