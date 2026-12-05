@@ -165,7 +165,8 @@
   ; только шаг Fix) остаётся #f: изменение проверяем самим DeactivateTrig.
   (with-form #t
    (lambda ()
-     (assert-equal '(^ (sin (+ (* 1/2 pi) x)) -3)
+     ; R175.LOSS: sec[v]^n -> csc[v+Pi/2]^n (клауза 7139 — инертные головы не вычисляются, sec^3 не превращается в cos^-3)
+     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 3)
                    (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x))
      (assert-true (not (rubi::rubi-inert-trig-progress? '(^ (sec x) 3) 'x)))
      (assert-true (not (equal? (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x) '(^ (sec x) 3))))
@@ -176,7 +177,8 @@
      ; успел скомпилировать процесс до этого блока.
      (assert-equal '(^ (sin x) -5)
                    (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (csc x) 3)) 'x))
-     (assert-equal '(* (^ (cos x) -1) (sin x))
+     ; R175.LOSS: tan^2·cot = tan (инертные головы), а не sin·cos^-1 ядра
+     (assert-equal '(tan x)
                    (rubi::rubi-fix-inert-trig-function '(* (^ (tan x) 2) (cot x)) 'x)))))
 
 
@@ -218,9 +220,9 @@
   (with-form #t
    (lambda ()
      ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
-     ; RUBI.SYM.5: обход аргументов в Unify (utils.lisp) снова переводит cos -> sin[v+Pi/2] внутри
-     ; произведения, как в старой форме; csc при этом тоже стал степенью sin.
-     (assert-equal (quote (* (sin (+ (* 1/2 pi) x)) (^ (sin x) -1)))
+     ; R175.LOSS: Fix (6266) сводит csc к sin^-1, а Unify произведение двух x-зависимых множителей не обходит
+     ; (IUF.m:7294 — узел без подходящей клаузы остаётся как есть): cos остаётся cos.
+     (assert-equal (quote (* (cos x) (^ (sin x) -1)))
                    (rubi::rubi-deactivate-trig (quote (* (cos x) (csc x))) (quote x))))))
 
 (deftest "rubi-ch4/15: UnifyInertTrigFunction обходит аргументы, когда клауза таблицы узел не меняет"
@@ -228,13 +230,16 @@
   ; это делал (ветка else). Без обхода cos[x] внутри произведения с x-зависимым нетриг-множителем не
   ; переходил в sin[x+Pi/2], шлюз DeactivateTrig не менял подзадачу ∫cos x/x, правило 4.1.10 #7 не
   ; срабатывало — под единой формой ∫log x·sin x уходил в unknown (risch: R2.3).
+  ; R175.LOSS: обход аргументов произведения/суммы удалён (IUF.m:7294), остались одиночная голова/степень и первая
+  ; клауза DeactivateTrig (6189-6191); тест ниже проверяет то, что осталось (и вложенную степень внутри радикала).
   ; Единая форма: таблица Unify активна, Pi/2 — произведение 1/2·Pi.
   (with-form #t
    (lambda ()
-     (assert-equal '(* (sin (+ (* 1/2 pi) x)) (^ x -1))
+     ; R175.LOSS: ∫cos(x)/x даёт первая клауза DeactivateTrig (IUF.m:6189-6191), а не обход аргументов Unify
+     (assert-equal '(* (^ x -1) (sin (+ (* 1/2 pi) x)))
                    (rubi::rubi-deactivate-trig '(* (cos x) (^ x -1)) 'x))
      ; рекурсия не подменяет клаузу: узел, который таблица переписывает целиком, остаётся её ответом
-     (assert-equal '(^ (sin (+ (* 1/2 pi) x)) -3)
+     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 3)
                    (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x))
      ; вложенная структура: обход аргументов теперь доходит и до степени cos внутри радикала — как в
      ; старой форме (там тоже sin-форма, см. ветку #f ниже)
@@ -257,8 +262,8 @@
   (with-form #t
    (lambda ()
      ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
-     ; RUBI.SYM.5: обход аргументов доводит переписывание до степени cos и в произведении (sin-форма)
-     (assert-equal (quote (* (^ (sin (+ (* 1/2 pi) x)) -2) (^ (sin x) -1)))
+     ; R175.LOSS: произведение остаётся в форме Fix (cos^-2 · sin^-1), без сдвига фазы — как в источнике (7294)
+     (assert-equal (quote (* (^ (cos x) -2) (^ (sin x) -1)))
                    (rubi::rubi-deactivate-trig (quote (* (^ (cos x) -2) (csc x))) (quote x)))))
   ; интеграл берётся (база 5f4e465: ok; ветка CH4.3/4.4: unknown). Бюджет поднят, как в rubi-ch4/6:
   ; rch4-fresh перезагружает правила внутри вызова, и загрузка съедает лимит 4 с.

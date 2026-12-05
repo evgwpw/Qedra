@@ -59,6 +59,7 @@
 (define *rubi-cond-calls* 0)
 (define *rubi-cond-slow* '())
 (define *rubi-cond-slow-limit* 5)
+(define *rubi-rhs-slow* '())
 (define *rubi-matched* '())
 ; RUBI.SPEED (шаг 1): распределение исходов проверки ответа (simplify/together/numeric/bad/skip) и
 ; счётчики кэша кандидатов на выражение — только под *rubi-prof*, в обычном режиме не считаются.
@@ -172,6 +173,7 @@
   (set! *rubi-p-int-acc* 0)
   (set! *rubi-cond-calls* 0)
   (set! *rubi-cond-slow* '())
+  (set! *rubi-rhs-slow* '())
   (set! *rubi-chk-how* (make-hash))
   (set! *rubi-p-candhit* 0)
   (set! *rubi-p-candmiss* 0)
@@ -215,6 +217,7 @@
         (cons 'cand-n *rubi-p-candn*)
         (cons 'cond-us *rubi-p-cond*)
         (cons 'cond-slow *rubi-cond-slow*)
+        (cons 'rhs-slow *rubi-rhs-slow*)
         (cons 'fail-reasons *rubi-fail-reasons*)
         (cons 'tries *rubi-tries*)
         (cons 'errors (rubi-error-top 20))
@@ -1296,6 +1299,12 @@
 (define *rubi-eval-by-id* (make-hash))
 (define *rubi-cur-id* #f)
 (define *rubi-last-dt* 0)
+(define *rubi-last-self* 0)
+; RUBI.SPEED.INV: самые медленные правые части (только под *rubi-prof*): список (собственное время, правило, выражение, глубина)
+(define (rubi-rhs-slow-note self id ne)
+  (set! *rubi-rhs-slow*
+        (take (sort (cons (list self id ne *rubi-depth*) *rubi-rhs-slow*) (lambda (a b) (> (car a) (car b))))
+              (min 8 (+ 1 (length *rubi-rhs-slow*))))))
 ; Sqrt[число] в правой части: встроенный sqrt даёт алгебраическое число root(...), которое не печатается радикалом
 ; и не вычисляется оракулом; Rubi держит Sqrt[3] как 3^(1/2) - так и здесь.
 (define (rubi-num-sqrt u) (if (number? u) (simplify (list '^ u 1/2)) (sqrt u)))
@@ -1335,6 +1344,7 @@
              (nested (- *rubi-p-eval-sum* c0)))
         (hash-set! *rubi-eval-by-id* id (+ (hash-ref *rubi-eval-by-id* id 0) (- dt nested)))
         (set! *rubi-last-dt* dt)
+        (set! *rubi-last-self* (- dt nested))
         (set! *rubi-p-eval-self* (+ *rubi-p-eval-self* (- dt nested)))
         (set! *rubi-p-eval-sum* (+ *rubi-p-eval-sum* dt))
         v)))
@@ -1557,8 +1567,11 @@
 ; rubi-nf (автовычисление языка правил Rubi, без тождеств).
 (define (rubi-norm-input ne x)
   (let ((n (rubi-nf ne)))
-    ; вход ядра cos^-n возвращается к головам исходника (sec)
-    (rubi-recip-heads n)))
+    ; вход ядра cos^-n возвращается к головам исходника (sec). R175.LOSS: результат DeactivateTrig (шлюз) — исключение:
+    ; Fix (IUF.m:6376-6446) сводит csc[v]^n и sec[v]^n рядом с суммой по sin/cos к sin[v]^(-n) и cos[v]^(-n), а возврат
+    ; к головам превращал их обратно в csc/sec, и шлюз 4.1.0.1 #1 не менял выражение (тупик 4.7.5). В источнике
+    ; инертные sin^-n остаются как есть; подзадачи правил, вычисленные ядром (cot -> cos·sin^-1), по-прежнему возвращаются к головам.
+    (if (and *rubi-gw-inert* (equal? ne *rubi-gw-inert*)) n (rubi-recip-heads n))))
 ; RUBI.SYM.2: защита от цикла по паре (выражение, переменная) — как active_integral_hit эталона
 ; (symbolica-integrate, src/lib.rs:677-691, MIT): Int[v, x] внутри вычисления Int[u, x] при v = u — цикл,
 ; ответ unknown. Раньше цикл ловила только глубина rubi-max-depth (32) — она же ограничивает законные
@@ -1567,6 +1580,18 @@
 ; показал −2 402 (1 702 быстрых потери) — наша нормализация сводит к одному ne разные для Rubi формы, и
 ; законный шаг правила выглядел циклом. Настоящий цикл ловят таблица «правило + выражение» в rubi-loop*
 ; (проверка *rubi-stack*) и предел глубины rubi-max-depth, как и в источнике (порядок файлов + окончательность).
+; RUBI.SPEED.INV: деление на нулевой коэффициент. У исходника Power[0, -n] = ComplexInfinity (с сообщением Power::infy) и вся
+; правая часть вырождается в ComplexInfinity/Indeterminate за микросекунды, Int от неё — не задача. В порте деление
+; символа на вычисленный ноль (/ c 0) не бросает «Деление на ноль», а даёт (* (^ 0 -1) c) (так делит и правило 1.2.1.2 #124
+; при b² − 4ac = 0: нет условия NeQ — в исходнике его тоже нет). Подзадача с (^ 0 -n) порождала цепочку из ≈ 30
+; вложенных вызовов того же правила с показателями, удваивающимися на каждом уровне (c^(2^k)), и ExpandIntegrand/apart
+; на уровне k стоил время, пропорциональное 2^k (∫(a+b·atan(c·x))²/x: 24 из 31 с). Подзадача с нулевым полюсом
+; отвергается сразу, как правая часть с «Деление на ноль» (complex-infi в rubi-loop*).
+(define (rubi-zero-pole? e)
+  (and (pair? e)
+       (or (and (equal? (car e) '^) (equal? (length e) 3) (equal? (cadr e) 0)
+                (number? (caddr e)) (< (caddr e) 0))
+           (any? rubi-zero-pole? (cdr e)))))
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
@@ -1579,6 +1604,8 @@
                 #f))
          (_ (if tn (set! *rubi-p-norm* (+ *rubi-p-norm* (- (clock-us) tn))))))
     (cond
+      ; RUBI.SPEED.INV: Power[0, -n] — ComplexInfinity, подынтегральное с ним не имеет первообразной; см. rubi-zero-pole?
+      ((rubi-zero-pole? ne) (rubi-fail 'zero-pole))
       ; детерминированный бюджет: предел числа попыток сопоставления на задачу
       ((> *rubi-tries* *rubi-tries-limit*) (rubi-fail 'tries))
       ((rubi-steps-over?) (rubi-fail 'budget))
@@ -1714,6 +1741,7 @@
 (define *rubi-gateway-id* "Rubi 4.1.0.1 #1")
 (define (rubi-gateway-rule? r) (equal? (nth r 1) *rubi-gateway-id*))
 (define *rubi-gw-seen* (make-hash))      ; выражение -> #t: шлюз на нём уже срабатывал (защита от осцилляции)
+(define *rubi-gw-inert* #f)              ; результат DeactivateTrig, который сейчас решается (состояние, не переключатель)
 ; Ответ — «готовая первообразная»: без меток отказа и без невычисленного Int.
 (define (rubi-finished-primitive? r)
   (not (or (equal? r 'unknown)
@@ -1737,7 +1765,10 @@
         (cond ((equal? d ne) (rubi-fail 'no-rule))
               (#t
                (hash-set! *rubi-gw-seen* ne #t)
-               (let ((r (rubi-int d d x)))
+               ; R175.LOSS: результат DeactivateTrig не возвращается к головам (rubi-norm-input) — см. там
+               (let ((r (let ((old *rubi-gw-inert*))
+                          (set! *rubi-gw-inert* d)
+                          (unwind-protect (rubi-int d d x) (set! *rubi-gw-inert* old)))))
                  (if (rubi-finished-primitive? r) r (rubi-fail 'gateway))))))))
 
 ; RUBI.S8: отсев по головам и форме зависит только от выражения; список прошедших кэшируется на выражение
@@ -1882,6 +1913,7 @@
                    (if te
                        (begin (set! *rubi-p-eval* (+ *rubi-p-eval* (- (clock-us) te)))
                               (set! *rubi-p-step* (+ *rubi-p-step* (max 0 (- (- (clock-us) te) *rubi-last-dt*))))
+                              (rubi-rhs-slow-note *rubi-last-self* id ne)
                               (set! *rubi-p-evals* (+ *rubi-p-evals* 1))))
                    (cond ((or (equal? ans 'complex-infi) (and (pair? ans) (rubi-tainted? ans))
                                ; RUBI.CH567.2: правая часть свернула метку отказа в ноль — -i/2*Int[u]+i/2*Int[u]
@@ -2249,8 +2281,10 @@
 ; 4.1.0.1 #1 (utils.lisp: rubi-deactivate-trig), поэтому повторный вызов её не меняет — самовызова нет.
 ; RUBI.FLAGS.DEF: условия формы C0c сняты — в источнике DeactivateTrig применяет Fix и Unify безусловно
 ; (IUF.m:6194-6195: UnifyInertTrigFunction[FixInertTrigFunction[DeactivateTrigAux[u,x],x],x]).
+; R175.LOSS: первая клауза DeactivateTrig (IUF.m:6189-6191) — (c+dx)^m (a+b trig[e+fx])^n — идёт ДО общего конвейера.
 (define (rubi-inert-normalize-trig u x)
-  (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function (rubi-deactivate-trig-aux u x) x) x))
+  (or (rubi-deactivate-trig-lin u x)
+      (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function (rubi-deactivate-trig-aux u x) x) x)))
 
 
 ; RUBI.D2: нормализованный вход задачи (как его видит rubi-int) - для форм корпуса в диагностике
@@ -2293,6 +2327,7 @@
                 (set! rubi::*rubi-posq-cache* (make-hash))
                 (set! rubi::*rubi-deact-cache* (make-hash))
                 (set! *rubi-gw-seen* (make-hash))
+                (set! *rubi-gw-inert* #f)
                 (set! *rubi-memo* (make-hash))
                 (set! *rubi-fail-reasons* '())
                 (if *rubi-trace* (rubi-trace-reset))

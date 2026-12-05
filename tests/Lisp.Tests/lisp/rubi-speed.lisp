@@ -115,6 +115,25 @@
     (assert-true (not (equal? p0 rubi::*rubi-posq-cache*)))
     (assert-true (not (equal? c0 rubi::*rubi-cands2*)))))
 
+; --- RUBI.SPEED.INV: нулевой полюс Power[0, -n] ---
+
+(deftest "rubi-speed: rubi-zero-pole? — только (^ 0 n) с n < 0 где-либо в выражении"
+  (assert-equal #t (rubi::rubi-zero-pole? '(^ 0 -1)))
+  (assert-equal #t (rubi::rubi-zero-pole? '(* x (^ (+ a (* (^ 0 -3) (^ c 14)) x) -1))))
+  (assert-equal #t (rubi::rubi-zero-pole? '(^ 0 -1/2)))
+  (assert-equal #f (rubi::rubi-zero-pole? '(^ 0 2)))
+  (assert-equal #f (rubi::rubi-zero-pole? '(^ 0 x)))
+  (assert-equal #f (rubi::rubi-zero-pole? '(^ a -1)))
+  (assert-equal #f (rubi::rubi-zero-pole? '(* 0 (^ x -1))))
+  (assert-equal #f (rubi::rubi-zero-pole? 0))
+  (assert-equal #f (rubi::rubi-zero-pole? 'x)))
+
+(deftest "rubi-speed: подзадача с нулевым полюсом — отказ zero-pole, остальные подзадачи решаются как прежде"
+  (rubi-speed-setup (rubi-speed-rules))
+  (assert-equal 'unknown (rubi::rubi-int '(* x (^ 0 -1)) '(* x (^ 0 -1)) 'x))
+  (assert-equal 'zero-pole rubi::*rubi-last-reason*)
+  (assert-equal '(* 1/3 (^ x 3)) (rubi::rubi-int '(^ x 2) '(^ x 2) 'x)))
+
 (deftest "rubi-speed: кэш кандидатов на выражение хранит список, форму и степени"
   (rubi-speed-setup (rubi-speed-rules))
   (rubi-integrate '(/ 1 (+ a (* b x))) 'x)

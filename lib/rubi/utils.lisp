@@ -2334,7 +2334,65 @@
            (rubi-unify-trig-power (car (cadr u)) (cadr (cadr u)) (caddr u)))
           ((and (member? (car u) (rubi-trig-heads)) (null? (cddr u)) (rubi-linearq (cadr u) x))
            (rubi-unify-trig-power (car u) (cadr u) 1))
-          (else (cons (car u) (map (lambda (a) (rubi-unify-inert-trig-function a x)) (cdr u)))))))
+          ; R175.LOSS: последняя клауза источника — UnifyInertTrigFunction[u_,x_] := u (IUF.m:7294): узел, к которому
+          ; не подошла ни одна клауза (произведение двух x-зависимых множителей, сумма, функция от головы), остаётся
+          ; как есть. Прежний обход аргументов (RUBI.SYM.5) превращал cos[v]^-4 рядом с (a+b sin[v])^m в
+          ; sin[v+Pi/2]^-4 — смесь аргументов v и v+Pi/2, которую не берёт ни одно правило 4.1/4.5; источник оставляет
+          ; cos[v]^-4, и правило 4.1.1.2 (g cos)^p (a+b sin)^m срабатывает прямо. Случай ∫cos(x)/x источник решает
+          ; первой клаузой DeactivateTrig (IUF.m:6189-6191), см. rubi-deactivate-trig-lin.
+          (else u))))
+
+; DeactivateTrig[(c_.+d_.*x_)^m_.*(a_.+b_.*trig_[e_.+f_.*x_])^n_.,x_] :=
+;   (c+d*x)^m*(a+b*DeactivateTrig[trig[e+f*x],x])^n /; FreeQ[{a,b,c,d,e,f,m,n},x] && (TrigQ[trig] || HyperbolicQ[trig])
+; — IUF.m:6189-6191, первая клауза DeactivateTrig. Нужна для ∫(c+dx)^m·cos(e+fx): единственное произведение, где
+; источник переводит cos[v] в sin[v+Pi/2], не проходя через таблицу Unify. x-свободные множители произведения
+; вместе с b (Times — Flat/Orderless, b_. поглощает их). #f — клауза не подошла.
+(define (rubi-lin-trig-call? t x)
+  (and (pair? t) (null? (cddr t)) (member? (car t) (rubi-trig-heads)) (rubi-linearq (cadr t) x)))
+; a + b*trig[w] -> (a b вызов); b поглощает x-свободные множители, a — x-свободные слагаемые
+(define (rubi-lin-trig-sum t x)
+  (cond ((rubi-lin-trig-call? t x) (list 0 1 t))
+        ((and (pair? t) (equal? (car t) '*))
+         (let ((hits (filter (lambda (f) (rubi-lin-trig-call? f x)) (cdr t)))
+               (rest (filter (lambda (f) (not (rubi-lin-trig-call? f x))) (cdr t))))
+           (and (= (length hits) 1)
+                (every? (lambda (f) (not (contains-sym? f x))) rest)
+                (list 0 (rubi-inert-mul-of rest) (car hits)))))
+        ((and (pair? t) (equal? (car t) '+))
+         (let ((dep (filter (lambda (f) (contains-sym? f x)) (cdr t)))
+               (free (filter (lambda (f) (not (contains-sym? f x))) (cdr t))))
+           (and (= (length dep) 1)
+                (let ((r (rubi-lin-trig-sum (car dep) x)))
+                  (and r (equal? (car r) 0) (list (rubi-inert-sum-of free) (cadr r) (caddr r)))))))
+        (else #f)))
+; (a+b*trig)^n или a+b*trig -> (n a b вызов)
+(define (rubi-lin-trig-factor f x)
+  (if (and (rubi-powerq f) (= (length f) 3) (not (contains-sym? (caddr f) x)))
+      (let ((r (rubi-lin-trig-sum (cadr f) x))) (and r (cons (caddr f) r)))
+      (let ((r (rubi-lin-trig-sum f x))) (and r (cons 1 r)))))
+; (c+d*x)^m или c+d*x
+(define (rubi-lin-pow-factor? f x)
+  (or (rubi-linearq f x)
+      (and (rubi-powerq f) (= (length f) 3) (not (contains-sym? (caddr f) x)) (rubi-linearq (cadr f) x))))
+(define (rubi-deactivate-trig-lin u x)
+  (and (pair? u) (equal? (car u) '*)
+       (let* ((fs (rubi-flatten-prod u))
+              (free (filter (lambda (f) (not (contains-sym? f x))) fs))
+              (dep (filter (lambda (f) (contains-sym? f x)) fs)))
+         (and (= (length dep) 2)
+              (let scan ((ps (list (cons (car dep) (cadr dep)) (cons (cadr dep) (car dep)))))
+                (cond ((null? ps) #f)
+                      ((and (rubi-lin-pow-factor? (car (car ps)) x)
+                            (rubi-lin-trig-factor (cdr (car ps)) x))
+                       (let* ((p (car (car ps)))
+                              (tf (rubi-lin-trig-factor (cdr (car ps)) x))
+                              (n (car tf)) (a (cadr tf)) (b (caddr tf)) (call (cadddr tf))
+                              (d (rubi-inert-normalize-trig call x))
+                              (term (rubi-inert-flat-mul (list (rubi-inert-mul-of free) b d)))
+                              (base (if (equal? a 0) term (list '+ a term)))
+                              (tp (if (equal? n 1) base (list '^ base n))))
+                         (list '* p tp)))
+                      (else (scan (cdr ps)))))))))
 (define (rubi-inert-mul-of ts)
   (cond ((null? ts) 1) ((null? (cdr ts)) (car ts)) (else (cons '* ts))))
 (define (rubi-inert-neg n) (if (number? n) (- 0 n) (list '- n)))

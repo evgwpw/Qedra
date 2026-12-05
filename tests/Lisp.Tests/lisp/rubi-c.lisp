@@ -193,12 +193,13 @@
    (lambda ()
      (assert-equal '(sin (+ (* 1/2 pi) x)) (rubi::rubi-unify-inert-trig-function '(cos x) 'x))
      (assert-equal '(^ (sin (+ (* 1/2 pi) x)) 3) (rubi::rubi-unify-inert-trig-function '(^ (cos x) 3) 'x))
-     (assert-equal '(* -1 (^ (cos (+ (* 1/2 pi) x)) -1) (sin (+ (* 1/2 pi) x)))
+     ; R175.LOSS: инертные головы tan/cot/sec/csc в правой части клаузы не вычисляются ядром (IUF.m: cot[v] -> -tan[v+Pi/2])
+     (assert-equal '(* -1 (tan (+ (* 1/2 pi) x)))
                    (rubi::rubi-unify-inert-trig-function '(cot x) 'x))
      ; RUBI.SYM.5: обход аргументов в Unify доводит клаузу csc^m -> sin^-m и до голой степени —
      ; (^ (csc x) 4) -> (^ (sin x) -4)
      (assert-equal '(^ (sin x) -4) (rubi::rubi-unify-inert-trig-function '(^ (csc x) 4) 'x))
-     (assert-equal '(^ (sin (+ (* 1/2 pi) x)) -2) (rubi::rubi-unify-inert-trig-function '(^ (sec x) 2) 'x))
+     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 2) (rubi::rubi-unify-inert-trig-function '(^ (sec x) 2) 'x))
      (assert-equal '(* a (sin (+ (* 1/2 pi) x))) (rubi::rubi-unify-inert-trig-function '(* a (cos x)) 'x)))))
 
 (deftest "rubi-c: вход в единой форме не упрощается (rubi-nf), sec^2 остаётся головой"
