@@ -55,8 +55,14 @@
 
 ; BLAKE.2: коэффициенты — из ℚ(параметры); ответ проверен int-check (производная по x с параметрами) и независимо — численной
 ; производной F в двух наборах значений параметров (bk-numeric-ok?)
+; бюджет int-blake поднят только здесь: тест проверяет ответ, а не скорость (Debug-сборка втрое медленнее, 8 с не хватало)
+(define (bk-int-blake-slow f)
+  (let ((old integrate::int-blake-time-limit))
+    (unwind-protect
+     (begin (set! integrate::int-blake-time-limit 120) (int-blake f 'x))
+     (set! integrate::int-blake-time-limit old))))
 (define (bk-solved-par s)
-  (let* ((f (math-eval s)) (F (int-blake f 'x)))
+  (let* ((f (math-eval s)) (F (bk-int-blake-slow f)))
     (assert-true F)
     (assert-true (int-check F f 'x))
     (assert-true (integrate::bk-numeric-ok? F f 'x))
@@ -85,7 +91,7 @@
 
 (deftest "blake/параметры: ответ записывает условие общего положения (знаменатель ≠ 0)"
   (let* ((f (math-eval "(a^3*x^3+b^3)/(a^3*x^3-b^3)/(a^4*x^4+b^4)^(1/2)"))
-         (r (capture-conditions (lambda () (int-blake f 'x)))))
+         (r (capture-conditions (lambda () (bk-int-blake-slow f)))))
     (assert-true (car r))
     (assert-true (> (length (cadr r)) 0))
     (assert-true (every? (lambda (c) (equal? (car (car c)) '/=)) (cadr r)))))
