@@ -160,6 +160,10 @@ birth-death-stationary birth-death-stationary-check birth-death-prob
 [queue — очереди M/M (шаг PROB.2.2); missing] M/M/1, Эрланг C, M/M/c/K, M/M/∞, подбор серверов
 queue-mm1 queue-mm1-check queue-mmc queue-mmc-check queue-mmck queue-mmck-check queue-mminf queue-mminf-check queue-servers queue-servers-check
 
+[prob-func — функции случайных величин (шаг PROB.2.3); missing] распределения суммы, произведения, частного, max/min, g(X); имена и сигнатуры — в guide(topic=prob-func)
+triangular-dist cauchy-dist dist-sum dist-sum-check dist-product dist-product-check dist-quotient dist-quotient-check
+dist-max dist-max-check dist-min dist-min-check dist-transform dist-transform-check
+
 
 [diffgeom — дифференциальная геометрия кривых и поверхностей (шаг DG); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 curve-binormal curve-normal curve-tangent frenet-frame

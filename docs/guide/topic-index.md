@@ -21,6 +21,7 @@ One line per topic: `guide` with `topic=NAME` returns the card (5-15 functions, 
 * `markov`: finite Markov chains: communicating classes, periods, stationary distributions, absorption, `P^n`, certificates.
 * `ctmc`: continuous-time generators, stationary distributions, embedded jump chains, birth-death processes.
 * `queue`: M/M queues: M/M/1, M/M/c (Erlang C), M/M/c/K, M/M/∞, server sizing, Little's law certificates.
+* `prob-func`: functions of independent random variables: sum (convolution), product, quotient, max/min, monotone transform g(X); known results recognized (gamma, beta, chi-square, Cauchy); normalization and moment certificates.
 * `polynomials`: GCD, factoring over algebraic fields, Groebner bases, generic fields (`field-*`, `fp-*`).
 * `number-theory`: primes and certificates, modular arithmetic, Pell, finite fields GF(p^n).
 * `curves`: plane curves: singular points, genus, parametrization, Puiseux series.

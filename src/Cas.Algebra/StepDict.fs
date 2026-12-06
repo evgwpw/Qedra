@@ -1140,6 +1140,13 @@ let private table : (string * Entry) list =
       "queue-mmck", e (t "Очередь M/M/c/K (конечная ёмкость)" "M/M/c/K queue (finite capacity)") []
       "queue-mminf", e (t "Очередь M/M/∞" "M/M/∞ queue") []
       "queue-servers", e (t "Подбор числа серверов" "Server sizing") []
+      // --- PROB.2.3: функции независимых случайных величин ---
+      "dist-sum", e (t "Распределение суммы независимых величин" "Distribution of a sum of independent variables") []
+      "dist-product", e (t "Распределение произведения независимых величин" "Distribution of a product") []
+      "dist-quotient", e (t "Распределение частного независимых величин" "Distribution of a quotient") []
+      "dist-max", e (t "Распределение максимума независимых величин" "Distribution of a maximum") []
+      "dist-min", e (t "Распределение минимума независимых величин" "Distribution of a minimum") []
+      "dist-transform", e (t "Распределение преобразования g(X)" "Distribution of a transform g(X)") []
     ]
 
 let private byRule : Collections.Generic.Dictionary<string, Entry> =

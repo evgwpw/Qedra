@@ -88,6 +88,6 @@ Names only; `guide` with `topic="topics"` gives one line per topic (what it cove
 * Differential equations: `ode`, `pde`, `pde-bvp`, `pde-green`, `pde-similarity`.
 * Transforms: `transforms`, `ztransform`, `fourier`.
 * Special functions and physics: `specfun`, `orthopoly`, `angular-momentum`.
-* Linear algebra and probability: `linear-algebra`, `markov`, `ctmc`, `queue`.
+* Linear algebra and probability: `linear-algebra`, `markov`, `ctmc`, `queue`, `prob-func`.
 * Geometry and tensors: `forms`, `tensors`, `killing`.
 * Tools and conventions: `domains`, `steps`, `units`, `plots`, `synonyms`, `topics`.
