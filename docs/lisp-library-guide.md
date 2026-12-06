@@ -1449,9 +1449,17 @@ k-форма в переменных `vars` — вектор `#(form vars k term
 | `(chi2-gof obs expected …)` | χ²-согласия по наблюдаемым и ожидаемым частотам (суммы совпадают); необязательно α и целое ddof (оценённые параметры); df = k − 1 − ddof |
 | `(chi2-independence table …)` | χ²-независимости по таблице сопряжённости (список строк), df = (r − 1)(c − 1); `yates` — поправка для 2×2 |
 | `(f-test-variances xs ys …)` | F-критерий равенства дисперсий, df = (n₁ − 1, n₂ − 1) |
+| `(mcnemar-test b c …)`, `(mcnemar-exact-p b c [alternative])` | парные вердикты: при b + c ≤ 100 точный двусторонний p = 2·P(Bin(b+c, ½) ≤ min(b,c)), иначе χ² с поправкой Эдвардса (\\|b−c\\|−1)²/(b+c), df = 1; запись с `b`, `c`, `n_discordant`, `method`, `p_value`, `p_value_chi2` |
+| `(mcnemar-check b c result)` | сертификат: пересчёт p/статистики по методу и проверка b, c |
+| `(confint-paired-diff b c n [level])`, `(confint-paired-diff-check b c n result)` | точный условный интервал для (b−c)/n: Клоппер — Пирсон для π = b/(b+c), затем (2π−1)·(b+c)/n; проверка хвостов биномиального распределения |
+| `(sample-size-paired ψ δ [alpha power])`, `(sample-size-paired-check ψ δ result)` | объём парного плана по формуле Коннора n = (z√ψ + z_β√(ψ−δ²))²/δ²; запись `n`, `n_discordant`, `power_approx`, `power_prev` |
+| `(p-adjust ps [method] [alpha])`, `(p-adjust-check ps result)` | поправка p на множественность: `holm` (FWER) или `bh` (FDR); `adjusted` в исходном порядке, `reject` |
 | `(stat-get record key)` | поле записи: `statistic`, `df`, `p_value`, `alpha`, `alternative`, `reject`, `decision`, … |
 
 Запись критерия: `test`, `statistic`, `df`, `p_value` (в [0, 1], абсолютная ошибка ≤ ≈ 1e-12), `alpha`, `alternative`, `reject` (`p < α`), `decision`.
+Парные вердикты (BENCH.STATS): `b` — приобретено, `c` — потеряно; `(b − c)/n` — разность долей, интервал — точный условный
+(Клоппер — Пирсон по дискордантным парам). `sample-size-paired` принимает долю дискордантных ψ и ожидаемую разность δ
+(0 < \\|δ\\| < ψ); `p-adjust` по умолчанию `holm`.
 Статистика χ², F и разности средних — точные рациональные при точных данных; t — число. Выборка из одного элемента, нулевая дисперсия,
 отрицательная частота, различающиеся суммы частот, α вне (0, 1) — ошибки.
 

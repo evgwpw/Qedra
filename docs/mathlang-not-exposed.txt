@@ -146,7 +146,8 @@ dist-variance sample-correlation sample-covariance sample-median
 
 [stats — математическая статистика (шаг PROB.b); internal] роль выполняет доступное имя (pdf, cdf, mean, variance, …): распределение — первый аргумент; шаг статистических процедур (quantile, mle, f_test)
 dist-cdf-cert dist-cdf-num dist-quantile-bounds dist-quantile-num dist-sf-num f-test-variances mle-score
-quantile-dist
+quantile-dist mcnemar-exact-p mcnemar-test mcnemar-check confint-paired-diff confint-paired-diff-check
+sample-size-paired sample-size-paired-check p-adjust p-adjust-check
 
 [markov — марковские цепи (шаг PROB.2.1); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 markov-absorption markov-absorption-check markov-absorbing-states markov-chain markov-chain-check markov-chain?
