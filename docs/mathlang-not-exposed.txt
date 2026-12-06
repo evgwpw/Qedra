@@ -147,6 +147,11 @@ dist-variance sample-correlation sample-covariance sample-median
 dist-cdf-cert dist-cdf-num dist-quantile-bounds dist-quantile-num dist-sf-num f-test-variances mle-score
 quantile-dist
 
+[markov — марковские цепи (шаг PROB.2.1); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
+markov-absorption markov-absorption-check markov-absorbing-states markov-chain markov-chain-check markov-chain?
+markov-classes markov-classes-check markov-period markov-period-check markov-power markov-power-check
+markov-stationary markov-stationary-check
+
 [diffgeom — дифференциальная геометрия кривых и поверхностей (шаг DG); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 curve-binormal curve-normal curve-tangent frenet-frame
 

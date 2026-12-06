@@ -97,6 +97,7 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `fourier`: Fourier transform and inverse (`fourier`, `inverse-fourier`, `fourier-check`), convention `e^(-i w t)`.
 * `sums`: `sum` (Gosper, Zeilberger), recurrences (`rsolve`), products, C-finite sequences and identity proofs.
 * `linear-algebra`: matrices, `det`, `inv`, eigen, Jordan form, `mat-exp`, tool `linear-algebra`.
+* `markov`: finite Markov chains: communicating classes, periods, stationary distributions, absorption, `P^n`, certificates.
 * `polynomials`: GCD, factoring over algebraic fields, Groebner bases, generic fields (`field-*`, `fp-*`).
 * `number-theory`: primes and certificates, modular arithmetic, Pell, finite fields GF(p^n).
 * `curves`: plane curves: singular points, genus, parametrization, Puiseux series.

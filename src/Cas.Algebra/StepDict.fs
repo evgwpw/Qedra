@@ -1097,6 +1097,11 @@ let private table : (string * Entry) list =
       // --- summation (21l.5–21l.6): Цайльбергер, rsolve ---
       "sum-zeilberger", e (t "Символьное суммирование: Цайльбергер + rsolve" "Symbolic summation: Zeilberger + rsolve") []
       "sum-recurrence", e (t "Символьное суммирование: Цайльбергер (рекуррентность)" "Symbolic summation: Zeilberger (recurrence)") []
+      // --- PROB.2.1: марковские цепи ---
+      "markov-classes", e (t "Классы сообщаемости" "Communicating classes") []
+      "markov-stationary", e (t "Стационарное распределение" "Stationary distribution") []
+      "markov-absorption", e (t "Поглощение: N, B, t" "Absorption: N, B, t") []
+      "markov-power", e (t "n-шаговые вероятности P^n" "n-step probabilities P^n") []
     ]
 
 let private byRule : Collections.Generic.Dictionary<string, Entry> =
