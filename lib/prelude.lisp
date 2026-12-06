@@ -407,6 +407,8 @@
 (load (string-append lib-dir "stats.lisp"))
 ; Шаг PROB.2.1: конечные марковские цепи — классы, периоды, стационарное распределение, поглощение, P^n (после linalg/solve)
 (load (string-append lib-dir "markov.lisp"))
+; Шаг PROB.2.2: процессы рождения и гибели и очереди M/M — стационар, Эрланг C, подбор серверов (после markov)
+(load (string-append lib-dir "queue.lisp"))
 ; Шаг DG: дифференциальная геометрия кривых и поверхностей (после multiint: знаки корней, интегралы)
 (load (string-append lib-dir "diffgeom.lisp"))
 ; Шаг AG: кривые и поверхности второго порядка — тип по инвариантам, канонический вид, элементы, сертификат (после linalg и domain)

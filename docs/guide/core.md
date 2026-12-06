@@ -99,6 +99,8 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `sums`: `sum` (Gosper, Zeilberger), recurrences (`rsolve`), products, C-finite sequences and identity proofs.
 * `linear-algebra`: matrices, `det`, `inv`, eigen, Jordan form, `mat-exp`, tool `linear-algebra`.
 * `markov`: finite Markov chains: communicating classes, periods, stationary distributions, absorption, `P^n`, certificates.
+* `ctmc`: continuous-time generators, stationary distributions, embedded jump chains, birth-death processes.
+* `queue`: M/M queues: M/M/1, M/M/c (Erlang C), M/M/c/K, M/M/∞, server sizing, Little's law certificates.
 * `polynomials`: GCD, factoring over algebraic fields, Groebner bases, generic fields (`field-*`, `fp-*`).
 * `number-theory`: primes and certificates, modular arithmetic, Pell, finite fields GF(p^n).
 * `curves`: plane curves: singular points, genus, parametrization, Puiseux series.

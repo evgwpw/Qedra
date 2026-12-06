@@ -27,7 +27,11 @@
           markov-classes markov-classes-check markov-period markov-period-check markov-absorbing-states
           markov-stationary markov-stationary-check
           markov-absorption markov-absorption-check
-          markov-power markov-power-check))
+          markov-power markov-power-check
+          ctmc-generator ctmc-generator? ctmc-generator-check
+          ctmc-stationary ctmc-stationary-check
+          ctmc-embedded ctmc-embedded-check
+          birth-death-stationary birth-death-stationary-check birth-death-prob))
 
 ; ---------- общее ----------
 
@@ -482,4 +486,273 @@
                            (list 0 1 2 3))
                    (every? (lambda (row) (mc-zero? (list '- (mc-rowsum row) 1))) res)))))
    (lambda (err) #f)))
+
+
+; ---------- непрерывное время: матрица интенсивностей ----------
+
+(define (ctmc-matrix x)
+  (if (and (pair? x) (equal? (car x) 'ctmc_generator)) (cadr x) x))
+
+; Q: квадратная матрица; вне диагонали — неотрицательные интенсивности, строки в сумме 0
+(define (ctmc-valid! Q0)
+  (let* ((Q (ctmc-matrix Q0))
+         (n (if (pair? Q) (length Q) 0)))
+    (mc-req (and (pair? Q) (> n 0)) "ctmc-generator" "ожидается непустая матрица интенсивностей (список строк)")
+    (for-each (lambda (row) (mc-nrow row n "ctmc-generator")) Q)
+    (let loop ((i 0))
+      (if (= i n) #t
+          (begin
+            (map2 (lambda (x j)
+                    (mc-req (not (and (number? x) (equal? (type-of x) 'float)))
+                            "ctmc-generator" "нужны точные числа (дроби), а не числа с плавающей точкой")
+                    (mc-req (or (= i j) (not (number? x)) (>= x 0))
+                            "ctmc-generator" (string-append "отрицательная интенсивность вне диагонали в строке " (to-string i))))
+                  (nth Q i) (range n))
+            (let ((s (simplify (cons '+ (nth Q i)))))
+              (mc-req (mc-zero? s) "ctmc-generator"
+                      (string-append "сумма строки " (to-string i) " = " (to-string s) ", а не 0")))
+            (loop (+ i 1)))))
+    Q))
+
+(define (ctmc-generator? x) (and (pair? x) (equal? (car x) 'ctmc_generator) #t))
+
+(define (ctmc-generator Q)
+  (let ((rows (ctmc-valid! Q))) (list 'ctmc_generator rows)))
+
+(define (ctmc-generator-check Q)
+  (try (begin (ctmc-valid! Q) #t) (lambda (e) #f)))
+
+; стационарное распределение на одном замкнутом классе: πQ = 0, Σπ = 1
+(define (ctmc-solve-class Q cls)
+  (let* ((vars (map mc-sym-var cls))
+         (eqs (map (lambda (j)
+                     (append (map (lambda (i) (simplify (mc-entry Q i j))) cls)
+                             (list 0)))
+                   cls))
+         (rows (append eqs (list (append (map (lambda (x) 1) cls) (list 1)))))
+         (sol (solve::solve-linear rows vars)))
+    (if (null? sol) #f
+        (let* ((eqs (car sol))
+               (vals (map (lambda (i)
+                            (let ((v (mc-sol-value eqs (mc-sym-var i))))
+                              (simplify (if v v 0))))
+                          (range (length Q)))))
+          (if (any? (lambda (v) (any? (lambda (u) (contains-sym? v u)) vars)) vals)
+              #f
+              vals)))))
+
+(define (ctmc-stationary Q0)
+  (let* ((Q (ctmc-valid! Q0)))
+    (with-step ('ctmc-stationary "Стационарное распределение (непрерывное время)" Q)
+      (let* ((adj (mc-adj Q))
+             (closed (filter (lambda (cl) (mc-closed? adj cl)) (mc-raw-classes Q)))
+             (dists (map (lambda (cl) (ctmc-solve-class Q cl)) closed)))
+        (if (any? (lambda (x) (not x)) dists)
+            (if (mc-symbolic? Q)
+                (list 'unknown "символьная система πQ = 0 не решена в замкнутом виде")
+                (mc-err "ctmc-stationary" "система πQ = 0, Σπ = 1 не решена"))
+            (begin
+              (for-each (lambda (pi)
+                          (mc-req (ctmc-stationary-check Q pi) "ctmc-stationary"
+                                  "сертификат стационарного распределения не прошёл"))
+                        dists)
+              dists))))))
+
+(define (ctmc-stationary-check Q0 pi)
+  (try
+   (let* ((Q (ctmc-valid! Q0))
+          (n (length Q)))
+     (and (pair? pi) (= (length pi) n) (not (null? pi))
+          (every? mc-prob-entry? pi)
+          (mc-zero? (list '- (mc-rowsum pi) 1))
+          (every? (lambda (j)
+                    (let ((lhs (simplify (cons '+ (map2 (lambda (pi_i row) (list '* pi_i (nth row j)))
+                                                       pi Q)))))
+                      (mc-zero? lhs)))
+                  (range n))))
+   (lambda (e) #f)))
+
+
+(define (ctmc-embedded-row Q i)
+  (let* ((n (length Q))
+         (q (simplify (list '- 0 (mc-entry Q i i)))))
+    (if (mc-zero? q)
+        (map (lambda (j) (if (= i j) 1 0)) (range n))
+        (map2 (lambda (x j)
+                (if (= i j) 0 (simplify (list '/ x q))))
+              (nth Q i) (range n)))))
+
+(define (ctmc-embedded Q0)
+  (let* ((Q (ctmc-valid! Q0)))
+    (with-step ('ctmc-embedded "Вложенная цепь скачков" Q)
+      (let* ((P (map2 (lambda (row i) (ctmc-embedded-row Q i)) Q (range (length Q)))))
+        (mc-req (ctmc-embedded-check Q P) "ctmc-embedded" "сертификат вложенной цепи не прошёл")
+        (markov-chain P)))))
+
+(define (ctmc-embedded-check Q0 P0)
+  (try
+   (let* ((Q (ctmc-valid! Q0))
+          (P (mc-matrix P0))
+          (n (length Q)))
+     (and (mc-shape? P n n)
+          (markov-chain-check P)
+          (every? (lambda (i)
+                    (mc-vec-eq? (nth P i) (ctmc-embedded-row Q i)))
+                  (range n))))
+   (lambda (e) #f)))
+
+; ---------- процесс рождения и гибели ----------
+
+(define (bd-finite-args? lambda mu)
+  (and (pair? lambda) (pair? mu)
+       (every? number? lambda) (every? number? mu)))
+
+(define (bd-has-float? e)
+  (or (and (number? e) (equal? (type-of e) 'float))
+      (and (pair? e) (any? bd-has-float? (cdr e)))))
+
+(define (bd-valid-lists! lambda mu)
+  (mc-req (and (pair? lambda) (pair? mu) (= (length lambda) (length mu)))
+          "birth-death-stationary" "нужны списки λ₀…λ_{N−1} и μ₁…μ_N одной длины")
+  (let loop ((xs lambda))
+    (if (null? xs) #t
+        (let ((x (car xs)))
+          (mc-req (and (number? x) (not (equal? (type-of x) 'float)))
+                  "birth-death-stationary" "интенсивности — точные числа")
+          (mc-req (>= x 0) "birth-death-stationary" "λₙ ≥ 0")
+          (loop (cdr xs)))))
+  (let loop ((xs mu))
+    (if (null? xs) #t
+        (let ((x (car xs)))
+          (mc-req (and (number? x) (not (equal? (type-of x) 'float)))
+                  "birth-death-stationary" "интенсивности — точные числа")
+          (mc-req (> x 0) "birth-death-stationary" "μₙ > 0")
+          (loop (cdr xs)))))
+  #t)
+
+(define (bd-finite-dist lambda mu)
+  (let loop ((ls lambda) (ms mu) (p 1) (acc (list 1)))
+    (if (null? ls)
+        (let* ((q (reverse acc))
+               (S (simplify (cons '+ q)))
+               (p0 (simplify (list '/ 1 S))))
+          (list 'birth_death 'finite lambda mu (map (lambda (x) (simplify (list '* p0 x))) q)))
+        (let ((p2 (simplify (list '* p (list '/ (car ls) (car ms))))))
+          (loop (cdr ls) (cdr ms) p2 (cons p2 acc))))))
+
+(define (bd-ratio lambda mu)
+  (simplify (list '/ (simplify (subst (list 'n (list '- 'n 1)) lambda)) mu)))
+
+
+(define (bd-type lambda mu)
+  (let* ((r (bd-ratio lambda mu))
+         (rn (simplify (list '* r 'n))))
+    (cond ((not (contains-sym? r 'n))
+           (if (and (number? r) (not (and (> r 0) (< r 1))))
+               (list 'unknown "ρ = λ/μ вне (0,1): геометрическая сумма расходится")
+               (begin
+                 (if (not (number? r))
+                     (record-condition (list '< r 1) "ρ < 1 — сходимость геометрической суммы"))
+                 (list 'geometric r))))
+          ((not (contains-sym? rn 'n))
+           (if (and (number? rn) (< rn 0))
+               (list 'unknown "отрицательная нагрузка в рекуррентности")
+               (list 'poisson rn)))
+          (else (list 'unknown "рекуррентность pₙ не распознана как геометрическая или пуассоновская")))))
+
+(define (birth-death-stationary lambda mu)
+  (with-step ('birth-death-stationary "Стационарное распределение процесса рождения и гибели" (list lambda mu))
+    (let ((res
+           (if (bd-finite-args? lambda mu)
+               (begin (bd-valid-lists! lambda mu) (bd-finite-dist lambda mu))
+               (begin
+                 (mc-req (not (or (bd-has-float? lambda) (bd-has-float? mu)))
+                         "birth-death-stationary" "интенсивности — точные выражения (без чисел с плавающей точкой)")
+                 (let ((ty (bd-type lambda mu)))
+                   (if (equal? (car ty) 'unknown)
+                       ty
+                       (list 'birth_death 'infinite lambda mu ty)))))))
+      (if (equal? (car res) 'birth_death)
+          (begin
+            (mc-req (birth-death-stationary-check lambda mu res) "birth-death-stationary"
+                    "сертификат стационарного распределения не прошёл")
+            res)
+          res))))
+
+(define (bd-fact n)
+  (if (and (integer? n) (>= n 0)) (factorial n) (list 'factorial n)))
+
+(define (bd-pow a n)
+  (if (and (integer? n) (= n 0)) 1 (list '^ a n)))
+
+(define (birth-death-prob res n)
+  (let ((kind (cadr res)))
+    (cond ((equal? kind 'finite)
+           (if (and (integer? n) (>= n 0) (< n (length (nth res 4))))
+               (nth (nth res 4) n) 0))
+          ((equal? kind 'infinite)
+           (let ((ty (nth res 4)))
+             (cond ((equal? (car ty) 'geometric)
+                    (let ((rho (cadr ty)))
+                      (simplify (list '* (list '- 1 rho) (bd-pow rho n)))))
+                   ((equal? (car ty) 'poisson)
+                    (let ((a (cadr ty)))
+                      (simplify (list '* (list 'exp (list '- a))
+                                      (bd-pow a n) (list '^ (bd-fact n) -1)))))
+                   (else (list 'unknown "неизвестный тип стационарного распределения")))))
+          (else (list 'unknown "не birth_death-результат")))))
+
+
+(define (bd-finite-balance? lambda mu probs n N)
+  (or (= n N)
+      (and (mc-zero? (list '- (list '* (nth lambda n) (nth probs n))
+                           (list '* (nth mu n) (nth probs (+ n 1)))))
+           (bd-finite-balance? lambda mu probs (+ n 1) N))))
+
+(define (bd-finite-check lambda mu probs)
+  (let ((N (length lambda)))
+    (and (pair? probs) (= (length probs) (+ N 1))
+         (every? mc-prob-entry? probs)
+         (mc-zero? (list '- (mc-rowsum probs) 1))
+         (bd-finite-balance? lambda mu probs 0 N))))
+
+(define (bd-detail-ok? lambda mu res k)
+  (mc-zero? (list '- (list '* (simplify (subst (list 'n k) lambda))
+                          (birth-death-prob res k))
+                   (list '* (simplify (subst (list 'n (+ k 1)) mu))
+                          (birth-death-prob res (+ k 1))))))
+
+(define (bd-first-details? lambda mu res)
+  (let loop ((k 0))
+    (or (> k 5)
+        (and (bd-detail-ok? lambda mu res k) (loop (+ k 1))))))
+
+(define (bd-infinite-check lambda mu res)
+  (let ((ty (nth res 4)))
+    (and (equal? (nth res 2) lambda) (equal? (nth res 3) mu)
+         (cond
+          ((equal? (car ty) 'geometric)
+           (let ((rho (cadr ty)))
+             (and (mc-zero? (list '- (birth-death-prob res 0) (list '- 1 rho)))
+                  (if (number? rho) (and (> rho 0) (< rho 1)) #t)
+                  (bd-first-details? lambda mu res)
+                  (mc-zero? (list '- (bd-ratio lambda mu) rho)))))
+          ((equal? (car ty) 'poisson)
+           (let ((a (cadr ty)))
+             (and (mc-zero? (list '- (birth-death-prob res 0) (list 'exp (list '- a))))
+                  (if (number? a) (>= a 0) #t)
+                  (bd-first-details? lambda mu res)
+                  (mc-zero? (list '- (bd-ratio lambda mu) (list '/ a 'n))))))
+          (else #f)))))
+
+(define (birth-death-stationary-check lambda mu res)
+  (try
+   (and (pair? res) (equal? (car res) 'birth_death)
+        (if (bd-finite-args? lambda mu)
+            (and (equal? (nth res 1) 'finite)
+                 (equal? (nth res 2) lambda) (equal? (nth res 3) mu)
+                 (bd-finite-check lambda mu (nth res 4)))
+            (and (equal? (nth res 1) 'infinite)
+                 (bd-infinite-check lambda mu res))))
+   (lambda (e) #f)))
 

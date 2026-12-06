@@ -1117,6 +1117,15 @@ let private table : (string * Entry) list =
       "markov-stationary", e (t "Стационарное распределение" "Stationary distribution") []
       "markov-absorption", e (t "Поглощение: N, B, t" "Absorption: N, B, t") []
       "markov-power", e (t "n-шаговые вероятности P^n" "n-step probabilities P^n") []
+      // --- PROB.2.2: непрерывное время, рождение — гибель, очереди ---
+      "ctmc-stationary", e (t "Стационарное распределение (непрерывное время)" "Stationary distribution (continuous time)") []
+      "ctmc-embedded", e (t "Вложенная цепь скачков" "Embedded jump chain") []
+      "birth-death-stationary", e (t "Стационарное распределение процесса рождения и гибели" "Birth-death stationary distribution") []
+      "queue-mm1", e (t "Очередь M/M/1" "M/M/1 queue") []
+      "queue-mmc", e (t "Очередь M/M/c: формула Эрланга C" "M/M/c queue: Erlang C") []
+      "queue-mmck", e (t "Очередь M/M/c/K (конечная ёмкость)" "M/M/c/K queue (finite capacity)") []
+      "queue-mminf", e (t "Очередь M/M/∞" "M/M/∞ queue") []
+      "queue-servers", e (t "Подбор числа серверов" "Server sizing") []
     ]
 
 let private byRule : Collections.Generic.Dictionary<string, Entry> =

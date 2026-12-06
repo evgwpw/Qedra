@@ -153,6 +153,14 @@ markov-absorption markov-absorption-check markov-absorbing-states markov-chain m
 markov-classes markov-classes-check markov-period markov-period-check markov-power markov-power-check
 markov-stationary markov-stationary-check
 
+[ctmc — непрерывное время (шаг PROB.2.2); missing] стационарное πQ = 0 и вложенная цепь
+ctmc-generator ctmc-generator-check ctmc-generator? ctmc-stationary ctmc-stationary-check ctmc-embedded ctmc-embedded-check
+birth-death-stationary birth-death-stationary-check birth-death-prob
+
+[queue — очереди M/M (шаг PROB.2.2); missing] M/M/1, Эрланг C, M/M/c/K, M/M/∞, подбор серверов
+queue-mm1 queue-mm1-check queue-mmc queue-mmc-check queue-mmck queue-mmck-check queue-mminf queue-mminf-check queue-servers queue-servers-check
+
+
 [diffgeom — дифференциальная геометрия кривых и поверхностей (шаг DG); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 curve-binormal curve-normal curve-tangent frenet-frame
 
