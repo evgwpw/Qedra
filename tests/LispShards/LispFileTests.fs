@@ -112,7 +112,13 @@ let private slowCases : Set<string * string> =
           // DG.2.0/DG.2.1: Вейль на S⁴ и Райсснер — Нордстрём (Риман 4-мерный с функциями) — секунды
           "dg-cartan.lisp", "weyl-check: Вейль без члена с R (S⁴, R = 12) → #f; настоящий — #t"
           "dg-cartan.lisp", "weyl-check: подделки → #f (Риман вместо Вейля, изменённая компонента)"
-          "dg-cartan.lisp", "Картан: Райсснер — Нордстрём — все проверки, Ω в координатах = riemann" ]
+          "dg-cartan.lisp", "Картан: Райсснер — Нордстрём — все проверки, Ω в координатах = riemann"
+          // DG.2.3: анзац и оценка по кривизне 3–4-мерных метрик (Шварцшильд, S³) — секунды
+          "dg-killing.lisp", "killing: S³ — 6 векторов (so(4)), оценка 6, полный (уровень анзаца со степенью 3)"
+          "dg-killing.lisp", "killing: Шварцшильд — 4 вектора (∂_t и so(3)), оценка 4 (с ∇R и инвариантами), полный"
+          "dg-killing.lisp", "killing-algebra: Шварцшильд — ∂_t центральный, остальные — so(3); Якоби"
+          "dg-killing.lisp", "geodesic-integrals: Шварцшильд — энергия −(1−2m/r)ṫ и момент r² sin²θ φ̇ среди четырёх интегралов, все сохраняются"
+          "dg-killing.lisp", "geodesic-integral-check: подделки «интегралов» без сохранения → #f" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
@@ -132,7 +138,7 @@ let private fileWeights : Map<string, float> =
           "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
           "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
           "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
-          "dg-cartan.lisp", 4.0; "dg-np.lisp", 3.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
+          "dg-cartan.lisp", 4.0; "dg-np.lisp", 3.0; "dg-killing.lisp", 12.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
 
 // Номер осколка (0-based) — по имени сборки «Lisp.Tests.LispK»; без номера (-1) — выполнять всё
 let private shardIndex : int =

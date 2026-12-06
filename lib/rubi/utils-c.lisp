@@ -15,6 +15,16 @@
 ; InertTrigFreeQ[u] — IUF.m:6173: u свободно от (инертных) тригонометрических функций.
 (define (rubi-inert-trig-free-q u) (not (rubi-has-trig-head? u)))
 
+; Правило 4.7.5 #70 (ExpandTrig, IUF.m:6148) в источнике срабатывает только на инертную тригонометрию
+; (условие Not[InertTrigFreeQ[u]] проверяет головы sin/cos/tan/cot/sec/csc — строчные, не Sin/Cos):
+; активные Sin/Cos его не запускают. В порте инертных голов нет, их роль играют оставленные головами
+; sec/csc/tan/cot (RUBI.FLAGS.A), поэтому для раскрытия проверяем наличие такой головы — иначе
+; раскрытие шло и на активном cos/(a+b sin)^n (класс K3: форму (a+b sin)^-2 терял 4.7.6 #19).
+(define (rubi-inert-head-q u)
+  (cond ((not (pair? u)) #f)
+        ((member? (car u) (list 'sec 'csc 'tan 'cot)) #t)
+        (else (any? rubi-inert-head-q (cdr u)))))
+
 ; Алгебраическая функция от тригонометрии: только + - * / ^ и тригонометрия, у каждой — линейный аргумент
 ; (свободный от x аргумент — тоже линейный: e+0*x)
 (define (rubi-trig-of-linear-q u x)

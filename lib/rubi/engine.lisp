@@ -1513,17 +1513,31 @@
 ; приходит от упрощателя порта уже в старой форме (sec -> cos^-1), а образцы правил Rubi написаны
 ; головами sec/csc/cot (tools/rubi/precompute.mjs, единая форма). Без возврата к головам (при *rubi-trig-nf* #f)
 ; не срабатывало, например, правило 4.5.1.2 для ∫sec^2/(a sec + a) (REPORT-RUBI-SYM4.md).
+; A.3: есть ли в выражении тригонометрическая функция с мнимым аргументом — это форма после
+; DeactivateTrig гиперболических (sin/cos от i(c+d x)); коэффициент %i сам по себе (a·%i·tan x) не в счёт.
+(define (rubi-imag-arg-in? e)
+  (cond ((not (pair? e)) #f)
+        ((and (member? (car e) '(sin cos tan sec csc cot sinh cosh tanh coth sech csch))
+              (pair? (cdr e)) (contains-sym? (cadr e) '%i)) #t)
+        (else (any? (lambda (a) (rubi-imag-arg-in? a)) e))))
 (define (rubi-recip-heads e)
   (cond ((not (pair? e)) e)
         ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e)) (< (caddr e) 0)
               (pair? (cadr e)) (= (length (cadr e)) 2)
-              (member? (car (cadr e)) '(sin cos tan sec csc cot)))
+              (member? (car (cadr e)) '(sin cos tan sec csc cot))
+              ; A.3: в подзадачах с мнимым аргументом (форма после DeactivateTrig гиперболических)
+              ; не переводим cos^-1 -> sec: источник после ActivateTrig даёт активные sin/cos, и правила
+              ; 4.x узнают форму; приведение к голове здесь уводит в 9.3 (6.1.1/6.7.1 r175).
+              (or (= *rubi-depth* 0) (not (contains-sym? (cadr (cadr e)) '%i))))
          (let* ((h (car (cadr e))) (arg (rubi-recip-heads (cadr (cadr e))))
                 (n (- 0 (caddr e)))
                 (rh (cond ((equal? h 'sin) 'csc) ((equal? h 'cos) 'sec) ((equal? h 'tan) 'cot)
                           ((equal? h 'csc) 'sin) ((equal? h 'sec) 'cos) (else 'tan))))
            (if (equal? n 1) (list rh arg) (list '^ (list rh arg) n))))
-        ((equal? (car e) '*) (rubi-tan-merge (map rubi-recip-heads (cdr e))))
+        ((equal? (car e) '*)
+         (if (and (> *rubi-depth* 0) (rubi-imag-arg-in? e))
+             (cons '* (map rubi-recip-heads (cdr e)))
+             (rubi-tan-merge (map rubi-recip-heads (cdr e)))))
         (else (cons (car e) (map rubi-recip-heads (cdr e))))))
 ; RUBI.FLAGS.A: ядро стирает Tan[u] в sin(u) cos(u)^-1 (math-eval), а у Rubi Tan и Sin·Sec — разные формы: правила
 ; 4.3/4.4 записаны на Tan/Cot. Множители одного аргумента с показателями sin = s, cos = -s (sin^s sec^s, cos^s csc^s)

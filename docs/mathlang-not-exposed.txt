@@ -176,6 +176,12 @@ cartan-bianchi-check cartan-check cartan-connection cartan-curvature cartan-curv
 [np — формализм Ньюмена — Пенроуза (шаг DG.2.2); internal] изотропная тетрада, спиновые коэффициенты и скаляры Ψ, Φ — данные Lisp; во входный язык пока не выводятся, ответ в координатах даёт weyl/ricci
 make-np-tetrad np-check np-conj np-invariants np-lambda np-petrov np-petrov-type np-psi-check np-psi-from-spin np-residuals np-ricci-scalars np-spin np-spin-check np-spin-coefficients np-spin-from-cartan np-tetrad-check np-tetrad-from-coframe np-tetrad-vectors np-tetrad? np-weyl-scalars np-zero-status
 
+[angmom — угловой момент SU(2)/SO(3) (шаг LL.5a); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
+angmom-projection? angmom-triangle? clebsch-gordan clebsch-gordan-table clebsch-gordan-table-check wigner-3j wigner-3j-check wigner-6j wigner-6j-check
+wigner-9j wigner-9j-check wigner-big-d wigner-big-d-group-check wigner-big-d-matrix wigner-euler-compose wigner-small-d wigner-small-d-matrix wigner-small-d-matrix-check
+[killing — производная Ли и векторы Киллинга (шаг DG.2.3); internal] векторные поля, метрика и таблица структурных констант — данные Lisp (списки компонент); во входный язык пока не выводятся
+geodesic-integral-check geodesic-integrals killing-algebra killing-algebra-check killing-bound killing-check killing-equations killing-jacobi? killing-residual killing-summary killing-vectors lie-bracket lie-derivative
+
 [homology — гомологии симплициальных комплексов и нормальная форма Смита (шаг HOM); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 complex-from-simplices
 

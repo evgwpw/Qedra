@@ -423,6 +423,8 @@
 (load (string-append lib-dir "cartan.lisp"))
 ; Шаг DG.2.2: формализм Ньюмена — Пенроуза (после cartan и curvature)
 (load (string-append lib-dir "np.lisp"))
+; Шаг DG.2.3: производная Ли, уравнения и векторы Киллинга, алгебра, интегралы геодезических (после curvature, forms)
+(load (string-append lib-dir "killing.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)
@@ -478,6 +480,8 @@
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)
 (load (string-append lib-dir "specfun.lisp"))
+; Шаг LL.5a: угловой момент — Клебш — Гордан, 3j/6j/9j, D-функции Вигнера, сертификаты (после specfun: legendre-p)
+(load (string-append lib-dir "angmom.lisp"))
 ; Шаг PDE.1: задача Штурма–Лиувилля, нули Бесселя, собственные функции (после fourier и specfun)
 (load (string-append lib-dir "pde/sl.lisp"))
 ; Шаг PDE.2: разделение переменных (декарт): тепло, волна, Лаплас на прямоугольнике, сертификат ряда
