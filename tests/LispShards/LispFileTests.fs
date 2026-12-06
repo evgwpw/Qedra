@@ -127,12 +127,18 @@ let private slowCases : Set<string * string> =
           "pde-bvp.lisp", "PDE.6b.1: Робен с g(t): u_x(0,t) = 0, u_x(1,t) + 2u(1,t) = t — ряд по корням, numeric"
           "pde-bvp.lisp", "PDE.6b.1: отказы — g(t) неизвестная функция (интеграл Дюамеля не вычислен), данные от x, чистый Нейман без начальных данных"
           "pde-bvp.lisp", "PDE.6b.1: стержень с теплоизолированным концом и теплообменом на другом: u_x(0,t) = 0, u_x(1,t) + 2 u(1,t) = 4"
-          "pde-bvp.lisp", "PDE.6b.1: тепло, u(0,t) = t, u(1,t) = 0 — сдвиг t(1 − x), Дюамель по времени, partial; подделки" ]
+          "pde-bvp.lisp", "PDE.6b.1: тепло, u(0,t) = t, u(1,t) = 0 — сдвиг t(1 − x), Дюамель по времени, partial; подделки"
+          // PDE.6b.2: квадратуры сертификата Дюамеля и проекции рядов Бесселя — секунды
+          "pde-bvp2.lisp", "PDE.6b.2: полупрямая — общие g(t) = sin t и f(x) = e^{−x}: сумма свёртки с отражённым ядром и Дюамеля; подделки → #f"
+          "pde-bvp2.lisp", "PDE.6b.2: полупрямая — постоянное g и общее f: g·erfc(x/(2√(kt))) + отражённая свёртка; нулевое g — как PDE.5"
+          "pde-bvp2.lisp", "PDE.6b.2: цилиндр с φ — u(1) = 0, u(r,φ,2) = r cos φ, u(r,φ,0) = r sin φ: J₁ с sh по z; partial; подделки"
+          "pde-bvp2.lisp", "PDE.6b.2: тепло в круге — две гармоники r cos φ + r² sin 2φ (две суммы); пропущенная гармоника → #f; единичный множитель R"
+          "pde-bvp2.lisp", "PDE.6b.2: полупрямая, u(0,t) = t, u(x,0) = 0 — интеграл Дюамеля с ядром x/(2√(πk)(t−τ)^{3/2})e^{−x²/(4k(t−τ))}, partial" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "pde-sep.lisp", 55.0; "pde-bvp.lisp", 30.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
+    Map [ "pde-sep.lisp", 55.0; "pde-bvp.lisp", 30.0; "pde-bvp2.lisp", 4.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
           "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
           "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
           "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0

@@ -297,8 +297,8 @@
     (assert-equal (chk (mk G1 (list '* -1 G2))) 'partial)
     (assert-equal (chk (list '= '(u x t) (list 'integrate (list '* '(* 2 (exp (* -1 xi))) (list '+ G1 (list '* -1 G2))) 'xi 0 'inf))) #f)))
 
-(deftest "PDE.5: отказы с причиной — тепло с источником и ненулевое краевое g; отказ не ложь"
-  (let ((r (pdsolve '(= (diff (u x t) t) (diff (diff (u x t) x) x)) '(u x t) '(= (u x 0) (dirac (+ x -1))) '(= (u 0 t) (g t)) '(x 0 inf))))
+(deftest "PDE.5: отказы с причиной — ненулевой поток Неймана h(t) на полупрямой; отказ не ложь (g(t) Дирихле — PDE.6b.2)"
+  (let ((r (pdsolve '(= (diff (u x t) t) (diff (diff (u x t) x) x)) '(u x t) '(= (u x 0) (dirac (+ x -1))) '(= (u_x 0 t) (h t)) '(x 0 inf))))
     (assert-equal (pde-status r) 'unknown)
     (assert-true (string? (pde-field r :comment)))))
 

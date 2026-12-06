@@ -1059,7 +1059,13 @@ let private table : (string * Entry) list =
                              "Шар, Нейман: u_r(R, θ, φ) = f; условие разрешимости — среднее f по сфере равно нулю; u = C + Σ (R/l)(r/R)^l c_l Y_l (вне шара: −R/(l+1)(R/r)^{l+1}), решение до константы",
                              "Ball, Neumann: u_r(R, θ, φ) = f; solvability condition: the mean of f over the sphere is zero; u = C + Σ (R/l)(r/R)^l c_l Y_l (outside: −R/(l+1)(R/r)^{l+1}), the solution is defined up to a constant"
                              "Тепло в круге с теплоизолированной границей: R(r) = J₀(jₙ r/R₀) с J₀′ = −J₁, jₙ — нули J₁ (первый нуль 0 даёт постоянную — среднюю температуру); коэффициенты — проекции с весом r",
-                             "Heat in a disc with an insulated boundary: R(r) = J₀(jₙ r/R₀) with J₀′ = −J₁, jₙ the zeros of J₁ (the zero at 0 gives the constant — the mean temperature); the coefficients are projections with weight r" ]
+                             "Heat in a disc with an insulated boundary: R(r) = J₀(jₙ r/R₀) with J₀′ = −J₁, jₙ the zeros of J₁ (the zero at 0 gives the constant — the mean temperature); the coefficients are projections with weight r"
+                             "Тепло в круге с зависимостью от φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)e^{−k j² t/R²}, j_{m,n} — нули J_m; коэффициенты — проекции начальных данных с весом r, для g = r^m замкнуто: 2R^m/(j J_{m+1}(j))",
+                             "Heat in a disc depending on φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)e^{−k j² t/R²}, j_{m,n} the zeros of J_m; the coefficients are projections of the initial data with weight r, for g = r^m closed: 2R^m/(j J_{m+1}(j))"
+                             "Цилиндр с зависимостью от φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)·Z(z), Z = sh(j(H − z)/R), sh(j z/R); коэффициенты — проекции данных на торцах с весом r",
+                             "Cylinder depending on φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)·Z(z), Z = sh(j(H − z)/R), sh(j z/R); the coefficients are projections of the end-face data with weight r"
+                             "Тепло в шаре, сферически симметрично: v = r u удовлетворяет теплу на отрезке, v(0) = v(R) = 0; u = (1/r) Σ bₙ sin(nπr/R) e^{−k n²π² t/R²}, bₙ = (2/R)∫ r f sin(nπr/R) dr (j₀(x) = sin x/x)",
+                             "Heat in a ball, spherically symmetric: v = r u satisfies the heat equation on a segment, v(0) = v(R) = 0; u = (1/r) Σ bₙ sin(nπr/R) e^{−k n²π² t/R²}, bₙ = (2/R)∫ r f sin(nπr/R) dr (j₀(x) = sin x/x)" ]
 
       // --- PDE.5: функции Грина ---
       "pde-green", e (t "Функция Грина" "Green's function")
@@ -1078,7 +1084,9 @@ let private table : (string * Entry) list =
                        "суперпозиция точечных источников: Δu = −Σ qᵢδ(x − xᵢ) даёт u = Σ qᵢ·G(|x − xᵢ|), G — фундаментальное решение −ΔG = δ",
                        "superposition of point sources: Δu = −Σ qᵢδ(x − xᵢ) gives u = Σ qᵢ·G(|x − xᵢ|), G is the fundamental solution −ΔG = δ"
                        "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ",
-                       "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ" ]
+                       "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ"
+                       "; краевое данное g(t): интеграл Дюамеля ∫₀^t g(τ)·x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))} dτ (особенность при τ → t подавлена экспонентой)",
+                       "; boundary datum g(t): Duhamel integral ∫₀^t g(τ)·x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))} dτ (the singularity at τ → t is damped by the exponential)" ]
 
       // --- PDE.7: автомодельные решения, комплексная амплитуда, бигармоническое ---
       "pde-similarity", e (t "Автомодельное решение" "Similarity solution")

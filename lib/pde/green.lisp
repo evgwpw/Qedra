@@ -848,21 +848,32 @@
       ((not (pde-field (cons 'info info) :homogeneous)) (ch-fail "функция Грина: тепло с источником не поддержано"))
       ((not ic) (ch-fail "нужно начальное условие u(x, 0) = f(x)"))
       ((not bc) (ch-fail "полупрямая: нужно краевое условие u(0, t) = 0 или u_x(0, t) = 0"))
-      ((not (pde-zero? (cadddr bc))) (ch-fail "отражение: краевое данное нулевое (g(t) — интеграл Дюамеля)"))
+      ((and neu (not (pde-zero? (cadddr bc)))) (ch-fail "отражение: данные Неймана u_x(0, t) = h(t) не поддержаны (нулевое h — отражение)"))
+      ((and dir (pde-has? (cadddr bc) xv)) (ch-fail "полупрямая: краевое данное g(t) не зависит от x"))
       ((not (pdt-cond-ok? pc (list ic bc))) (ch-fail "условия: данные при t = 0 и одно краевое условие на x = 0 (плюс ограниченность)"))
       ((and ent (not (pdt-half? ent))) (ch-fail "область: полупрямая x ≥ 0"))
       (else
        (let* ((bt (if dir 'dirichlet 'neumann))
               (f (cadddr ic))
+              (g (if dir (cadddr bc) 0))
               (Kf (green-kernel (green-reflection 'heat 'half-line bt k)))
               (kern (lambda (xe xi) (pde-replace (pde-replace (pde-replace Kf 'x xe) 'xi xi) 't tv)))
               (dm (if (null? dom) (list (list xv 0 'inf) (list tv 0 'inf)) dom))
               (delta (let ((cl (pdt-classify f xv))) (and cl (equal? (car cl) 'delta) (= (length (pdt-terms f)) 1) cl)))
-              (ans (if delta
-                       (list '* (caddr delta) (kern xv (cadr delta)))
-                       (and (not (pde-has? f 'heaviside)) (not (pde-has? f 'dirac))
-                            (list 'integrate (list '* (pde-replace f xv 'xi) (simplify (kern xv 'xi))) 'xi 0 'inf))))
-              (ans-s (and ans (if delta (simplify ans) ans))))
+              (ans0 (cond ((pde-zero? f) 0)
+                          (delta (list '* (caddr delta) (kern xv (cadr delta))))
+                          ((or (pde-has? f 'heaviside) (pde-has? f 'dirac)) #f)
+                          (else (list 'integrate (list '* (pde-replace f xv 'xi) (simplify (kern xv 'xi))) 'xi 0 'inf))))
+              ; краевое данное g(t): постоянная — erfc, иначе интеграл Дюамеля с ядром x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))}
+              (gpart (cond ((pde-zero? g) 0)
+                           ((not (pde-has? g tv)) (list '* g (list 'erfc (list '/ xv (list '* 2 (list 'sqrt (list '* k tv)))))))
+                           (else (list 'integrate
+                                       (list '* (pde-replace g tv 'pdg_tau) xv (list '/ 1 (list '* 2 (list 'sqrt (list '* 'pi k))))
+                                             (list '^ (list '- tv 'pdg_tau) -3/2)
+                                             (list 'exp (list '* -1 (list '/ (list '^ xv 2) (list '* 4 k (list '- tv 'pdg_tau))))))
+                                       'pdg_tau 0 tv))))
+              (ans (and ans0 (cond ((pde-zero? gpart) ans0) ((pde-zero? ans0) gpart) (else (list '+ ans0 gpart)))))
+              (ans-s (and ans (if (and delta (pde-zero? gpart)) (simplify ans) ans))))
          (pdt-pos! k "тепло")
          (cond
            ((not ans-s) (ch-fail "начальные данные: δ-функция или функция без ступенек и δ (иначе — ответ-интеграл не строится)"))
@@ -875,9 +886,13 @@
                     (else
                      (begin
                        (if (step-log-enabled?)
-                           (record-step 'pde-green "Функция Грина"
-                                        "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ"
-                                        eq ans-s 'main))
+                           (if (pde-zero? gpart)
+                               (record-step 'pde-green "Функция Грина"
+                                            "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ"
+                                            eq ans-s 'main)
+                               (record-step 'pde-green "Функция Грина"
+                                            "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ; краевое данное g(t): интеграл Дюамеля ∫₀^t g(τ)·x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))} dτ (особенность при τ → t подавлена экспонентой)"
+                                            eq ans-s 'main)))
                        (pde-solution (if delta 'closed 'integral) (list (list '= uv ans-s)) '() '() '() '() '() 'ok 'green
                                      (if delta 'partial v) :class cls))))))))))))
 
@@ -935,6 +950,87 @@
    (lambda (er) (list 'unknown #f '()))))
 
 (pde-hooks 'put 'half-integral-check grn-half-integral-parts)
+
+; ---------- сертификат: интеграл Дюамеля ∫₀^t g(τ)·K(x, t − τ) dτ (+ интеграл по ξ) на полупрямой ----------
+
+; ∫_a^b H dsv, b — число: панели сгущаются к верхнему концу (ядро x/(t − τ)^{3/2}·e^{−x²/(4k(t − τ))} сосредоточено у τ = t); хвост 2^{-22} длины отброшен
+(define (grn-quad-tail H sv a b rules)
+  (let* ((H0 (subst rules H))
+         (f (lambda (s) (let ((v (eval-num (subst (list (list sv s)) H0)))) (if (number? v) v (error "quad: не число")))))
+         (w (- b a)) (L 22))
+    (let loop ((j 0) (acc 0.0))
+      (if (= j L)
+          acc
+          (let* ((lo (- b (/ w (^ 2 j)))) (hi (- b (/ w (^ 2 (+ j 1))))) (whole (pdt-gl f lo hi)))
+            (loop (+ j 1) (+ acc (pdt-adapt f lo hi whole 1e-10 4))))))))
+
+; частное решение: части (вид H s): вид f — ∫₀^∞ H ds, g — ∫₀^t H ds → u(x, t) в точке или #f
+(define (grn-duh-u parts rules xv tv xval tval)
+  (let ((rl (cons (list xv xval) (cons (list tv tval) (filter (lambda (r) (not (member? (car r) (list xv tv)))) rules)))))
+    (foldl (lambda (acc p)
+             (and acc
+                  (let ((v (try (cond ((equal? (car p) 'f) (grn-quad (nth p 1) (nth p 2) 0.0 'inf rl))
+                                      ((equal? (car p) 'c) (let ((z (eval-num (subst rl (nth p 1))))) (if (number? z) z (error "не число"))))
+                                      (else (grn-quad-tail (nth p 1) (nth p 2) 0.0 tval rl)))
+                                (lambda (e) #f))))
+                    (and v (+ acc v)))))
+           0.0 parts)))
+
+; условие в точке x = 0 или t = 0: |u(ε) − данные| при ε = 0,05 и 0,005
+(define (grn-duh-cond c parts uv heads dom)
+  (let* ((b (car (caddr c))) (v (car b)) (v0 (pde-num (cadr b) '())) (rhs (cadddr c)) (vars (cdr uv)) (xv (car vars)) (tv (cadr vars)))
+    (if (not v0)
+        'unknown
+        (let loop ((k 0) (zeros 0) (bad #f))
+          (if (= k 2)
+              (cond (bad #f) ((> zeros 0) 'numeric) (else 'unknown))
+              (let* ((syms (pde-union (const-free-syms (cons '+ (cons rhs (map (lambda (p) (nth p 1)) parts)))) (pde-dom-syms dom)))
+                     (base (filter (lambda (r) (not (member? (car r) (map (lambda (p) (nth p 2)) parts)))) (pde-sample-rules syms vars dom k)))
+                     (pt (lambda (eps) (let ((val (+ v0 eps)))
+                                         (list (if (equal? v xv) val (cadr (assoc xv base))) (if (equal? v tv) val (cadr (assoc tv base)))))))
+                     (parts-k (map (lambda (p) (list (car p) (pde-test-subst (nth p 1) heads k) (nth p 2))) parts))
+                     (fr (pde-test-subst rhs heads k))
+                     (tg (pde-num fr (cons (list v v0) (filter (lambda (r) (not (equal? (car r) v))) base))))
+                     (r-at (lambda (eps) (let* ((p (pt eps)) (u (grn-duh-u parts-k base xv tv (car p) (cadr p))))
+                                           (and u tg (abs (- u tg))))))
+                     (r1 (r-at 0.05)) (r2 (r-at 0.005)))
+                (cond ((not (and r1 r2)) (loop (+ k 1) zeros bad))
+                      ((and (<= r2 (+ (* 0.3 r1) 1e-7)) (< r2 (* 0.05 (+ 1 (abs tg))))) (loop (+ k 1) (+ zeros 1) bad))
+                      ((and (> r2 (* 0.02 (+ 1 (abs tg)))) (> r2 (* 0.5 r1))) (loop (+ k 1) zeros #t))
+                      (else (loop (+ k 1) zeros bad)))))))))
+
+; → (вердикт остаток ((условие вердикт) …)) для ответа (+ (integrate H ξ 0 inf) (integrate H τ 0 t))
+(define (grn-duhamel-parts eq rhs uv pc dom conds)
+  (try
+   (let* ((vars (cdr uv)) (xv (car vars)) (tv (cadr vars))
+          (ss (if (and (pair? rhs) (equal? (car rhs) '+)) (cdr rhs) (list rhs)))
+          (parts (map (lambda (s)
+                        (if (and (pair? s) (equal? (car s) 'integrate))
+                            (and (= (length s) 5) (equal? (nth s 3) 0)
+                                 (cond ((equal? (pde-inf-sign (nth s 4)) 1) (list 'f (nth s 1) (nth s 2)))
+                                       ((equal? (nth s 4) tv) (list 'g (nth s 1) (nth s 2)))
+                                       (else #f)))
+                            (and (not (pde-has? s 'integrate)) (list 'c s #f))))
+                      ss))
+          (neq (pde-normalize (pde-prep eq uv)))
+          (pc1 (filter (lambda (c) (not (and c (equal? (car c) 'bounded)))) pc)))
+     (if (member? #f parts)
+         (list 'unknown #f '())
+         (let ((heads (foldl (lambda (a z) (pde-heads z a uv)) '() (cons neq (map (lambda (p) (nth p 1)) parts)))))
+           (pde-quiet
+            (lambda ()
+              (let* ((evs (map (lambda (p) (pde-verdict (lambda (repl) (pde-subst (repl neq) uv (repl (nth p 1)))) heads vars dom)) parts))
+                     (rs (map (lambda (c)
+                                (cond ((not c) 'unknown)
+                                      ((and (equal? (car c) 'eq) (equal? (cadr c) uv) (= (length (caddr c)) 1)
+                                            (member? (car (car (caddr c))) vars))
+                                       (grn-duh-cond c parts uv heads dom))
+                                      (else 'unknown)))
+                              pc1)))
+                (list (pdt-integral-combine (pde-combine evs) rs) #f (map2 list (filter (lambda (c) (not (and (pair? c) (equal? (car c) 'bounded)))) conds) rs))))))))
+   (lambda (er) (list 'unknown #f '()))))
+
+(pde-hooks 'put 'duhamel-check grn-duhamel-parts)
 
 ; ---------- pdsolve: краевая задача −(p u′)′ + q u = f на отрезке (одна переменная) ----------
 
