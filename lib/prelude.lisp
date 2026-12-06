@@ -499,3 +499,7 @@
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))
+; Шаг LEAN.NE.8: генератор отрицательных сертификатов (простой полюс e^(x^2)·r)
+(load (string-append lib-dir "lean/ne.lisp"))
+; Шаг LEAN.KERNEL.3: генератор связей (rels) и коэффициентов для ядра
+(load (string-append lib-dir "lean/rel.lisp"))

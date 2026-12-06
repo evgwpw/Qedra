@@ -57,13 +57,35 @@
   (let ((s (lean-out '(/ 1 x) '(log x) "hyp-div")))
     (assert-true (lean-has? s "(h1 : x ≠ 0)"))))
 
-(deftest "lean: гипотеза log — 0 < u (а не u ≠ 0)"
+(deftest "lean: гипотеза log — u ≠ 0 (Real.log определён и при u < 0)"
   (let ((s (lean-out '(log x) '(+ (* -1 x) (* x (log x))) "hyp-log")))
-    (assert-true (lean-has? s "0 < x"))))
+    (assert-true (lean-has? s "(h1 : x ≠ 0)"))))
+
+; field_simp склеивает знаменатели в произведение и спрашивает про него — генератор
+; кладёт такие склейки в контекст отдельными have (int_0009: x³−x через x, x−1 и x+1)
+(deftest "lean: склейка гипотез — произведение пары ≠ 0"
+  (let ((s (lean-out '(/ 1 (- (^ x 3) x))
+                     '(+ (* -1 (log x)) (* 1/2 (log (+ -1 x))) (* 1/2 (log (+ 1 x))))
+                     "hyp-prod")))
+    (assert-true (lean-has? s "have hq_"))
+    (assert-true (lean-has? s "mul_ne_zero"))))
 
 (deftest "lean: гипотеза sqrt — 0 < u"
   (let ((s (lean-out '(sqrt x) '(* 2/3 (^ x 3/2)) "hyp-sqrt")))
     (assert-true (lean-has? s "(h1 : 0 < x)"))))
+
+; artanh/acosh в ответах Rubi — свои определения через Real.log (в Mathlib artanh без производной)
+(deftest "lean: голова atanh — своя через Real.log"
+  (let ((s (lean-out '(/ 1 (- 1 (^ x 2))) '(atanh x) "hyp-atanh")))
+    (assert-true (string? s))
+    (assert-true (lean-has? s "qedra_artanh (x)"))
+    (assert-true (lean-has? s "((1 : ℝ) - x) ≠ 0"))))
+
+(deftest "lean: голова acosh — своя через Real.log, гипотеза 1 < x"
+  (let ((s (lean-out '(* (^ (sqrt (+ -1 x)) -1) (^ (sqrt (+ 1 x)) -1)) '(acosh x) "hyp-acosh")))
+    (assert-true (string? s))
+    (assert-true (lean-has? s "qedra_acosh (x)"))
+    (assert-true (lean-has? s "((1 : ℝ) < x)"))))
 
 (deftest "lean: гипотеза дробной степени — 0 < u"
   (let ((s (lean-out '(^ x 1/2) '(* 2/3 (^ x 3/2)) "hyp-rpow")))
@@ -91,8 +113,43 @@
     (assert-true (not (lean-has? s "admit")))
     (assert-true (not (lean-has? s "axiom")))))
 
-; ---------- П3: unsupported ----------
+; ---------- LEAN.DOMAIN.12: литералы и пошаговый терм-свидетель ----------
 
+; самая длинная строка сгенерированного .lean
+(define (lean-max-line s)
+  (let loop ((ls (lean-lines s)) (m 0))
+    (if (null? ls)
+        m
+        (loop (cdr ls) (if (> (string-length (car ls)) m) (string-length (car ls)) m)))))
+
+; отрицательный литерал приходит деревом (- 0 2) — печатаем одним числом: вложенные
+; ((0 : ℝ) - (2 : ℝ)) в терме-свидетеле распухают и жгут такты на isDefEq
+(deftest "lean: постоянное подвыражение печатается литералом"
+  (let ((s (lean-out 'x '(* (- 0 2) (^ x 2)) "lit-neg")))
+    (assert-true (lean-has? s "(-2 : ℝ)"))
+    (assert-true (not (lean-has? s "((0 : ℝ) - (2 : ℝ))")))))
+
+; одна вложенная цепочка .mul/.comp на 21 КБ упирается в isDefEq (LEAN.DOMAIN.10):
+; длинные подтермы выносятся в have hstN, строки файла остаются короткими
+(deftest "lean: длинный терм-свидетель разбит на шаги"
+  (let ((s (lean-out '(* 1/3 (^ (+ (* 2 (^ x 2)) (* 5 x) 7) 3/2))
+                     '(* 1/3 (^ (+ (* 2 (^ x 2)) (* 5 x) 7) 3/2))
+                     "steps")))
+    (assert-true (lean-has? s "have hst1"))
+    (assert-true (lean-has? s "have h := "))
+    (assert-true (< (lean-max-line s) 2000))))
+
+; обязательство rpow/sqrt — про ЗНАЧЕНИЕ в точке (Real.hasDerivAt_rpow_const (x := u)),
+; поэтому доказательство value-формой, без обёртки simpa [Pi…]: она гоняет whnf по всему
+; выражению и съедала 50 000 тактов на шаге hst1 у blake_1716
+(deftest "lean: обязательство rpow — value-форма без simpa [Pi…]"
+  (let ((s (lean-out '(* 2/3 (^ (+ 1 (^ x 2)) 3/2))
+                     '(* 2/3 (^ (+ 1 (^ x 2)) 3/2))
+                     "rpow-ne")))
+    (assert-true (lean-has? s "Or.inl (ne_of_gt h1)"))
+    (assert-true (not (lean-has? s "Or.inl (by simpa")))))
+
+; ---------- П3: unsupported ----------
 (deftest "lean: rootsum/erf/abs — unsupported с головой"
   (let ((r1 (lean-emit-antiderivative '(rootsum 1 2) '(rootsum 1 2) 'x '() "u1"))
         (r2 (lean-emit-antiderivative '(erf x) '(erf x) 'x '() "u2"))

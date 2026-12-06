@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Таблица «голова ответа → модуль mathlib своей версии» (сверено по
-// qedra-lean/.lake/packages/mathlib, тег v4.34.0-rc2). `tan`/`tanh` не нужны:
+// qedra-lean/.lake/packages/mathlib, тег v4.36.0). `tan`/`tanh` не нужны:
 // генератор раскрывает их в sin/cos и sinh/cosh до построения цепочки.
 // Замер 2026-11-12: import Mathlib — 13,9 с на пакет, эта таблица — 10,5–14,5 с (−30 %).
 const NARROW_IMPORTS = [

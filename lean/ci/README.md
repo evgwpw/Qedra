@@ -1,15 +1,18 @@
-# lean/ci — workflow `lean` для `evgwpw/qedra-bench`
+# lean/ci — workflow `lean` для `evgwpw/qedra-bench` (карточка L4)
 
-Готовый комплект для отдельного репозитория `qedra-bench`. Здесь он лежит для версионирования; в `qedra-bench` копируется вручную.
+Готовый комплект для отдельного репозитория `qedra-bench`. В `lisp` он лежит для версионирования:
+пуш в `qedra-bench` делает координатор (в репозиторий `lisp` ничего из этого не публикуется, кроме копий).
 
 ## Состав
 
 ```
-.github/workflows/lean.yml      workflow (workflow_dispatch: qedra_ref, source, shards, timeout_s)
+.github/workflows/lean.yml      workflow (workflow_dispatch: qedra_ref, source, pilot_pack, run_label, shards, timeout_s)
 tools/lean/gen-batch.mjs        упаковка N теорем в один .lean (копия research/lean/gen-batch.mjs,
                                 отличается тем, что id берутся из lean/catalog)
-tools/lean/check-batch.mjs      проверка пакета: статус по каждой теореме + аксиомы
-tools/lean/summarize.mjs        сводка: results/lean-<дата>-<sha>/lean-results.jsonl + SUMMARY.md
+tools/lean/check-batch.mjs      проверка пакета: статус по каждой теореме + аксиомы (timeout по тактам)
+tools/lean/summarize.mjs        сводка: results/<label>/lean-results.jsonl + SUMMARY.md (+ таблицы пилота)
+tools/lean/unpack.mjs           распаковка корпуса LEAN.PILOT (один gz → lean/pilot/*.lean + индекс)
+tools/lean/pilot.mjs            генератор корпуса пилота из results.jsonl.gz (для полноты, в CI не нужен)
 tools/lean/setup/*              lean-toolchain, lakefile.lean, lake-manifest.json (пины версий)
 ```
 
@@ -23,6 +26,17 @@ Actions → `lean` → Run workflow:
 - `source=catalog`, `shards=4`, `timeout_s=900`.
 
 Ожидаемый итог: `results/lean-<дата>-<sha>/SUMMARY.md` с `passed 50` и таблицей по осколкам.
+
+## LEAN.PILOT
+
+`source=pilot` берёт готовый корпус из `pilot_pack` (путь в `qedra-bench`, по умолчанию
+`lean/pilot/sample-500x2.gz`; сборка — `node research/lean/pilot.mjs --data … --pack …` в репозитории
+`lisp`). Корпус — пакеты по 20 теорем: шапка один раз, `set_option maxHeartbeats` на теорему
+(200 000; тела > 40 КБ — 50 000), `#print axioms` на каждую. Число пакетов = теорем/20; осколок
+получает свою долю пакетов и проверяет их одним вызовом `check-batch.mjs`.
+
+`run_label` задаёт суффикс каталога результатов (`results/lean-<дата>-<label>`), иначе повторные
+прогоны того же снимка затирают `SUMMARY.md`.
 
 ## Что внутри важно помнить
 

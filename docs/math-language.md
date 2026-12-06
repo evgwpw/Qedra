@@ -2170,7 +2170,7 @@ JSON-интерфейс (`dotnet run --project src/Lisp.Host -- --json`, одн�
 {"op":"integrate","code":"x*sin(x)","var":"x","syntax":"math","certificate":"lean"}
 → certificate = {"kind":"lean","verified":"skipped","method":"Lean: .lean сгенерирован, проверка не запускалась",
    "detail":{"lean_source":"import Mathlib\n…\ntheorem qedra_int_antiderivative (x : ℝ) : …",
-             "lean":{"status":"generated","file":"","lemma":"","toolchain":"leanprover/lean4:v4.34.0-rc2","log":""}}}
+             "lean":{"status":"generated","file":"","lemma":"","toolchain":"leanprover/lean4:v4.36.0","log":""}}}
 ```
 
 `detail.lean.status`: `generated` — файл сгенерирован, Lean не запускался; `passed` / `failed` / `timeout` / `not-run` — статус из `lean-results.jsonl`, принятого флагом `Lisp.exe --lean-results файл` (сопоставление по хешу текста `.lean`; подделанный `passed` для другого текста не принимается); `unsupported` — голова ответа вне таблицы (`rootsum`, `erf`, `abs`, …), причина — `detail.reason`. `failed` значит «не доказано автоматически», а не «ответ неверен»: проверка `int-check` не отменяется. Генератор — `lib/lean/emit.lisp` (модуль `lean`), CLI — `Lisp.exe --lean out.lean --math -e "integrate(…)"`; набор 50 первообразных — `lean/catalog/*.lean`, `research/lean/set50.txt`.
