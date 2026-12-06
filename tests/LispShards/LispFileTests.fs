@@ -22,7 +22,9 @@ let private shardCount = 4
 // Тяжёлые тесты (≥ 9 с, замер 2026-11-16, Debug): отдельные единицы раздачи и категория Slow (см. slowCases).
 // Вес файла в fileWeights — без них.
 let private heavyCases : (string * string * float) list =
-    [ "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 39.0
+    [ "dg-np.lisp", "np: Керр (Киннерсли, x = cos θ) — Ψ0 = Ψ1 = Ψ3 = Ψ4 = 0, Ψ2 = −m/(r − i a x)³, ρ = −1/(r − i a x), тип D, I³ = 27J²", 45.0
+      "dg-np.lisp", "np: Керр — все уравнения NP по спиновым коэффициентам (Ψ из NP = свёртка Вейля, остатки 0), нормировка", 22.0
+      "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 39.0
       "ode-specfun.lisp", "ODE.9: покрытие — 6 построенных (ν, α, m) класса (Б) и 6 класса (Э)", 38.0
       "risch.lisp", "INT.FIX2.b/риш: производные log(рациональная от exp(c·x)) — не «неэлементарны»", 36.0
       "intalg.lisp", "intalg: √(x³+1) и 1/√(x³+x+1) — без неверных ответов", 35.0
@@ -124,7 +126,7 @@ let private fileWeights : Map<string, float> =
           "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
           "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
           "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
-          "dg-cartan.lisp", 4.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
+          "dg-cartan.lisp", 4.0; "dg-np.lisp", 3.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
 
 // Номер осколка (0-based) — по имени сборки «Lisp.Tests.LispK»; без номера (-1) — выполнять всё
 let private shardIndex : int =

@@ -16,6 +16,7 @@ Abstract tensor expressions (index notation) and a bridge to components. Example
 * `(tensor-components e g coords)`: components of `e` for the metric matrix `g` (curvature convention of `curvature`): a tensor over the free indices or a scalar; dummies are summed.
 * `(weyl g xs)`, `(weyl-square g xs)`, `(weyl-check g xs c)`: Weyl tensor `C_abcd` (n >= 3; zero for n = 3 and for conformally flat metrics), `C_abcd C^abcd`, and `#t` only for a traceless tensor equal to `weyl`.
 * Orthonormal frames (module `cartan`, same sign conventions as `riemann`): `(make-coframe g xs rows)` (rows: 1-forms or the matrix `E^a_mu`) or `(coframe-diagonal g xs [signs])`; `(cartan-connection cf)` gives `omega^a_b` from `de^a + omega^a_b ^ e^b = 0`, `(cartan-curvature cf)` gives `Omega^a_b = d omega + omega ^ omega = 1/2 R^a_bcd e^c ^ e^d`; `(riemann-frame cf)`, `(riemann-from-cartan cf)` (coordinates, equals `riemann`); `(cartan-check cf)` and `cartan-structure-check`, `cartan-curvature-check`, `cartan-bianchi-check` (`#t`/`#f`, they reject forged `omega`, `Omega`).
+* Newman-Penrose (module `np`; signature (-,+,+,+), l.n = -1, m.mbar = 1): `(make-np-tetrad g xs l n m)`, `(np-tetrad-from-coframe cf)`; `np-spin-coefficients`, `np-weyl-scalars` (Psi0..4; Schwarzschild Psi2 = -m/r^3), `np-ricci-scalars`, `np-lambda`, `np-invariants`, `np-petrov` (I II III D N O); `np-check`, `np-psi-check`, `np-spin-check` (`#t`/`#f`).
 
 ## Examples
 

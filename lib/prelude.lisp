@@ -419,6 +419,8 @@
 (load (string-append lib-dir "curvilinear.lisp"))
 ; Шаг DG.2.1: реперы и структурные уравнения Картана (после forms и curvature)
 (load (string-append lib-dir "cartan.lisp"))
+; Шаг DG.2.2: формализм Ньюмена — Пенроуза (после cartan и curvature)
+(load (string-append lib-dir "np.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)
