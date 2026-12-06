@@ -316,7 +316,7 @@
 
 ; ---------- разбор аргументов pdsolve/pdsolve-check: условия, область, ключи ----------
 
-(define (pde-keyword? a) (and (symbol? a) (member? a '(:domain :coords :method :terms))))
+(define (pde-keyword? a) (and (symbol? a) (member? a '(:domain :coords :method :terms :degree))))
 
 (define (pde-domain-entry? a vars)
   (let ((l (pde-as-list a)))
@@ -503,7 +503,7 @@
              (opts (nth sp 2))
              (coords (pde-opt opts :coords (pde-infer-coords vars)))
              (pc (pde-parse-conds (car sp) uv))
-             (N (pde-normalize (pde-prep eq uv)))
+             (N (pde-normalize (pde-eval-diffs (pde-prep eq uv))))
              (nodes (pde-nodes N u vars '()))
              (syms (pde-fresh-syms (length nodes)))
              (Ns (pde-sub-nodes N nodes syms))
@@ -875,6 +875,11 @@
                     (pde-inf-sign (nth rhs 3)) (pde-inf-sign (nth rhs 4)))
                (let ((h (hook 'integral-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; ответ-интеграл по полупрямой ∫₀^∞ … ds (тепло на полупрямой, отражение): green.lisp
+              ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5)
+                    (equal? (nth rhs 3) 0) (equal? (pde-inf-sign (nth rhs 4)) 1))
+               (let ((h (hook 'half-integral-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               ; интеграл Пуассона по периоду ∫₀^{2π} … ds (круг): curv.lisp
               ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5) (equal? (nth rhs 3) 0) (pde-has? (nth rhs 4) 'pi))
                (let ((h (hook 'periodic-check)))
@@ -940,10 +945,10 @@
         (nodom? (null? dom)))
     (cond ((< ord 1) '())
           ((= ord 1) '(characteristics))
-          ((not lin) '())
+          ((not lin) '(similarity))
           ((not (equal? coords 'cartesian)) '(separation-curvilinear))
           ((equal? pat 'wave) (cond (inf? '(dalembert transform)) (nodom? '(separation dalembert transform)) (else '(separation dalembert))))
-          ((equal? pat 'heat) (cond (inf? '(transform similarity green)) (nodom? '(separation transform green)) (else '(separation green))))
+          ((equal? pat 'heat) (cond (inf? '(transform similarity green)) (nodom? '(separation transform green similarity)) (else '(separation green))))
           ((equal? pat 'laplace) (cond (inf? '(transform separation green)) (nodom? '(separation transform green)) (else '(separation green))))
           ((member? pat '(poisson helmholtz)) '(separation green))
           ((equal? pat 'biharmonic) '(polynomial))
@@ -963,6 +968,10 @@
 (define (pde-ok? r)
   (and r (pair? r) (equal? (car r) 'pde-solution) (equal? (pde-status r) 'ok)))
 
+; результат метода: ответ «ОДУ + условия» (автомодельное решение без замкнутой формы), статус partial
+(define (pde-partial? r)
+  (and r (pair? r) (equal? (car r) 'pde-solution) (equal? (pde-status r) 'partial)))
+
 ; причина отказа метода: (ch-fail текст) или решение со статусом unknown и :comment; иначе #f
 (define (pde-fail-comment r)
   (cond ((not (and r (pair? r))) #f)
@@ -975,6 +984,10 @@
 
 ; (pdsolve eq (u x t) [условия] [:domain …] [:coords c] [:method m] [:terms N])
 (define (pdsolve eq uv &rest args)
+  (if (and (pair? uv) (= (length uv) 2) (symbol? (car uv)) (symbol? (cadr uv)) (not (null? (pde-hooks 'get 'green-bvp)))
+           (any? (lambda (a) (pde-domain-entry? a (cdr uv))) args))
+      ; краевая задача с одной переменной (u x) и отрезком (x a b): функция Грина (green.lisp)
+      ((pde-hooks 'get 'green-bvp) eq uv args)
   (if (not (pde-uvars-ok? uv))
       (error "pdsolve: второй аргумент — (u x t) с двумя и более переменными")
       (let* ((u (car uv)) (vars (cdr uv))
@@ -1016,7 +1029,13 @@
                                       (if (and (not (null? h)) (or (not want) (equal? want 'separation-curvilinear)))
                                           (h eq uv cls pc dom opts conds)
                                           #f))))
-                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3)) (not r4)
+                            ; функция Грина (green.lisp): точечные источники Пуассона, тепло на полупрямой с общими данными
+                            (r5 (if (or (pde-ok? r1) (pde-ok? r2) (pde-ok? r3) (pde-ok? r4)) #f (hook-run 'green)))
+                            ; автомодельность и комплексная амплитуда, бигармонические многочлены (similar.lisp)
+                            (r6 (if (or (pde-ok? r1) (pde-ok? r2) (pde-ok? r3) (pde-ok? r4) (pde-ok? r5)) #f (hook-run 'similarity)))
+                            (r7 (if (or (pde-ok? r1) (pde-ok? r2) (pde-ok? r3) (pde-ok? r4) (pde-ok? r5) (pde-ok? r6)) #f (hook-run 'polynomial)))
+                            (sep (if (and (not (pde-ok? r1)) (not (pde-ok? r2)) (not (pde-ok? r3)) (not r4) (not (pde-ok? r5))
+                                          (not (pde-ok? r6)) (not (pde-partial? r6)) (not (pde-ok? r7))
                                           (member? 'separation cands) (or (not want) (equal? want 'separation)) (not (null? run)))
                                      (run eq uv cls pc dom opts)
                                      #f)))
@@ -1024,6 +1043,10 @@
                              ((pde-ok? r2) r2)
                              ((pde-ok? r3) r3)
                              ((pde-ok? r4) r4)
+                             ((pde-ok? r5) r5)
+                             ((pde-ok? r6) r6)
+                             ((pde-ok? r7) r7)
+                             ((pde-partial? r6) r6)
                              ((and sep (equal? (pde-status sep) 'ok))
                               ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
                              (else
@@ -1031,7 +1054,10 @@
                                             :class cls :hint cands :requested want
                                             :comment (cond (sep (string-append "разделение переменных: " (pde-field sep :comment)))
                                                            ((pde-fail-comment r4) (pde-fail-comment r4))
+                                                           ((pde-fail-comment r5) (pde-fail-comment r5))
+                                                           ((pde-fail-comment r6) (pde-fail-comment r6))
+                                                           ((pde-fail-comment r7) (pde-fail-comment r7))
                                                            ((pde-fail-comment r2) (pde-fail-comment r2))
                                                            ((pde-fail-comment r3) (pde-fail-comment r3))
                                                            ((pde-fail-comment r1) (pde-fail-comment r1))
-                                                           (else (pde-refusal-comment cls cands))))))))))))))
+                                                           (else (pde-refusal-comment cls cands)))))))))))))))

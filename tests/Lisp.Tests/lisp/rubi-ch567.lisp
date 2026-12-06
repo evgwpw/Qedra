@@ -110,6 +110,21 @@
     (assert-true (not (equal? r 'unknown)))
     (assert-true (not (contains-sym? r #t)))))
 
+(deftest "rubi-ch567/11: RUBI.SPEED.INV — подзадача с нулевым полюсом (^ 0 -n) отвергается сразу, цепочка не растёт"
+  ; ∫(a+b atan(cx))²/x: правило 1.2.1.2 #124 делит на b² − 4ac = 0 и порождало 30 вложенных подзадач с (^ 0 -(2^k − 1)) и
+  ; c^(2^k) (ответ за 31 с); теперь первая же подзадача с нулевым полюсом — отказ, ответ тот же, глубина до предела не доходит.
+  ; После R175.K2 (TogetherSimplify в SimplifyIntegrand) на этой задаче подзадача с нулевым полюсом уже не возникает, поэтому
+  ; признак отказа проверяется прямо на rubi-zero-pole?, а на задаче — ответ, проверка и отсутствие отказа по глубине.
+  (let* ((f (math-read "(a + b*atan(c*x))^2/x"))
+         (r (with-rubi-limit 120 (lambda () (rubi-integrate f 'x)))))
+    (assert-true (not (equal? r 'unknown)))
+    (assert-true (int-check r f 'x))
+    (assert-true (not (rubi::rubi-zero-pole? r)))
+    (assert-true (rubi::rubi-zero-pole? '(* c (^ 0 -1))))
+    (assert-true (rubi::rubi-zero-pole? '(+ 1 (* (^ 0 -3) (^ c 8)))))
+    (assert-equal #f (rubi::rubi-zero-pole? '(* c (^ x -1))))
+    (assert-true (not (assoc 'depth rubi::*rubi-fail-reasons*)))))
+
 (deftest "rubi-ch567/8: I в записи исходника Rubi — мнимая единица (не параметр)"
   ; вход корпуса exp(-3*I*atan(a+b*x))/x^3: без перевода int-check считал I параметром (значение 1,7)
   ; и верный ответ отвергался (t_5_3_6/213)

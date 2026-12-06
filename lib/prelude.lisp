@@ -329,6 +329,8 @@
 (load (string-append lib-dir "integrate/subst.lisp"))
 ; Шаг INT.HEUR: приёмы «как у модели» (e^(обратная гиперболическая), подстановка обратной функцией, анзац по структуре)
 (load (string-append lib-dir "integrate/heur.lisp"))
+; Шаг INT.SUBST.1: вложенный радикал от линейного — рационализирующая подстановка t = (a + b·(c+dx)^(1/m))^(1/n)
+(load (string-append lib-dir "integrate/nested.lisp"))
 ; Шаг INT.ANSATZ.8: строгая часть метода Блейка (эрмитова форма, сертификат неэлементарности) для S(x)·√q(x)
 (load (string-append lib-dir "integrate/ansatz-cert.lisp"))
 ; Шаг INT.OWN.B9: определённые интегралы с параметрами через размерности + квадратура + PSLQ (эксперимент, до api)
@@ -403,6 +405,10 @@
 (load (string-append lib-dir "prob.lisp"))
 ; Шаг PROB.b: математическая статистика — квантили с заявленной точностью, оценки, интервалы, критерии (после prob)
 (load (string-append lib-dir "stats.lisp"))
+; Шаг PROB.2.1: конечные марковские цепи — классы, периоды, стационарное распределение, поглощение, P^n (после linalg/solve)
+(load (string-append lib-dir "markov.lisp"))
+; Шаг PROB.2.2: процессы рождения и гибели и очереди M/M — стационар, Эрланг C, подбор серверов (после markov)
+(load (string-append lib-dir "queue.lisp"))
 ; Шаг DG: дифференциальная геометрия кривых и поверхностей (после multiint: знаки корней, интегралы)
 (load (string-append lib-dir "diffgeom.lisp"))
 ; Шаг AG: кривые и поверхности второго порядка — тип по инвариантам, канонический вид, элементы, сертификат (после linalg и domain)
@@ -413,6 +419,12 @@
 (load (string-append lib-dir "tensorabs.lisp"))
 ; Шаг PDE.6: Лаплас–Бельтрами, градиент и дивергенция по метрике в криволинейных координатах (после forms и curvature)
 (load (string-append lib-dir "curvilinear.lisp"))
+; Шаг DG.2.1: реперы и структурные уравнения Картана (после forms и curvature)
+(load (string-append lib-dir "cartan.lisp"))
+; Шаг DG.2.2: формализм Ньюмена — Пенроуза (после cartan и curvature)
+(load (string-append lib-dir "np.lisp"))
+; Шаг DG.2.3: производная Ли, уравнения и векторы Киллинга, алгебра, интегралы геодезических (после curvature, forms)
+(load (string-append lib-dir "killing.lisp"))
 ; Шаг HOM: нормальная форма Смита и гомологии симплициальных комплексов над Z
 (load (string-append lib-dir "homology.lisp"))
 ; Шаг REP: классы сопряжённости, таблица характеров (Диксон — Шнайдер), разложение представлений, сертификат (после group)
@@ -468,6 +480,8 @@
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)
 (load (string-append lib-dir "specfun.lisp"))
+; Шаг LL.5a: угловой момент — Клебш — Гордан, 3j/6j/9j, D-функции Вигнера, сертификаты (после specfun: legendre-p)
+(load (string-append lib-dir "angmom.lisp"))
 ; Шаг PDE.1: задача Штурма–Лиувилля, нули Бесселя, собственные функции (после fourier и specfun)
 (load (string-append lib-dir "pde/sl.lisp"))
 ; Шаг PDE.2: разделение переменных (декарт): тепло, волна, Лаплас на прямоугольнике, сертификат ряда
@@ -478,6 +492,10 @@
 (load (string-append lib-dir "pde/transform.lisp"))
 ; Шаг PDE.6: Лаплас в круге/шаре (Пуассон, Лежандр, Y_lm), тепло в круге (J₀), цилиндр; сертификат рядов Бесселя
 (load (string-append lib-dir "pde/curv.lisp"))
+; Шаг PDE.5: функции Грина — каталог фундаментальных решений, отражения, Грин Штурма — Лиувилля, билинейный ряд
+(load (string-append lib-dir "pde/green.lisp"))
+; Шаг PDE.7: автомодельные решения (масштабная группа → ОДУ), комплексная амплитуда (Стокс), бигармоническое (многочлены, радиальные, Эри)
+(load (string-append lib-dir "pde/similar.lisp"))
 
 ; Шаг LEAN.L1: генератор .lean для проверки первообразных (после всех библиотек: math-print, conditions)
 (load (string-append lib-dir "lean/emit.lisp"))

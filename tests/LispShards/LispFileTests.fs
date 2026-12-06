@@ -22,7 +22,9 @@ let private shardCount = 4
 // Тяжёлые тесты (≥ 9 с, замер 2026-11-16, Debug): отдельные единицы раздачи и категория Slow (см. slowCases).
 // Вес файла в fileWeights — без них.
 let private heavyCases : (string * string * float) list =
-    [ "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 39.0
+    [ "dg-np.lisp", "np: Керр (Киннерсли, x = cos θ) — Ψ0 = Ψ1 = Ψ3 = Ψ4 = 0, Ψ2 = −m/(r − i a x)³, ρ = −1/(r − i a x), тип D, I³ = 27J²", 45.0
+      "dg-np.lisp", "np: Керр — все уравнения NP по спиновым коэффициентам (Ψ из NP = свёртка Вейля, остатки 0), нормировка", 22.0
+      "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 39.0
       "ode-specfun.lisp", "ODE.9: покрытие — 6 построенных (ν, α, m) класса (Б) и 6 класса (Э)", 38.0
       "risch.lisp", "INT.FIX2.b/риш: производные log(рациональная от exp(c·x)) — не «неэлементарны»", 36.0
       "intalg.lisp", "intalg: √(x³+1) и 1/√(x³+x+1) — без неверных ответов", 35.0
@@ -96,12 +98,32 @@ let private slowCases : Set<string * string> =
           "pde-char.lisp", "PDE.3: Даламбер на полупрямой — Дирихле u(0,t) = 0 (нечётное продолжение), piecewise по x − ct"
           // PDE.4: численные пределы условий (ε → 0) и ограниченность на ∞ — секунды
           "pde-transform.lisp", "PDE.4: тепло на прямой — ступенька → ½(1 + erf(x/(2√(kt)))), прямоугольник, δ — фундаментальное решение"
-          "pde-transform.lisp", "PDE.4: Пуассон в полуплоскости — θ(x) → 1/2 + atan(x/y)/π, 1/(1+x²) → (1+y)/(x²+(1+y)²)" ]
+          "pde-transform.lisp", "PDE.4: Пуассон в полуплоскости — θ(x) → 1/2 + atan(x/y)/π, 1/(1+x²) → (1+y)/(x²+(1+y)²)"
+          // PDE.5: квадратура и суммы рядов в сертификатах — секунды
+          "pde-green.lisp", "PDE.5: green-solve-sl — интеграл не берётся: ответ-интеграл, численная проверка"
+          "pde-green.lisp", "PDE.5: билинейный ряд на прямоугольнике — двойной ряд против ряда с замкнутым множителем sinh по y"
+          "pde-green.lisp", "PDE.5: каталог — Гельмгольц 3D e^{ikr}/(4πr) точно, 2D (i/4)H₀⁽¹⁾(kr) численно"
+          // PDE.7: сертификаты с численными пределами условий и ограниченности — секунды
+          "pde-selfsim.lisp", "PDE.7: Стокс — общее данное a cos ωt + b sin ωt и диспетчер pdsolve (область y > 0)"
+          "pde-selfsim.lisp", "PDE.7: мгновенный точечный источник u(x,0) = M·δ(x) — гауссово ядро M/√(4πkt)·e^{−x²/(4kt)} (поток первого интеграла K = 0)"
+          "pde-selfsim.lisp", "PDE.7: ступенька u(x,0) = a + b·θ(x) на прямой — a + b·(1 + erf(x/(2√(kt))))/2, предел ξ → ±∞ по обе стороны, как PDE.4"
+          "pde-selfsim.lisp", "PDE.7: ОДУ после подстановки: k·f″ + (ξ/2)·f′ = 0 и ξ = x/√t"
+          "pde-selfsim.lisp", "PDE.7: Баренблатт u_t = (u²)_xx — внутри носителя u = t^{−1/3}(A − ξ²/12), ξ = x/t^{1/3}: проверка точно; подделки → #f"
+          // DG.2.0/DG.2.1: Вейль на S⁴ и Райсснер — Нордстрём (Риман 4-мерный с функциями) — секунды
+          "dg-cartan.lisp", "weyl-check: Вейль без члена с R (S⁴, R = 12) → #f; настоящий — #t"
+          "dg-cartan.lisp", "weyl-check: подделки → #f (Риман вместо Вейля, изменённая компонента)"
+          "dg-cartan.lisp", "Картан: Райсснер — Нордстрём — все проверки, Ω в координатах = riemann"
+          // DG.2.3: анзац и оценка по кривизне 3–4-мерных метрик (Шварцшильд, S³) — секунды
+          "dg-killing.lisp", "killing: S³ — 6 векторов (so(4)), оценка 6, полный (уровень анзаца со степенью 3)"
+          "dg-killing.lisp", "killing: Шварцшильд — 4 вектора (∂_t и so(3)), оценка 4 (с ∇R и инвариантами), полный"
+          "dg-killing.lisp", "killing-algebra: Шварцшильд — ∂_t центральный, остальные — so(3); Якоби"
+          "dg-killing.lisp", "geodesic-integrals: Шварцшильд — энергия −(1−2m/r)ṫ и момент r² sin²θ φ̇ среди четырёх интегралов, все сохраняются"
+          "dg-killing.lisp", "geodesic-integral-check: подделки «интегралов» без сохранения → #f" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "pde-sep.lisp", 55.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
+    Map [ "pde-sep.lisp", 55.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
           "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
           "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
           "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0
@@ -116,7 +138,7 @@ let private fileWeights : Map<string, float> =
           "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
           "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
           "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
-          "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
+          "dg-cartan.lisp", 4.0; "dg-np.lisp", 3.0; "dg-killing.lisp", 12.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
 
 // Номер осколка (0-based) — по имени сборки «Lisp.Tests.LispK»; без номера (-1) — выполнять всё
 let private shardIndex : int =

@@ -10,7 +10,8 @@
 ; независимые компоненты считаются по симметриям (Γ по нижним, R^a_{bcd} по cd, R_{abcd} по ab, cd и парам, Ricci — симметричен).
 (module curvature
   (export metric-inverse christoffel riemann riemann-lower ricci ricci-scalar einstein
-          covariant-derivative kretschmann geodesic-equations curvature-check curvature-normalize))
+          covariant-derivative kretschmann geodesic-equations curvature-check curvature-normalize
+          weyl weyl-square weyl-check))
 
 ; ---------- нормализация ----------
 
@@ -251,7 +252,12 @@
 
 ; K = R_{abcd} R^{abcd} = R^{ab}_{cd} R^{cd}_{ab}, R^{ab}_{cd} = g^{bf} R^a_{fcd}
 (define (kretschmann g xs)
-  (let* ((p (cv-prep g xs "kretschmann")) (gi (nth p 1)) (xs (nth p 2)) (rup (nth p 4)) (n (length xs))
+  (let ((p (cv-prep g xs "kretschmann")))
+    (cv-square-up (nth p 1) (nth p 4) (nth p 2))))
+
+; T_{abcd}T^{abcd} для тензора с первым индексом наверху (T^a_{bcd}): T^{ab}_{cd} = g^{bf} T^a_{fcd}, сумма T^{ab}_{cd} T^{cd}_{ab}
+(define (cv-square-up gi rup xs)
+  (let* ((n (length xs))
          (mix (map (lambda (a)
                      (map (lambda (b)
                             (map (lambda (c)
@@ -270,6 +276,108 @@
                                                              (range n)))
                                                (range n)))
                                  (range n))))))
+
+; ---------- тензор Вейля ----------
+
+; Все компоненты 4-тензора с симметриями Римана по независимым (a<b, c<d, пара ab ≤ пара cd) значениям (f a b c d)
+(define (cv-fill-riemann-sym n f)
+  (let ((h (make-hash)))
+    (for-each
+     (lambda (a)
+       (for-each
+        (lambda (b)
+          (when (< a b)
+            (for-each
+             (lambda (c)
+               (for-each
+                (lambda (d)
+                  (when (and (< c d) (<= (+ (* a n) b) (+ (* c n) d)))
+                    (hash-set! h (list a b c d) (f a b c d))))
+                (range n)))
+             (range n))))
+        (range n)))
+     (range n))
+    (define (get a b c d)
+      (cond ((or (= a b) (= c d)) 0)
+            ((> a b) (cv-neg (get b a c d)))
+            ((> c d) (cv-neg (get a b d c)))
+            ((> (+ (* a n) b) (+ (* c n) d)) (get c d a b))
+            (else (hash-ref h (list a b c d) 0))))
+    (map (lambda (a)
+           (map (lambda (b)
+                  (map (lambda (c) (map (lambda (d) (get a b c d)) (range n))) (range n)))
+                (range n)))
+         (range n))))
+
+; C_{abcd} = R_{abcd} − (g_{ac}R_{bd} − g_{ad}R_{bc} − g_{bc}R_{ad} + g_{bd}R_{ac})/(n−2) + R (g_{ac}g_{bd} − g_{ad}g_{bc})/((n−1)(n−2))
+; (вложенный список; gl, rl = R_{abcd}, ric, rs — результаты cv-*)
+(define (cv-weyl-low gl rl ric rs n)
+  (let ((k1 (/ 1 (- n 2))) (k2 (/ 1 (* (- n 1) (- n 2)))))
+    (cv-fill-riemann-sym
+     n
+     (lambda (a b c d)
+       (cv-norm
+        (cv-sum
+         (list (cv-g4 rl a b c d)
+               (cv-mul (- k1) (cv-sum (list (cv-mul (cv-at gl a c) (cv-at ric b d))
+                                            (cv-neg (cv-mul (cv-at gl a d) (cv-at ric b c)))
+                                            (cv-neg (cv-mul (cv-at gl b c) (cv-at ric a d)))
+                                            (cv-mul (cv-at gl b d) (cv-at ric a c)))))
+               (cv-mul (cv-mul k2 rs)
+                       (cv-sum (list (cv-mul (cv-at gl a c) (cv-at gl b d))
+                                     (cv-neg (cv-mul (cv-at gl a d) (cv-at gl b c)))))))))))))
+
+(define (cv-weyl-all g xs who)
+  (let* ((p (cv-prep g xs who)) (gl (nth p 0)) (gi (nth p 1)) (xs1 (nth p 2)) (rup (nth p 4)) (n (length xs1)))
+    (when (< n 3) (error (string-append who ": размерность ≥ 3 (в размерности 2 тензора Вейля нет)")))
+    (let* ((rl (cv-riemann-low gl rup xs1)) (ric (cv-ricci rup xs1)) (rs (cv-scalar gi ric xs1)))
+      (list gl gi xs1 (cv-weyl-low gl rl ric rs n)))))
+
+(define (weyl g xs)
+  (cv-tensor-of (nth (cv-weyl-all g xs "weyl") 3)))
+
+; C^a_{bcd} = g^{ae} C_{ebcd}
+(define (cv-raise-first gi cl n)
+  (map (lambda (a)
+         (map (lambda (b)
+                (map (lambda (c)
+                       (map (lambda (d)
+                              (cv-norm (cv-sum (map (lambda (e) (cv-mul (cv-at gi a e) (cv-g4 cl e b c d))) (range n)))))
+                            (range n)))
+                     (range n)))
+              (range n)))
+       (range n)))
+
+; C_{abcd}C^{abcd}
+(define (weyl-square g xs)
+  (let* ((w (cv-weyl-all g xs "weyl-square")) (gi (nth w 1)) (xs1 (nth w 2)) (n (length xs1)))
+    (cv-square-up gi (cv-raise-first gi (nth w 3) n) xs1)))
+
+; (weyl-check g xs claimed) → #t, только если заявленный C_{abcd} (тензор или вложенный список) бесследов (C^a_{bad} = 0) и
+; совпадает с weyl; иначе #f (в том числе при вердикте unknown)
+(define (weyl-check g xs claimed)
+  (let* ((w (cv-weyl-all g xs "weyl-check")) (gi (nth w 1)) (xs1 (nth w 2)) (n (length xs1))
+         (cl (cv-flat-tensor (cv-list claimed))) (al (cv-flat-tensor (nth w 3))))
+    (and (= (length cl) (length al))
+         (let* ((nested (cv-nest4 cl n)) (cu (cv-raise-first gi nested n)))
+           (and (every? (lambda (b)
+                          (every? (lambda (d)
+                                    (cv-zero? (cv-sum (map (lambda (a) (cv-g4 cu a b a d)) (range n)))))
+                                  (range n)))
+                        (range n))
+                (every? (lambda (v) (equal? v 'verified))
+                        (map2 (lambda (c a) (cv-diff-verdict (list '+ c (cv-neg a)))) cl al)))))))
+
+; плоский список из n⁴ элементов → вложенный 4-тензор
+(define (cv-nest4 flat n)
+  (let ((n2 (* n n)) (n3 (* n n n)))
+    (map (lambda (a)
+           (map (lambda (b)
+                  (map (lambda (c)
+                         (map (lambda (d) (nth flat (+ (* a n3) (* b n2) (* c n) d))) (range n)))
+                       (range n)))
+                (range n)))
+         (range n))))
 
 ; ---------- ковариантная производная ----------
 

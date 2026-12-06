@@ -97,6 +97,10 @@ int-subst-stats
 without-subst
 without-subst-extra
 
+# Вложенный радикал от линейного (INT.SUBST.1): ступень integrate после скрытой подстановки, до приёмов; функции — для тестов и замеров.
+int-nested-subst
+int-nested-stats
+
 # Приёмы «как у модели» (INT.HEUR): ступень integrate после скрытой подстановки, до анзаца; функции — для тестов и замеров.
 int-heur
 int-heur-stats

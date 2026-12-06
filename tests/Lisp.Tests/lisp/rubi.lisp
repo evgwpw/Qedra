@@ -310,20 +310,15 @@
 
 (deftest "rubi/17: семантика первого правила — unknown вложенного Int окончателен"
   ; два правила на один образец: первое уходит в неподдержанную подзадачу (unknown),
-  ; второе даёт верный ответ. По семантике Rubi первое правило окончательное.
+  ; второе даёт верный ответ. Как в источнике, первое правило окончательное (RUBI.FLAGS.D).
   (let ((rules (list (list "первое" '(/ 1 x) '()
                            '(rubi::rubi-int (quote (foo x)) (quote (foo x)) (quote x)))
                      (list "второе" '(/ 1 x) '() '(log (quote x))))))
     (unwind-protect
      (begin
-       (set! rubi::*rubi-first-rule-final* #t)
        (rubi-test-setup rules)
-       (assert-equal (rubi-integrate '(/ 1 x) 'x) 'unknown)
-       ; прежнее поведение — перебор следующего кандидата после unknown
-       (set! rubi::*rubi-first-rule-final* #f)
-       (rubi-test-setup rules)
-       (assert-equal (rubi-integrate '(/ 1 x) 'x) '(log x)))
-     (set! rubi::*rubi-first-rule-final* #t))))
+       (assert-equal (rubi-integrate '(/ 1 x) 'x) 'unknown))
+     (rubi-real-setup))))
 
 (deftest "rubi/18: LinearPairQ, гистограмма заглушек и двухаргументный Simp"
   ; u/v постоянно: (2+4x)/(1+2x) = 2 — пара годна; (1+x)/(1+x^2) — нет
@@ -448,21 +443,15 @@
     ; индекс действительно что-то отсекает (проба не пустая)
     (assert-true (> rejected 0))))
 
-(deftest "rubi/S1: условие правила, превысившее лимит времени, считается ложью"
-  (let ((old rubi::*rubi-cond-limit*))
-    (unwind-protect
-     (begin
-       (set! rubi::*rubi-cond-limit* 0.02)
-       (assert-equal #t (rubi::rubi-cond-check "r" (lambda (b) #t) '()))
-       (assert-equal #f (rubi::rubi-cond-check "r" (lambda (b) #f) '()))
-       (let ((n rubi::*rubi-cond-timeouts*))
-         (assert-equal #f (rubi::rubi-cond-check "r" (lambda (b) (let l () (l))) '()))
-         (assert-equal (+ n 1) rubi::*rubi-cond-timeouts*))
-       ; ошибка условия = условие ложно (RUBI.S6), счётчик ошибок растёт
-       (let ((n rubi::*rubi-cond-errors*))
-         (assert-equal #f (rubi::rubi-cond-check "r" (lambda (b) (error "boom")) '()))
-         (assert-equal (+ n 1) rubi::*rubi-cond-errors*)))
-     (set! rubi::*rubi-cond-limit* old))))
+(deftest "rubi/S1: ошибка условия = условие ложно (лимита времени на условие нет)"
+  ; RUBI.FLAGS.D: *rubi-cond-limit* удалён — в источнике условие своего бюджета не имеет.
+  ; Незавершающееся условие ограничивает общий бюджет вызова (rubi-time-limit), а не лимит условия.
+  (assert-equal #t (rubi::rubi-cond-check "r" (lambda (b) #t) '()))
+  (assert-equal #f (rubi::rubi-cond-check "r" (lambda (b) #f) '()))
+  ; ошибка условия = условие ложно (RUBI.S6), счётчик ошибок растёт
+  (let ((n rubi::*rubi-cond-errors*))
+    (assert-equal #f (rubi::rubi-cond-check "r" (lambda (b) (error "boom")) '()))
+    (assert-equal (+ n 1) rubi::*rubi-cond-errors*)))
 
 (deftest "rubi/S3: двухступенчатая загрузка — глава 1 и признак алгебраического входа"
   (assert-equal #t (rubi::rubi-stage1-file? "1.1.1.1"))
@@ -848,13 +837,7 @@
          (c2 (rubi::rubi-simp (list '/ (list '* 'b c1) (list '- (list '* 'b c1) (list '* 'a d1))) 'x)))
     (assert-equal c1 c2))
   ; одноаргументный Simp - по-прежнему simplify
-  (assert-equal 3 (rubi::rubi-simp '(+ 1 2)))
-  ; предохранитель: растущая цепочка одного правила (размеры строго растут, 1,5 раза) - да; постоянный размер - нет
-  (set! rubi::*rubi-stack* (list (list "R" '(+ 1 (* x x x x))) (list "R" '(+ 1 (* x x))) (list "R" '(+ 1 x))))
-  (assert-true (rubi::rubi-growth-cycle? "R" '(+ 1 (* x x x x x x x x x x x))))
-  (assert-equal #f (rubi::rubi-growth-cycle? "R" '(+ 1 (* x x x x))))
-  (assert-equal #f (rubi::rubi-growth-cycle? "Q" '(+ 1 (* x x x x x x x x x x x))))
-  (set! rubi::*rubi-stack* '()))
+  (assert-equal 3 (rubi::rubi-simp '(+ 1 2))))
 
 (deftest "rubi/J1: сомножители с одинаковым основанием склеиваются (u^a u^b = u^(a+b))"
   ; 1/((x^2+c) sqrt(x^2+c) sqrt(x^2+c)) = (x^2+c)^-2: решается, ответ проходит int-check
@@ -905,3 +888,18 @@
         (assert-equal #t (hash-ref rubi::*rubi-bodies-loaded* "1.1.1.1" #f))
         (assert-equal (quote (and (rubi::rubi-freeq ?m (quote x)) (rubi::rubi-neq ?m (- 1))))
                       (car (rubi::rubi-fixed r2)))))))
+
+(deftest "rubi: FunctionOfLinear снимает сдвиг линейной формы (9.3 #51)"
+  ; RUBI.FLAGS.D: до правки rubi-s-common-factors2 частные для пары без общих множителей
+  ; выходили (1, b*d, 1) вместо (1, d, b), и подстановка 9.3 #51 не убирала сдвиг,
+  ; а добавляла новый (форма росла: c/d, c/d^2, ...). Источник: CommonFactors[{b,c}] (IUF.m:3025).
+  (assert-equal (list 1 'd 'b) (rubi::rubi-s-common-factors2 'd 'b))
+  (assert-equal (list 2 'x 'y) (rubi::rubi-s-common-factors2 '(* 2 x) '(* 2 y)))
+  (assert-equal (list '(* x y) 1 2) (rubi::rubi-s-common-factors2 '(* x y) '(* 2 x y)))
+  ; форма 4.1.10/54: cos(b*c/d + b*x) * (c+d*x)^(-1/2) — после 9.3 #51 сдвига c/d быть не должно
+  (let* ((u '(* (^ (+ c (* d x)) -1/2) (cos (+ (* b c (^ d -1)) (* b x)))))
+         (lst (rubi::rubi-function-of-linear u 'x)))
+    (assert-equal '(* c (^ d -1)) (cadr lst))
+    (assert-equal 1 (caddr lst))
+    (assert-true (rubi::rubi-freeq (car lst) 'c))))
+

@@ -35,6 +35,12 @@
 (define (rubi-inert-func-power? e func x)
   ; (c*func[w])^n или func[w]^n или func[w] — с c,n, свободными от x
   (cond ((not (pair? e)) (and (null? e) #f))
+        ; R175.LOSS: слагаемое b_.*(c_.*func[w_])^n_. (IUF.m:6488) — x-свободные множители и ОДНА степень func:
+        ; b·sin[w]² в (a+b sin²)^p раньше не узнавалось (первый множитель b брал только голую голову), и клаузы
+        ; Fix 6376-6446 не срабатывали на csc^n·(a+b sin²)^p (4.1.7, 6.1.7).
+        ((equal? (car e) '*)
+         (let ((dep (filter (lambda (f) (not (rubi-freeq f x))) (cdr e))))
+           (and (= (length dep) 1) (rubi-inert-func-power? (car dep) func x))))
         ((equal? (car e) '^)
          (and (= (length e) 3) (rubi-power-of-func? (cadr e) func x) (rubi-freeq (caddr e) x)))
         (else (rubi-power-of-func? e func x))))
@@ -115,6 +121,36 @@
                                     (filter (lambda (b) (not (equal? (rubi-inert-var (car b)) 'x))) binds))))
               expr)))
 
+; R175.LOSS: правая часть клаузы Fix/Unify вычисляется языком порта, а его * ^ + — арифметика ядра: она стирает
+; tan/cot/sec/csc (tan -> sin·cos^-1, sec^-5 -> cos^5, (a+tan) -> a+sin·cos^-1). У источника инертные головы
+; (tan, cot, sec, csc строчными) вычислению не поддаются: sec[v]^(-n) в 6372-6446 так и остаётся sec[v]^(-n), а
+; tan[v] внутри суммы — tan[v]. Поэтому на время вычисления правой части эти четыре головы заменены
+; непрозрачными (ядро их не знает), а после — возвращены; рекурсивные вызовы Fix/Unify принимают и отдают
+; непрозрачную форму. Условия клауз вычисляются по настоящим головам (PowerOfInertTrigSumQ их различает).
+(define (rubi-ih-tan v) (list 'rubi::rubi-ih-tan v))
+(define (rubi-ih-cot v) (list 'rubi::rubi-ih-cot v))
+(define (rubi-ih-sec v) (list 'rubi::rubi-ih-sec v))
+(define (rubi-ih-csc v) (list 'rubi::rubi-ih-csc v))
+(define rubi-ih-on-alist
+  '((tan . rubi::rubi-ih-tan) (cot . rubi::rubi-ih-cot) (sec . rubi::rubi-ih-sec) (csc . rubi::rubi-ih-csc)
+    (rubi::rubi-fix-inert-trig-function . rubi::rubi-fix-inert-opaque)
+    (rubi::rubi-unify-inert-trig-function . rubi::rubi-unify-inert-opaque)))
+(define rubi-ih-off-alist
+  '((rubi::rubi-ih-tan . tan) (rubi::rubi-ih-cot . cot) (rubi::rubi-ih-sec . sec) (rubi::rubi-ih-csc . csc)))
+(define (rubi-ih-walk e alist)
+  (if (not (pair? e))
+      e
+      (let ((hit (and (symbol? (car e)) (assoc (car e) alist))))
+        (cons (if hit (cdr hit) (rubi-ih-walk (car e) alist))
+              (map (lambda (a) (rubi-ih-walk a alist)) (cdr e))))))
+(define (rubi-ih-on e) (rubi-ih-walk e rubi-ih-on-alist))
+(define (rubi-ih-off e) (rubi-ih-walk e rubi-ih-off-alist))
+(define (rubi-fix-inert-opaque u x) (rubi-ih-on (rubi-fix-inert-trig-function (rubi-ih-off u) x)))
+(define (rubi-unify-inert-opaque u x) (rubi-ih-on (rubi-unify-inert-trig-function (rubi-ih-off u) x)))
+(define (rubi-inert-eval-rhs binds x expr)
+  (rubi-ih-off
+   (rubi-inert-eval (map (lambda (b) (list (car b) (rubi-ih-on (cadr b)))) binds) x (rubi-ih-on expr))))
+
 (define rubi-inert-depth 0)
 (define rubi-inert-depth-max 48)
 
@@ -156,7 +192,8 @@
 ; Применяет первую подходящую клаузу таблицы (порядок — как в IUF.m). Это переписывание ОДНОГО узла:
 ; рекурсию по подвыражениям делают сами правые части (они зовут rubi-fix-inert-trig-function).
 (define (rubi-inert-apply table u x)
-  (let ((entries (hash-ref *rubi-inert-tables* table)))
+  (let ((entries (hash-ref *rubi-inert-tables* table))
+        (nu #f))   ; RUBI.SPEED.TREE: rubi-inert-norm u — один раз на вызов, а не на каждую клаузу (u не меняется)
     (if (or (null? entries) (> rubi-inert-depth rubi-inert-depth-max))
         u
         (let loop ((es entries))
@@ -165,12 +202,12 @@
                 (else
                  (let* ((e (car es))
                         (binds (rubi-inert-first-binds (rubi-inert-prepared (nth e 1))
-                                                       (rubi-inert-norm u) x (nth e 2))))
+                                                       (or nu (begin (set! nu (rubi-inert-norm u)) nu)) x (nth e 2))))
                    (if binds
                        (let ((r (try (car (capture-conditions
                                            (lambda ()
                                              (set! rubi-inert-depth (+ rubi-inert-depth 1))
-                                             (rubi-inert-eval binds x (nth e 3)))))
+                                             (rubi-inert-eval-rhs binds x (nth e 3)))))
                                      (lambda (err) u))))
                          (set! rubi-inert-depth (- rubi-inert-depth 1))
                          r)

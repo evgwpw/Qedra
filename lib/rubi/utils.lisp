@@ -65,8 +65,21 @@
   (cond ((number? e) #t)
         ((pair? e) (and (member? (car e) '(+ * ^ / -)) (every? rubi-numeric-tree? (cdr e))))
         (else #f)))
+; Simplify источника сокращает отношение разностей ((q-n)/(n-q) -> -1), simplify порта — нет (docs/rubi-deviations.md,
+; «наш simplify слабее Simplify источника»). Условия IntegerQ[Simplify[...]]/FractionQ[Simplify[...]] правил
+; 1.1.4.2 #6/#7 и подобных на это опираются (Rubi 1.1.4.2/438: (m+1)/n = (q-n)/(n-q) при замене t = x^(n-q)).
+; Доводим до канонической рациональной формы (Together, как TogetherSimplify в IUF.m) только формы с делением —
+; на остальных не считаем: проверка целости в условиях — горячий путь.
+(define (rubi-quotient-form? e)
+  (cond ((not (pair? e)) #f)
+        ((equal? (car e) '/) #t)
+        ((and (equal? (car e) '^) (= (length e) 3) (number? (caddr e)) (< (caddr e) 0)) #t)
+        (else (any? rubi-quotient-form? (cdr e)))))
 (define (rubi-num-canon x)
-  (if (and (pair? x) (rubi-numeric-tree? x)) (try (simplify x) (lambda (err) x)) x))
+  (cond ((not (pair? x)) x)
+        ((rubi-numeric-tree? x) (try (simplify x) (lambda (err) x)))
+        ((rubi-quotient-form? x) (try (simplify (together x)) (lambda (err) x)))
+        (else x)))
 ; RUBI.UTIL.2: IntegerQ в исходнике Rubi ОДНОместный (IUF.m:71 — IntegersQ[__Integer] для нескольких).
 ; Вызов IntegerQ[p, q] не вычисляется, то есть в условии ложен; в правилах 5.1.3/5.1.4 он встречается
 ; 13 раз (это ошибка исходника Rubi), раньше такая форма давала «ожидает 1 аргумент» — исключение в условии.
@@ -689,12 +702,16 @@
   (let ((sv (rubi-sign-of-factor u)))
     (if (equal? (car sv) 1) (cdr sv) (rubi-absorb-minus-sign (cdr sv)))))
 ; IUF.m:2148-2157: v = NLTS[NormalizeIntegrandAux[Simplify[u],x]]; LeafCount[v] < 4/5 LeafCount[u] -> v;
-; v != NLTS[u] -> v; иначе u. Simplify — наш simplify под защитой «не больше исходного» (в исходнике Rubi Simplify
-; не раздувает). Приведение суммы и степеней дробей делает NormalizeIntegrandAux на месте источника
-; (IUF.m:1999-2047), как в RUBI.FF.17; точечной правки FF.14 в rubi-subst-for больше нет.
+; v != NLTS[u] -> v; иначе u. Simplify источника для выражения с делением — это Together[Simplify[Together[u]]]
+; (Simplify источника приводит дроби к общему знаменателю и сокращает общий множитель). Порт в этом случае
+; зовёт rubi-together-simplify (он же TogetherSimplify с охраной LeafCount); на формах без деления — прежний
+; simplify под охраной «не больше исходного» (Together там нечего сокращать и он дорог).
+; Без этого дробь вида (1-i a x)^2/(1-i a x)^2 не сокращалась, и правила 5.3.4 не узнавали форму
+; (R175.K2, 5.3.4/260: узел после 1.1.2.1 #10).
 (define (rubi-simplify-integrand u x)
-  (let ((v (rubi-normalize-lead-term-signs
-            (rubi-simp-guard u (rubi-normalize-integrand-aux (rubi-simp-guard u (simplify u)) x)))))
+  (let* ((s (if (rubi-has-division? u) (rubi-together-simplify u) (rubi-simp-guard u (simplify u))))
+         (v (rubi-normalize-lead-term-signs
+             (rubi-simp-guard u (rubi-normalize-integrand-aux s x)))))
     (cond ((< (* 5 (rubi-form-size v)) (* 4 (rubi-form-size u))) v)
           ((not (equal? v (rubi-normalize-lead-term-signs u))) v)
           (else u))))
@@ -2256,16 +2273,39 @@
                                 (else (list '* (- 0 s) '%i (list 'csch zz)))))
                         w))))
             w))))
+; Слагаемое, кратное Pi: Pi -> 1, (* m Pi) -> m, (/ Pi n) -> 1/n, (/ (* m Pi) n) -> m/n; иначе #f.
+; RUBI.FLAGS.DEF: фазу записывает само Unify — cos[v] -> sin[v+Pi/2] строит (+ v (/ Pi 2))
+; (rubi-unify-trig-power), и такая запись встречается в аргументах на пути правил. Прежний split
+; понимал только Pi и (* m Pi), поэтому фаза (/ Pi 2) уходила в «остаток» и не снималась: у
+; cot(c+d·x)^(3/2) шлюз даёт -tan(c+d·x+Pi/2), фаза оставалась внутри аргумента, Tan-форма правила
+; 4.3.2.1 #46 не находилась (F2/F3, tools/rubi/cases/trig-losses.lisp).
+(define (rubi-inert-pi-multiple? t)
+  (cond ((equal? t 'pi) 1)
+        ((and (pair? t) (equal? (car t) '*))
+         (let loop ((fs (cdr t)) (coef #f) (pi? #f))
+           (cond ((null? fs) (if pi? (if coef coef 1) #f))
+                 ((equal? (car fs) 'pi) (if pi? #f (loop (cdr fs) coef #t)))
+                 ((number? (car fs)) (if coef #f (loop (cdr fs) (car fs) pi?)))
+                 (else #f))))
+        ((and (pair? t) (equal? (car t) '/) (= (length t) 3) (number? (caddr t)))
+         (let ((num (rubi-inert-pi-multiple? (cadr t))))
+           (if num (/ num (caddr t)) #f)))
+        (else #f)))
 ; аргумент v = m*Pi + u с рациональным m -> (m . u); иначе #f (тогда ReduceInertTrig[func,u], IUF.m:6504)
+; RUBI.FLAGS.DEF: фаза может стоять и во вложенной подсумме — при сборке коэффициентов порт даёт
+; (+ (+ (* %i a) (* 1/2 pi)) (* (* %i b) x)). Такой узел разбирается рекурсивно, но структура остатка
+; сохраняется: подсумма без фазы остаётся подсуммой.
 (define (rubi-inert-phase-split v x)
   (if (and (pair? v) (equal? (car v) '+))
       (let loop ((ts (cdr v)) (m 0) (rest '()))
         (cond ((null? ts) (if (equal? m 0) #f (cons m (rubi-inert-sum-of (reverse rest)))))
-              ((equal? (car ts) 'pi) (loop (cdr ts) (+ m 1) rest))
-              ((and (pair? (car ts)) (equal? (car (car ts)) '*)
-                    (member? 'pi (cdr (car ts))) (number? (cadr (car ts))))
-               (loop (cdr ts) (+ m (cadr (car ts))) rest))
-              (else (loop (cdr ts) m (cons (car ts) rest)))))
+              (else (let* ((t (car ts))
+                           (c (rubi-inert-pi-multiple? t))
+                           (sub (and (not c) (pair? t) (rubi-inert-phase-split t x))))
+                      (cond (c (loop (cdr ts) (+ m c) rest))
+                            (sub (loop (cdr ts) (+ m (car sub))
+                                       (if (equal? (cdr sub) 0) rest (cons (cdr sub) rest))))
+                            (else (loop (cdr ts) m (cons t rest))))))))
       #f))
 (define (rubi-inert-sum-of ts)
   (cond ((null? ts) 0) ((null? (cdr ts)) (car ts)) (else (cons '+ ts))))
@@ -2298,7 +2338,65 @@
            (rubi-unify-trig-power (car (cadr u)) (cadr (cadr u)) (caddr u)))
           ((and (member? (car u) (rubi-trig-heads)) (null? (cddr u)) (rubi-linearq (cadr u) x))
            (rubi-unify-trig-power (car u) (cadr u) 1))
-          (else (cons (car u) (map (lambda (a) (rubi-unify-inert-trig-function a x)) (cdr u)))))))
+          ; R175.LOSS: последняя клауза источника — UnifyInertTrigFunction[u_,x_] := u (IUF.m:7294): узел, к которому
+          ; не подошла ни одна клауза (произведение двух x-зависимых множителей, сумма, функция от головы), остаётся
+          ; как есть. Прежний обход аргументов (RUBI.SYM.5) превращал cos[v]^-4 рядом с (a+b sin[v])^m в
+          ; sin[v+Pi/2]^-4 — смесь аргументов v и v+Pi/2, которую не берёт ни одно правило 4.1/4.5; источник оставляет
+          ; cos[v]^-4, и правило 4.1.1.2 (g cos)^p (a+b sin)^m срабатывает прямо. Случай ∫cos(x)/x источник решает
+          ; первой клаузой DeactivateTrig (IUF.m:6189-6191), см. rubi-deactivate-trig-lin.
+          (else u))))
+
+; DeactivateTrig[(c_.+d_.*x_)^m_.*(a_.+b_.*trig_[e_.+f_.*x_])^n_.,x_] :=
+;   (c+d*x)^m*(a+b*DeactivateTrig[trig[e+f*x],x])^n /; FreeQ[{a,b,c,d,e,f,m,n},x] && (TrigQ[trig] || HyperbolicQ[trig])
+; — IUF.m:6189-6191, первая клауза DeactivateTrig. Нужна для ∫(c+dx)^m·cos(e+fx): единственное произведение, где
+; источник переводит cos[v] в sin[v+Pi/2], не проходя через таблицу Unify. x-свободные множители произведения
+; вместе с b (Times — Flat/Orderless, b_. поглощает их). #f — клауза не подошла.
+(define (rubi-lin-trig-call? t x)
+  (and (pair? t) (null? (cddr t)) (member? (car t) (rubi-trig-heads)) (rubi-linearq (cadr t) x)))
+; a + b*trig[w] -> (a b вызов); b поглощает x-свободные множители, a — x-свободные слагаемые
+(define (rubi-lin-trig-sum t x)
+  (cond ((rubi-lin-trig-call? t x) (list 0 1 t))
+        ((and (pair? t) (equal? (car t) '*))
+         (let ((hits (filter (lambda (f) (rubi-lin-trig-call? f x)) (cdr t)))
+               (rest (filter (lambda (f) (not (rubi-lin-trig-call? f x))) (cdr t))))
+           (and (= (length hits) 1)
+                (every? (lambda (f) (not (contains-sym? f x))) rest)
+                (list 0 (rubi-inert-mul-of rest) (car hits)))))
+        ((and (pair? t) (equal? (car t) '+))
+         (let ((dep (filter (lambda (f) (contains-sym? f x)) (cdr t)))
+               (free (filter (lambda (f) (not (contains-sym? f x))) (cdr t))))
+           (and (= (length dep) 1)
+                (let ((r (rubi-lin-trig-sum (car dep) x)))
+                  (and r (equal? (car r) 0) (list (rubi-inert-sum-of free) (cadr r) (caddr r)))))))
+        (else #f)))
+; (a+b*trig)^n или a+b*trig -> (n a b вызов)
+(define (rubi-lin-trig-factor f x)
+  (if (and (rubi-powerq f) (= (length f) 3) (not (contains-sym? (caddr f) x)))
+      (let ((r (rubi-lin-trig-sum (cadr f) x))) (and r (cons (caddr f) r)))
+      (let ((r (rubi-lin-trig-sum f x))) (and r (cons 1 r)))))
+; (c+d*x)^m или c+d*x
+(define (rubi-lin-pow-factor? f x)
+  (or (rubi-linearq f x)
+      (and (rubi-powerq f) (= (length f) 3) (not (contains-sym? (caddr f) x)) (rubi-linearq (cadr f) x))))
+(define (rubi-deactivate-trig-lin u x)
+  (and (pair? u) (equal? (car u) '*)
+       (let* ((fs (rubi-flatten-prod u))
+              (free (filter (lambda (f) (not (contains-sym? f x))) fs))
+              (dep (filter (lambda (f) (contains-sym? f x)) fs)))
+         (and (= (length dep) 2)
+              (let scan ((ps (list (cons (car dep) (cadr dep)) (cons (cadr dep) (car dep)))))
+                (cond ((null? ps) #f)
+                      ((and (rubi-lin-pow-factor? (car (car ps)) x)
+                            (rubi-lin-trig-factor (cdr (car ps)) x))
+                       (let* ((p (car (car ps)))
+                              (tf (rubi-lin-trig-factor (cdr (car ps)) x))
+                              (n (car tf)) (a (cadr tf)) (b (caddr tf)) (call (cadddr tf))
+                              (d (rubi-inert-normalize-trig call x))
+                              (term (rubi-inert-flat-mul (list (rubi-inert-mul-of free) b d)))
+                              (base (if (equal? a 0) term (list '+ a term)))
+                              (tp (if (equal? n 1) base (list '^ base n))))
+                         (list '* p tp)))
+                      (else (scan (cdr ps)))))))))
 (define (rubi-inert-mul-of ts)
   (cond ((null? ts) 1) ((null? (cdr ts)) (car ts)) (else (cons '* ts))))
 (define (rubi-inert-neg n) (if (number? n) (- 0 n) (list '- n)))

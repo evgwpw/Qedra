@@ -126,11 +126,17 @@
 
 (define (ipl-even-int? j) (= (remainder j 2) 0))
 
+; t₁ = 0 — ноль константы, как EqQ источника (IUF.m: PossibleZeroQ/SomethingQ — через Simplify/Together): упрощение
+; `simplify` не раскрывает произведение на сумму, а t₁ = log 2 + 5/4 − (5 + 4·log 2)/4 равно нулю (hebisch/5456:
+; порт строил 1/t₁ = 1/0 и ответ с (^ 0 -1), который int-check отвергает).
+(define (ipl-zero-const? e)
+  (or (equal? e 0) (equal? (simplify (expand e)) 0) (equal? (const-zero? e) #t)))
+
 ; ∫ log(α + β·u)ⁿ/(γ + δ·u) du, u — выражение (x или √p); α, β, γ, δ без x; n ≥ 1; β, δ ≠ 0 | #f
 (define (ipl-logpow-over-lin n al be ga de u)
   (let* ((t (simplify (list '+ al (list '* be u))))
          (t1 (simplify (list '+ al (list '* -1 ga be (list '^ de -1))))))
-    (cond ((or (equal? t1 0) (and (contains-sym? t1 '%i) (equal? (simplify (expand t1)) 0)))
+    (cond ((ipl-zero-const? t1)
            (simplify (list '* (list '^ (list '* (+ n 1) de) -1) (ipl-powl t (+ n 1)))))
           ; γ = 0, α = 1, n = 1: ∫ log(1 + β·u)/(δ·u) du = −Li₂(−β·u)/δ (без log(1 − w))
           ((and (= n 1) (equal? ga 0) (equal? al 1))
