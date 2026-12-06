@@ -64,7 +64,8 @@ let private heavyCases : (string * string * float) list =
       "dimensional.lisp", "dimensional: ζ(3) и Γ(1/4) опознаются — ∫₀^∞ x²/(e^(ax)−1) и ∫₀^∞ e^(−a x⁴)", 10.0
       "genus0.lisp", "genus0: шесть примеров задания", 10.0
       "definite.lisp", "integrate: 1/sin x на [0, π] и 1/x на [−1, 1] расходятся (главное значение — не ответ)", 9.0
-      "polylog-parts.lisp", "polylog-parts/11: ∫atan(a+bx)²/(c+dx)² (Google №5) — по частям и разложение на простые дроби", 9.0 ]
+      "polylog-parts.lisp", "polylog-parts/11: ∫atan(a+bx)²/(c+dx)² (Google №5) — по частям и разложение на простые дроби", 9.0
+      "pde-bvp.lisp", "PDE.6b.1: волна, u(0,t) = sin t, u(1,t) = 0, u_t(x,0) = 1 — сдвиг и Дюамель для волны, partial", 13.0 ]
 
 // Шаг 21h': медленные Lisp-тесты вынесены во вторую теорию с признаком Category=Slow
 // (xUnit не умеет помечать отдельные строки MemberData): быстрый набор — --filter "Category!=Slow".
@@ -118,12 +119,20 @@ let private slowCases : Set<string * string> =
           "dg-killing.lisp", "killing: Шварцшильд — 4 вектора (∂_t и so(3)), оценка 4 (с ∇R и инвариантами), полный"
           "dg-killing.lisp", "killing-algebra: Шварцшильд — ∂_t центральный, остальные — so(3); Якоби"
           "dg-killing.lisp", "geodesic-integrals: Шварцшильд — энергия −(1−2m/r)ṫ и момент r² sin²θ φ̇ среди четырёх интегралов, все сохраняются"
-          "dg-killing.lisp", "geodesic-integral-check: подделки «интегралов» без сохранения → #f" ]
+          "dg-killing.lisp", "geodesic-integral-check: подделки «интегралов» без сохранения → #f"
+          // PDE.6b.1: сдвиг, Дюамель и сертификаты рядов с проекциями — секунды
+          "pde-bvp.lisp", "PDE.6b.1: Дюамель — источник, зависящий от t: u_t = u_xx + t sin(πx), Дирихле, u(x,0) = 0; подделка без интеграла по времени"
+          "pde-bvp.lisp", "PDE.6b.1: Нейман с данными — подделки (знак потока, пропущенная константа, неверная скорость роста) → #f"
+          "pde-bvp.lisp", "PDE.6b.1: Пуассон в квадрате — Δu = −1, u = 0 на границе: ряд Σ cₙ sin(nπx)(…), partial, значение в центре ≈ 0.0737"
+          "pde-bvp.lisp", "PDE.6b.1: Робен с g(t): u_x(0,t) = 0, u_x(1,t) + 2u(1,t) = t — ряд по корням, numeric"
+          "pde-bvp.lisp", "PDE.6b.1: отказы — g(t) неизвестная функция (интеграл Дюамеля не вычислен), данные от x, чистый Нейман без начальных данных"
+          "pde-bvp.lisp", "PDE.6b.1: стержень с теплоизолированным концом и теплообменом на другом: u_x(0,t) = 0, u_x(1,t) + 2 u(1,t) = 4"
+          "pde-bvp.lisp", "PDE.6b.1: тепло, u(0,t) = t, u(1,t) = 0 — сдвиг t(1 − x), Дюамель по времени, partial; подделки" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "pde-sep.lisp", 55.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
+    Map [ "pde-sep.lisp", 55.0; "pde-bvp.lisp", 30.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
           "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
           "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
           "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0

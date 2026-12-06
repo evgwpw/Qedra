@@ -47,26 +47,32 @@
                (a (if heat? (pde-c1 (nth tn 4) n 1) 0)))
           (if (and heat? (pde-zero? a))
               #f
-              (let ((resid (simplify (expand (list '- N (list '+ (list '* b L)
-                                                              (if heat? (list '* a (list 'diff uv (cadr vars))) 0)))))))
-                (if (and (pde-zero? resid) (pde-free-of? (list a b) vars)) (list a b) #f)))))))
+              ; источник Пуассона: слагаемое уравнения, не содержащее неизвестной (b·Δu + s = 0 → Δu = −s/b); для тепла не допускается
+              (let* ((s0 (if heat? 0 (simplify (subst (map (lambda (s) (list s 0)) (nth tn 2)) (nth tn 3)))))
+                     (resid (simplify (expand (list '- N (list '+ (list '* b L) s0
+                                                               (if heat? (list '* a (list 'diff uv (cadr vars))) 0))))))
+                     (src (if (pde-zero? s0) 0 (simplify (list '/ (list '* -1 s0) b)))))
+                (if (and (pde-zero? resid) (pde-free-of? (list a b) vars)) (list a b src) #f)))))))
 
 ; ---------- условия ----------
 
 ; (dirichlet far at bounded) — по списку разобранных условий; rv — радиальная переменная
 (define (pdc-split-conds pc uv rv)
-  (let loop ((l pc) (dir '()) (far '()) (at '()) (bnd '()))
-    (cond ((null? l) (list (reverse dir) (reverse far) (reverse at) (reverse bnd)))
-          ((not (car l)) (loop (cdr l) dir far at bnd))
-          ((equal? (car (car l)) 'bounded) (loop (cdr l) dir far at (cons (car l) bnd)))
+  (let loop ((l pc) (dir '()) (far '()) (at '()) (bnd '()) (neu '()))
+    (cond ((null? l) (list (reverse dir) (reverse far) (reverse at) (reverse bnd) (reverse neu)))
+          ((not (car l)) (loop (cdr l) dir far at bnd neu))
+          ((equal? (car (car l)) 'bounded) (loop (cdr l) dir far at (cons (car l) bnd) neu))
           (else
            (let* ((c (car l)) (ex (cadr c)) (bs (caddr c)) (rhs (cadddr c)))
              (cond ((and (equal? ex uv) (= (length bs) 1) (equal? (car (car bs)) rv) (not (pde-inf-sign (cadr (car bs)))))
-                    (loop (cdr l) (cons c dir) far at bnd))
+                    (loop (cdr l) (cons c dir) far at bnd neu))
+                   ; Нейман: u_r на r = R
+                   ((and (equal? ex (list 'diff uv rv)) (= (length bs) 1) (equal? (car (car bs)) rv) (not (pde-inf-sign (cadr (car bs)))))
+                    (loop (cdr l) dir far at bnd (cons c neu)))
                    ((and (= (length bs) 1) (equal? (car (car bs)) rv) (equal? (pde-inf-sign (cadr (car bs))) 1) (pde-has? ex uv))
-                    (loop (cdr l) dir (cons c far) at bnd))
-                   ((equal? ex uv) (loop (cdr l) dir far (cons c at) bnd))
-                   (else (ch-fail "условие не разобрано: поддержаны u(R, …) = f, u → F при r → ∞ и ограниченность"))))))))
+                    (loop (cdr l) dir (cons c far) at bnd neu))
+                   ((equal? ex uv) (loop (cdr l) dir far (cons c at) bnd neu))
+                   (else (ch-fail "условие не разобрано: поддержаны u(R, …) = f, u_r(R, …) = f, u → F при r → ∞ и ограниченность"))))))))
 
 (define (pdc-region dom rv R)
   (let ((ent (pdt-dom-entry dom rv)))
@@ -101,7 +107,7 @@
              (pde-solution type (list (if (and n (pair? (caddr ans)) (equal? (car (caddr ans)) 'sum))
                                           (list '= uv (sep-truncate (caddr ans) n))
                                           ans))
-                           '() '() '() '() '() 'ok 'separation-curvilinear v :class cls :conditions (vref ch-notes 0)))))))
+                           '() '() '() '() (if (pde-has? ans 'C1) '(C1) '()) 'ok 'separation-curvilinear v :class cls :conditions (vref ch-notes 0)))))))
 
 ; литеральные record-step (сканер StepDict видит только их)
 (define (pdc-record phrase eq ans)
@@ -116,6 +122,18 @@
         ((equal? phrase 'ball)
          (record-step 'pde-curvilinear "Разделение переменных в криволинейных координатах"
                       "Шар: u = R(r)Y(θ,φ), Y — Лежандр P_l(cos θ) или Y_l^m; r²R″ + 2rR′ − l(l+1)R = 0, R = r^l (внутри) или r^{−l−1} (вне); на бесконечности u → F"
+                      eq ans 'main))
+        ((equal? phrase 'neumann)
+         (record-step 'pde-curvilinear "Разделение переменных в криволинейных координатах"
+                      "Круг, Нейман: u_r(R, φ) = f(φ); условие разрешимости — среднее f равно нулю (суммарный поток); u = C + Σ (R/n)(r/R)ⁿ(aₙ cos nφ + bₙ sin nφ), решение до константы"
+                      eq ans 'main))
+        ((equal? phrase 'neumann-ball)
+         (record-step 'pde-curvilinear "Разделение переменных в криволинейных координатах"
+                      "Шар, Нейман: u_r(R, θ, φ) = f; условие разрешимости — среднее f по сфере равно нулю; u = C + Σ (R/l)(r/R)^l c_l Y_l (вне шара: −R/(l+1)(R/r)^{l+1}), решение до константы"
+                      eq ans 'main))
+        ((equal? phrase 'heat-neumann)
+         (record-step 'pde-curvilinear "Разделение переменных в криволинейных координатах"
+                      "Тепло в круге с теплоизолированной границей: R(r) = J₀(jₙ r/R₀) с J₀′ = −J₁, jₙ — нули J₁ (первый нуль 0 даёт постоянную — среднюю температуру); коэффициенты — проекции с весом r"
                       eq ans 'main))
         ((equal? phrase 'heat)
          (record-step 'pde-curvilinear "Разделение переменных в криволинейных координатах"
@@ -177,21 +195,25 @@
     (list 'integrate (list '* (list '/ 1 (list '* 2 'pi)) fs (list '/ num den)) s 0 (list '* 2 'pi))))
 
 (define (pdc-disc eq uv cls pc dom opts conds g)
-  (let* ((vars (cdr uv)) (rv (car vars)) (tv (cadr vars))
-         (cs (pdc-split-conds pc uv rv)) (dir (car cs)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)))
-    (cond ((not (and (= (length dir) 1) (null? at))) (ch-fail "круг: нужно одно условие на окружности u(R, φ) = f(φ)"))
+  (let* ((vars (cdr uv)) (rv (car vars)) (tv (cadr vars)) (src (nth g 3))
+         (cs (pdc-split-conds pc uv rv)) (dir (car cs)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)) (neu (nth cs 4)))
+    (cond ((and (= (length neu) 1) (null? dir)) (pdc-disc-neumann eq uv cls pc dom opts conds g cs))
+          ((not (and (= (length dir) 1) (null? at) (null? neu))) (ch-fail "круг: нужно одно условие на окружности u(R, φ) = f(φ)"))
           ((> (length far) 1) (ch-fail "круг: одно условие на бесконечности"))
           (else
            (let* ((R (cadr (car (caddr (car dir))))) (f (cadddr (car dir)))
                   (region0 (pdc-region dom rv R))
                   (region (cond ((pair? far) 'exterior) (region0 region0) (else #f)))
-                  (F (if (pair? far) (pdc-far-field (car far) uv) 0)))
+                  (F (if (pair? far) (pdc-far-field (car far) uv) 0))
+                  (up (cond ((pde-zero? src) 0)
+                            ((equal? region 'interior) (pdc-particular src rv tv (car g)))
+                            (else (ch-fail "Пуассон: источник поддержан внутри круга/шара (r 0 R)")))))
              (cond ((not region) (ch-fail "круг: укажите область — (r 0 R) внутри или (r R inf) вне круга"))
                    ((equal? region 'other) (ch-fail "круг: область должна быть r < R или r > R"))
                    ((and (pair? far) (equal? region0 'interior)) (ch-fail "условие на бесконечности задано для внутренности круга"))
                    ((not (pdc-harmonic? F g)) (ch-fail "условие на бесконечности: F должно быть гармонической функцией"))
                    (else
-                    (let* ((fr (simplify (list '- f (simplify (pde-replace F rv R)))))
+                    (let* ((fr (simplify (list '- f (simplify (pde-replace (list '+ F up) rv R)))))
                            (terms (pdc-trig-terms fr tv))
                            (dom2 (if (pdt-dom-entry dom rv) dom
                                      (cons (if (equal? region 'interior) (list rv 0 R) (list rv R 'inf)) dom)))
@@ -202,10 +224,10 @@
                           (if (null? far) (ch-note! (list 'pde-bounded uv) "pde: решение вне круга ищется ограниченным при r → ∞") #t)
                           #t)
                       (cond (terms
-                             (pdc-finish eq uv cls (list '= uv (simplify (list '+ F (pdc-disc-series terms region rv R tv))))
+                             (pdc-finish eq uv cls (list '= uv (simplify (list '+ F up (pdc-disc-series terms region rv R tv))))
                                          conds dom2 extra opts 'closed 'disc))
                             ((pde-zero? F)
-                             (pdc-finish eq uv cls (list '= uv (pdc-poisson-integral fr region rv tv R))
+                             (pdc-finish eq uv cls (list '= uv (if (pde-zero? up) (pdc-poisson-integral fr region rv tv R) (list '+ up (pdc-poisson-integral fr region rv tv R))))
                                          conds dom2 '() opts 'integral 'poisson))
                             (else (ch-fail "круг: данные не многочлен Фурье, а F ≠ 0 — интеграл Пуассона не строится")))))))))))
 
@@ -248,7 +270,7 @@
              (simplify
               (cons '+ (map (lambda (l)
                               (let* ((p (legendre-p l x))
-                                     (c (simplify (list '* (/ (+ (* 2 l) 1) 2) (integrate (simplify (expand (list '* gx p))) x -1 1)))))
+                                     (c (simplify (list '* (/ (+ (* 2 l) 1) 2) (pdc-int-sym1 (simplify (expand (list '* gx p))) x)))))
                                 (list '* c (pdc-ball-radial region rv R l) (legendre-p l (list 'cos th)))))
                             (range (+ deg 1))))))))))
 
@@ -258,21 +280,25 @@
                           terms))))
 
 (define (pdc-ball eq uv cls pc dom opts conds g)
-  (let* ((vars (cdr uv)) (rv (car vars)) (th (cadr vars)) (ph (if (= (length vars) 3) (caddr vars) 'pdc_ph))
-         (cs (pdc-split-conds pc uv rv)) (dir (car cs)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)))
-    (cond ((not (and (= (length dir) 1) (null? at))) (ch-fail "шар: нужно одно условие на сфере u(R, θ, φ) = f"))
+  (let* ((vars (cdr uv)) (rv (car vars)) (th (cadr vars)) (tv th) (src (nth g 3)) (ph (if (= (length vars) 3) (caddr vars) 'pdc_ph))
+         (cs (pdc-split-conds pc uv rv)) (dir (car cs)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)) (neu (nth cs 4)))
+    (cond ((and (= (length neu) 1) (null? dir)) (pdc-ball-neumann eq uv cls pc dom opts conds g cs))
+          ((not (and (= (length dir) 1) (null? at) (null? neu))) (ch-fail "шар: нужно одно условие на сфере u(R, θ, φ) = f"))
           ((> (length far) 1) (ch-fail "шар: одно условие на бесконечности"))
           (else
            (let* ((R (cadr (car (caddr (car dir))))) (f (cadddr (car dir)))
                   (region0 (pdc-region dom rv R))
                   (region (cond ((pair? far) 'exterior) (region0 region0) (else #f)))
-                  (F (if (pair? far) (pdc-far-field (car far) uv) 0)))
+                  (F (if (pair? far) (pdc-far-field (car far) uv) 0))
+                  (up (cond ((pde-zero? src) 0)
+                            ((equal? region 'interior) (pdc-particular src rv tv (car g)))
+                            (else (ch-fail "Пуассон: источник поддержан внутри круга/шара (r 0 R)")))))
              (cond ((not region) (ch-fail "шар: укажите область — (r 0 R) внутри или (r R inf) вне шара"))
                    ((equal? region 'other) (ch-fail "шар: область должна быть r < R или r > R"))
                    ((and (pair? far) (equal? region0 'interior)) (ch-fail "условие на бесконечности задано для внутренности шара"))
                    ((not (pdc-harmonic? F g)) (ch-fail "условие на бесконечности: F должно быть гармонической функцией"))
                    (else
-                    (let* ((fr (simplify (list '- f (simplify (pde-replace F rv R)))))
+                    (let* ((fr (simplify (list '- f (simplify (pde-replace (list '+ F up) rv R)))))
                            (yt (let loop ((l (pdt-terms fr)) (acc '()))
                                  (if (null? l) (reverse acc)
                                      (let ((p (pdc-y-term (car l) th ph))) (and p (loop (cdr l) (cons p acc)))))))
@@ -289,7 +315,128 @@
                           #t)
                       (if (not ser)
                           (ch-fail "шар: данные — многочлен от cos θ или сумма c·Y_l^m(θ, φ); иное не разобрано")
-                          (pdc-finish eq uv cls (list '= uv (simplify (list '+ F ser))) conds dom2 extra opts 'closed 'ball))))))))))
+                          (pdc-finish eq uv cls (list '= uv (simplify (list '+ F up ser))) conds dom2 extra opts 'closed 'ball))))))))))
+
+; ∫_{−1}^{1} P(x) dx для многочлена по x с символьными коэффициентами (integrate оставляет такой интеграл невычисленным)
+(define (pdc-int-sym1 e x)
+  (let ((cs (pdc-poly-coefs (simplify (expand e)) x)))
+    (if cs
+        (simplify (cons '+ (map (lambda (q) (if (= (remainder (car q) 2) 0) (list '* (cdr q) (/ 2 (+ (car q) 1))) 0)) cs)))
+        (integrate e x -1 1))))
+
+; ---------- Пуассон: частное решение ----------
+
+; круг: Δu = s, s = Σ c·r^p·{1, cos mφ, sin mφ} → u = c r^{p+2}/((p+2)² − m²)·{…}; шар (радиальный источник): Δu = c r^p → c r^{p+2}/((p+2)(p+3))
+(define (pdc-particular s rv tv kind)
+  (if (equal? kind 'disc)
+      (let ((terms (pdc-trig-terms (simplify (expand s)) tv)))
+        (if (not terms) (ch-fail "Пуассон в круге: источник — сумма c·r^p·{1, cos mφ, sin mφ}"))
+        (simplify
+         (cons '+ (append-map
+                   (lambda (t)
+                     (let ((cs (pdc-poly-coefs (simplify (car t)) rv)) (m (caddr t)) (k (cadr t)))
+                       (if (not cs) (ch-fail "Пуассон в круге: коэффициент источника — степень r"))
+                       (map (lambda (q)
+                              (let* ((p (car q)) (d (- (* (+ p 2) (+ p 2)) (* m m))))
+                                (if (= d 0) (ch-fail "Пуассон в круге: резонанс r^p с гармоникой mφ не поддержан"))
+                                (list '* (cdr q) (list '/ (list '^ rv (+ p 2)) d) (if (= m 0) 1 (list k (list '* m tv))))))
+                            cs)))
+                   terms))))
+      (let ((cs (pdc-poly-coefs (simplify (expand s)) rv)))
+        (if (or (not cs) (pde-has? s tv)) (ch-fail "Пуассон в шаре: источник — радиальный многочлен по r"))
+        (simplify (cons '+ (map (lambda (q) (list '* (cdr q) (list '/ (list '^ rv (+ (car q) 2)) (* (+ (car q) 2) (+ (car q) 3))))) cs))))))
+
+; ---------- Нейман: круг и шар ----------
+
+(define (pdc-inconsistent cls msg)
+  (pde-solution 'none '() '() '() '() '() '() 'inconsistent 'separation-curvilinear 'none :class cls :comment msg))
+
+; круг: u_r(R, φ) = f(φ) (данные — многочлен Фурье): внутри Σ c (R/n)(r/R)ⁿ trig(nφ) + C1, вне −c (R/n)(R/r)ⁿ trig(nφ) + C1;
+; внутри — условие разрешимости: среднее f равно нулю (иначе inconsistent)
+(define (pdc-disc-neumann eq uv cls pc dom opts conds g cs)
+  (let* ((vars (cdr uv)) (rv (car vars)) (tv (cadr vars)) (src (nth g 3))
+         (neu (nth cs 4)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)))
+    (cond ((or (pair? far) (pair? at)) (ch-fail "круг: условие Неймана u_r(R, φ) = f(φ) — одно, без других условий"))
+          ((not (pde-zero? src)) (ch-fail "круг: Пуассон с условием Неймана не поддержан"))
+          (else
+           (let* ((c (car neu)) (R (cadr (car (caddr c)))) (f (cadddr c))
+                  (region (pdc-region dom rv R)))
+             (cond ((not region) (ch-fail "круг: укажите область — (r 0 R) внутри или (r R inf) вне круга"))
+                   ((equal? region 'other) (ch-fail "круг: область должна быть r < R или r > R"))
+                   (else
+                    (let ((terms (pdc-trig-terms (simplify f) tv)))
+                      (if (not terms) (ch-fail "круг, Нейман: данные — многочлен Фурье по φ"))
+                      (let* ((c0 (simplify (cons '+ (map car (filter (lambda (t) (= (caddr t) 0)) terms)))))
+                             (rest (filter (lambda (t) (> (caddr t) 0)) terms)))
+                        (cond ((and (not (pde-zero? c0)) (number? c0))
+                               (pdc-inconsistent cls "условие разрешимости задачи Неймана нарушено: среднее u_r(R, φ) по окружности (суммарный поток) не равно нулю"))
+                              ((not (pde-zero? c0)) (ch-fail "круг, Нейман: условие разрешимости (среднее u_r(R, φ) равно нулю) не проверено"))
+                              (else
+                               (let* ((sgn (if (equal? region 'interior) 1 -1))
+                                      (ser (simplify
+                                            (cons '+ (map (lambda (t)
+                                                            (let ((cf (car t)) (k (cadr t)) (n (caddr t)))
+                                                              (list '* sgn cf (list '/ R n) (pdc-radial region rv R n) (list k (list '* n tv)))))
+                                                          rest))))
+                                      (dom2 (if (pdt-dom-entry dom rv) dom
+                                                (cons (if (equal? region 'interior) (list rv 0 R) (list rv R 'inf)) dom)))
+                                      (extra (if (and (equal? region 'interior) (null? bnd)) (list (list 'bounded uv (list '= rv 0))) '())))
+                                 (ch-note! (list 'pde-up-to-constant 'C1) "pde: задача Неймана — решение определено с точностью до аддитивной постоянной C1")
+                                 (if (equal? region 'exterior) (ch-note! (list 'pde-bounded uv) "pde: решение вне круга ищется ограниченным при r → ∞"))
+                                 (pdc-finish eq uv cls (list '= uv (simplify (list '+ 'C1 ser))) conds dom2 extra opts 'closed 'neumann)))))))))))))
+
+; список (c l y) для осесимметричных данных: g — многочлен от cos θ → c·P_l(cos θ)
+(define (pdc-legendre-list g th)
+  (let* ((x 'pdc_x) (gx (try (simplify (expand (pdc-cos-poly g th x))) (lambda (e) #f))))
+    (cond ((not gx) #f)
+          ((not (polynomial? gx x)) #f)
+          (else
+           (let ((deg (apply max (map car (pdc-poly-coefs gx x)))))
+             (filter (lambda (e) (not (pde-zero? (car e))))
+                     (map (lambda (l)
+                            (list (simplify (list '* (/ (+ (* 2 l) 1) 2) (pdc-int-sym1 (simplify (expand (list '* gx (legendre-p l x)))) x)))
+                                  l (legendre-p l (list 'cos th))))
+                          (range (+ deg 1)))))))))
+
+; шар: u_r(R, θ, φ) = f: внутри c (R/l)(r/R)^l Y + C1 (l = 0 — условие разрешимости), вне −c (R/(l+1))(R/r)^{l+1} Y + C1
+(define (pdc-ball-neumann eq uv cls pc dom opts conds g cs)
+  (let* ((vars (cdr uv)) (rv (car vars)) (th (cadr vars)) (ph (if (= (length vars) 3) (caddr vars) 'pdc_ph)) (src (nth g 3))
+         (neu (nth cs 4)) (far (cadr cs)) (at (caddr cs)) (bnd (cadddr cs)))
+    (cond ((or (pair? far) (pair? at)) (ch-fail "шар: условие Неймана u_r(R, θ, φ) = f — одно, без других условий"))
+          ((not (pde-zero? src)) (ch-fail "шар: Пуассон с условием Неймана не поддержан"))
+          (else
+           (let* ((c (car neu)) (R (cadr (car (caddr c)))) (f (simplify (cadddr c)))
+                  (region (pdc-region dom rv R)))
+             (cond ((not region) (ch-fail "шар: укажите область — (r 0 R) внутри или (r R inf) вне шара"))
+                   ((equal? region 'other) (ch-fail "шар: область должна быть r < R или r > R"))
+                   (else
+                    (let* ((yt (let loop ((l (pdt-terms f)) (acc '()))
+                                 (if (null? l) (reverse acc)
+                                     (let ((p (pdc-y-term (car l) th ph))) (and p (loop (cdr l) (cons p acc)))))))
+                           (lst (cond ((pde-zero? f) '())
+                                      (yt (map (lambda (p) (list (car p) (cadr p) (list 'spherical-y (cadr p) (caddr p) th ph))) yt))
+                                      ((not (pde-has? f ph)) (pdc-legendre-list f th))
+                                      (else #f))))
+                      (if (not lst) (ch-fail "шар, Нейман: данные — многочлен от cos θ или сумма c·Y_l^m(θ, φ)"))
+                      (let* ((c0 (simplify (cons '+ (map car (filter (lambda (e) (= (cadr e) 0)) lst))))))
+                        (cond ((and (equal? region 'interior) (not (pde-zero? c0)) (number? c0))
+                               (pdc-inconsistent cls "условие разрешимости задачи Неймана нарушено: среднее u_r(R, θ, φ) по сфере (суммарный поток) не равно нулю"))
+                              ((and (equal? region 'interior) (not (pde-zero? c0)))
+                               (ch-fail "шар, Нейман: условие разрешимости (среднее u_r(R, θ, φ) равно нулю) не проверено"))
+                              (else
+                               (let* ((ser (simplify
+                                            (cons '+ (map (lambda (e)
+                                                            (let ((cf (car e)) (l (cadr e)) (y (nth e 2)))
+                                                              (if (equal? region 'interior)
+                                                                  (if (= l 0) 0 (list '* cf (/ R l) (pdc-ball-radial region rv R l) y))
+                                                                  (list '* -1 cf (list '/ R (+ l 1)) (pdc-ball-radial region rv R l) y))))
+                                                          lst))))
+                                      (dom2 (if (pdt-dom-entry dom rv) dom
+                                                (cons (if (equal? region 'interior) (list rv 0 R) (list rv R 'inf)) dom)))
+                                      (extra (if (and (equal? region 'interior) (null? bnd)) (list (list 'bounded uv (list '= rv 0))) '())))
+                                 (ch-note! (list 'pde-up-to-constant 'C1) "pde: задача Неймана — решение определено с точностью до аддитивной постоянной C1")
+                                 (if (equal? region 'exterior) (ch-note! (list 'pde-bounded uv) "pde: решение вне шара ищется ограниченным (спадающим) при r → ∞"))
+                                 (pdc-finish eq uv cls (list '= uv (simplify (list '+ 'C1 ser))) conds dom2 extra opts 'closed 'neumann-ball)))))))))))))
 
 ; ---------- проверка с комплексными Y_l^m ----------
 
@@ -428,7 +575,9 @@
   (let* ((vars (cdr uv)) (rv (car vars)) (tv (cadr vars))
          (cs (pdc-split-conds pc uv rv)) (dir (car cs)) (far (cadr cs)) (at (caddr cs))
          (a (car ab)) (b (cadr ab)) (k (simplify (list '/ (list '* -1 b) a))))
-    (cond ((not (and (= (length dir) 1) (= (length at) 1) (null? far))) (ch-fail "тепло в круге: условия u(R, t) = 0 и u(r, 0) = f(r)"))
+    (cond ((and (null? dir) (= (length (nth cs 4)) 1) (= (length at) 1) (null? far))
+           (pdc-heat-neumann eq uv cls pc dom opts conds g ab cs))
+          ((not (and (= (length dir) 1) (= (length at) 1) (null? far))) (ch-fail "тепло в круге: условия u(R, t) = 0 и u(r, 0) = f(r)"))
           ((not (pde-zero? (cadddr (car dir)))) (ch-fail "тепло в круге: поддержано однородное u(R, t) = 0"))
           ((not (and (= (length (caddr (car at))) 1) (equal? (car (car (caddr (car at)))) tv) (pde-zero? (cadr (car (caddr (car at)))))))
            (ch-fail "тепло в круге: начальное условие u(r, 0) = f(r)"))
@@ -449,6 +598,62 @@
                              (dom2 (append (if ent '() (list (list rv 0 R))) (if (pdt-dom-entry dom tv) '() (list (list tv 0 'inf))) dom))
                              (extra (list (list 'bounded uv (list '= rv 0)))))
                         (pdc-finish eq uv cls ans conds dom2 extra opts 'series 'heat))))))))))
+
+; W_m(j): ∫₀¹ x^m J₀(jx) dx = J₀(j)·W_m(j) при J₁(j) = 0, m нечётное: W₁ = 0, W_m = (m−1)/j² − ((m−1)/j)² W_{m−2}
+(define (pdc-w m j)
+  (if (= m 1)
+      0
+      (list '+ (list '/ (- m 1) (list '^ j 2)) (list '* -1 (list '/ (* (- m 1) (- m 1)) (list '^ j 2)) (pdc-w (- m 2) j)))))
+
+; c_n = (2/J₀(jₙ)²) ∫₀¹ x f(Rx) J₀(jₙ x) dx, jₙ = bessel-zero(1, n) (J₀′ = −J₁ = 0); замкнуто для многочлена по r²
+(define (pdc-bessel-coef-n f rv R n)
+  (let* ((jn (list 'bessel-zero 1 n)) (j0 (list 'bessel-j 0 jn))
+         (cs (and (not (pde-zero? f)) (pdc-poly-coefs (simplify (expand f)) rv))))
+    (cond ((pde-zero? f) 0)
+          ((and cs (every? (lambda (p) (= (remainder (car p) 2) 0)) cs))
+           (simplify (list '* 2 (list '^ j0 -1)
+                           (cons '+ (map (lambda (p) (list '* (cdr p) (list '^ R (car p)) (pdc-w (+ (car p) 1) jn))) cs)))))
+          (else
+           (let ((x 'pdc_x))
+             (list '* 2 (list '^ j0 -2)
+                   (list 'integrate (list '* x (pde-replace f rv (list '* R x)) (list 'bessel-j 0 (list '* jn x))) x 0 1)))))))
+
+; среднее f по кругу: c0 = (2/R²)∫₀^R f r dr
+(define (pdc-disc-mean f rv R)
+  (let ((cs (pdc-poly-coefs (simplify (expand f)) rv)))
+    (if cs
+        (simplify (cons '+ (map (lambda (p) (list '* (cdr p) (list '^ R (car p)) (/ 2 (+ (car p) 2)))) cs)))
+        (let ((x 'pdc_x))
+          (simplify (list '* 2 (list 'integrate (list '* x (pde-replace f rv (list '* R x))) x 0 1)))))))
+
+; тепло в круге, u_r(R, t) = 0: c0 + Σ cₙ J₀(jₙ r/R) e^{−k jₙ² t/R²}, jₙ — нули J₁
+(define (pdc-heat-neumann eq uv cls pc dom opts conds g ab cs)
+  (let* ((vars (cdr uv)) (rv (car vars)) (tv (cadr vars))
+         (neu (nth cs 4)) (at (caddr cs))
+         (a (car ab)) (b (cadr ab)) (k (simplify (list '/ (list '* -1 b) a))))
+    (cond ((not (pde-zero? (cadddr (car neu)))) (ch-fail "тепло в круге: поддержано однородное u_r(R, t) = 0"))
+          ((not (and (= (length (caddr (car at))) 1) (equal? (car (car (caddr (car at)))) tv) (pde-zero? (cadr (car (caddr (car at)))))))
+           (ch-fail "тепло в круге: начальное условие u(r, 0) = f(r)"))
+          (else
+           (let* ((R (cadr (car (caddr (car neu))))) (f (cadddr (car at)))
+                  (ent (pdt-dom-entry dom rv)))
+             (cond ((and ent (not (equal? (pdc-region dom rv R) 'interior))) (ch-fail "тепло в круге: область r ∈ [0, R]"))
+                   ((pde-has? f tv) (ch-fail "начальные данные зависят от t"))
+                   (else
+                    (begin
+                      (if (number? k) (if (> k 0) #t (ch-fail "коэффициент температуропроводности должен быть положительным"))
+                          (ch-note! (list 'pde-positive k) "pde: коэффициент считается положительным"))
+                      (ch-note! (list 'pde-bounded uv) "pde: решение ограничено при r → 0 (J₀)")
+                      (let* ((n 'n) (jn (list 'bessel-zero 1 n))
+                             (c0 (pdc-disc-mean f rv R))
+                             (c (pdc-bessel-coef-n f rv R n))
+                             (term (list '* c (list 'bessel-j 0 (list '* jn rv (list '^ R -1)))
+                                         (list 'exp (list '* -1 k (list '^ jn 2) tv (list '^ R -2)))))
+                             (ans (list '= uv (let ((s (if (pde-zero? c) 0 (list 'sum term n 1 'inf))))
+                                               (cond ((pde-zero? c0) s) ((pde-zero? c) c0) (else (list '+ c0 s))))))
+                             (dom2 (append (if ent '() (list (list rv 0 R))) (if (pdt-dom-entry dom tv) '() (list (list tv 0 'inf))) dom))
+                             (extra (list (list 'bounded uv (list '= rv 0)))))
+                        (pdc-finish eq uv cls ans conds dom2 extra opts 'series 'heat-neumann))))))))))
 
 (define (pdc-cyl eq uv cls pc dom opts conds g)
   (let* ((vars (cdr uv)) (rv (car vars)) (zv (cadr vars))
@@ -549,7 +754,7 @@
         (else (map (lambda (z) (pdc-freeze z rv)) e))))
 
 ; проекция данных на J₀(jₖ r/R) с весом r и полнота: #t | #f | unknown
-(define (pdc-bessel-proj term nn c uv dom)
+(define (pdc-bessel-proj term nn c uv dom ord)
   (let* ((vars (cdr uv)) (rv (car vars)) (b (car (caddr c))) (v (car b)) (data (cadddr c))
          (heads (pde-heads data '() uv)))
     (let vloop ((var 0))
@@ -575,10 +780,14 @@
                                                                                        (subst (list (list nn k)) (pde-test-subst term heads var))))
                                                                  rv)
                                                      rv))))
-                       (jk (lambda (k) (let ((jz (eval-num (list 'bessel-zero 0 k))))
+                       (jk (lambda (k) (let ((jz (eval-num (list 'bessel-zero ord k))))
                                          (vals (pdc-fn (list 'bessel-j 0 (list '* jz rv (/ 1.0 Rn))) rv)))))
+                       ; нули J₁ (Нейман): постоянная мода ортогональна всем J₀(jₖ r/R) — среднее данных за вычетом постоянной ответа должно быть 0
+                       (m0 (and fv (= ord 1) (simp (wr fv))))
                        (res (if (not s2)
                                 (list 'unknown 0)
+                                (if (and m0 (> (abs m0) (* 1e-6 (+ 1 (abs s2)))))
+                                (list 'bad 0)
                                 (let kloop ((k 1) (sumn 0.0))
                                   (if (> k Kc)
                                       (list 'done sumn)
@@ -589,7 +798,7 @@
                                                   (it (simp (wr (map2 (lambda (a bb) (* a bb)) T J))))
                                                   (nt (simp (wr (map2 (lambda (a bb) (* a bb)) T T)))))
                                               (cond ((and (<= k 5) (> (abs (- ip it)) (* 1e-5 (+ 1 (abs ip))))) (list 'bad 0))
-                                                    (else (kloop (+ k 1) (+ sumn nt))))))))))))
+                                                    (else (kloop (+ k 1) (+ sumn nt)))))))))))))
                   (cond ((equal? (car res) 'unknown) 'unknown)
                         ((equal? (car res) 'bad) #f)
                         (else
@@ -615,28 +824,52 @@
         (else #t)))
 
 ; → (вердикт остаток ((условие вердикт) …)) для ответа (sum член n 1 inf)
+(define (pdc-sum? e) (and (pair? e) (equal? (car e) 'sum) (= (length e) 5) (equal? (nth e 3) 1) (equal? (nth e 4) 'inf)))
+
+; порядок нулей Бесселя в члене: (bessel-zero ν n) → ν (0 — J₀, Дирихле; 1 — нули J₁, Нейман)
+(define (pdc-zero-order e)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) 'bessel-zero) (= (length e) 3)) (cadr e))
+        (else (let loop ((l e)) (cond ((null? l) #f) ((pdc-zero-order (car l)) (pdc-zero-order (car l))) (else (loop (cdr l))))))))
+
+; ответ — ряд или «постоянная + ряд»
+(define (pdc-bessel-split rhs)
+  (cond ((pdc-sum? rhs) (list 0 rhs))
+        ((and (pair? rhs) (equal? (car rhs) '+) (= (length rhs) 3) (pdc-sum? (caddr rhs))) (list (cadr rhs) (caddr rhs)))
+        ((and (pair? rhs) (equal? (car rhs) '+) (= (length rhs) 3) (pdc-sum? (cadr rhs))) (list (caddr rhs) (cadr rhs)))
+        (else #f)))
+
+; → (вердикт остаток ((условие вердикт) …)) для ответа (sum член n 1 inf) или (+ постоянная (sum …)); Нейман: нули J₁
 (define (pdc-bessel-parts eq rhs uv pc dom conds)
   (try
    (let* ((vars (cdr uv)) (rv (car vars))
-          (ok? (and (pair? rhs) (equal? (car rhs) 'sum) (= (length rhs) 5) (equal? (nth rhs 3) 1) (equal? (nth rhs 4) 'inf)))
-          (term0 (and ok? (nth rhs 1))) (nn (and ok? (nth rhs 2)))
-          (term (and ok? (pdc-sym-integrals term0 vars)))
+          (sp (pdc-bessel-split rhs))
+          (rest (if sp (car sp) 0))
+          (sm (and sp (cadr sp)))
+          (term0 (and sm (nth sm 1))) (nn (and sm (nth sm 2)))
+          (ord (or (and term0 (pdc-zero-order term0)) 0))
+          (term (and sm (pdc-sym-integrals term0 vars)))
           (neq (pde-normalize (pde-prep eq uv))))
-     (if (not ok?)
+     (if (not sm)
          (list 'unknown #f '())
          (pde-quiet
           (lambda ()
             (let* ((ev (pdc-bessel-equation neq uv term nn dom))
+                   (er (if (pde-zero? (simplify (pde-subst neq uv rest))) #t 'unknown))
                    (rs (map (lambda (c)
                               (cond ((not c) 'unknown)
                                     ((equal? (car c) 'bounded) (pdc-bessel-bounded term rv))
+                                    ; Нейман на r = R: производная члена по r (J₀′ = −J₁, нуль числом), постоянная не вносит вклада
+                                    ((and (equal? (cadr c) (list 'diff uv rv)) (= (length (caddr c)) 1) (equal? (car (car (caddr c))) rv))
+                                     (pdc-bessel-wall (simplify (diff rv term)) nn rv (cadr (car (caddr c))) (cadddr c) uv dom))
                                     ((not (equal? (cadr c) uv)) 'unknown)
                                     ((and (= (length (caddr c)) 1) (equal? (car (car (caddr c))) rv))
-                                     (pdc-bessel-wall term nn rv (cadr (car (caddr c))) (cadddr c) uv dom))
-                                    ((= (length (caddr c)) 1) (pdc-bessel-proj term0 nn c uv dom))
+                                     (pdc-bessel-wall term nn rv (cadr (car (caddr c))) (simplify (list '- (cadddr c) rest)) uv dom))
+                                    ((= (length (caddr c)) 1)
+                                     (pdc-bessel-proj term0 nn (list (car c) (cadr c) (caddr c) (simplify (list '- (cadddr c) rest))) uv dom ord))
                                     (else 'unknown)))
                             pc)))
-              (list (pdc-combine (cons ev rs)) #f (map2 list conds rs)))))))
+              (list (pdc-combine (cons ev (cons er rs))) #f (map2 list conds rs)))))))
    (lambda (er) (list 'unknown #f '()))))
 
 ; ---------- вход ----------
@@ -651,8 +884,10 @@
                     (if r (cons (car gs) r) (loop (cdr gs))))))))
     (if (not m)
         #f
-        (let* ((g (car m)) (kind (car g)) (ab (cdr m)))
-          (cond ((equal? kind 'disc) (pdc-disc eq uv cls pc dom opts conds g))
+        (let* ((src (nth (cdr m) 2)) (g (append (car m) (list src))) (kind (car g)) (ab (cdr m)))
+          (cond ((and (not (pde-zero? src)) (not (member? kind '(disc sphere sphere-axi))))
+                 (ch-fail "источник в уравнении поддержан для Пуассона в круге и шаре"))
+                ((equal? kind 'disc) (pdc-disc eq uv cls pc dom opts conds g))
                 ((member? kind '(sphere sphere-axi)) (pdc-ball eq uv cls pc dom opts conds g))
                 ((equal? kind 'disc-heat) (pdc-heat eq uv cls pc dom opts conds g ab))
                 (else (pdc-cyl eq uv cls pc dom opts conds g)))))))

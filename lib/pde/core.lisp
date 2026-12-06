@@ -1049,6 +1049,8 @@
                              ((pde-partial? r6) r6)
                              ((and sep (equal? (pde-status sep) 'ok))
                               ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
+                             ((and sep (equal? (pde-status sep) 'inconsistent)) sep)
+                             ((and r4 (pair? r4) (equal? (car r4) 'pde-solution) (equal? (pde-status r4) 'inconsistent)) r4)
                              (else
                               (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
                                             :class cls :hint cands :requested want

@@ -73,7 +73,9 @@
 (deftest "PDE.2: струна с начальной скоростью — sin по времени, 1/ω"
   (let ((r (spt-solve spt-wave spt-d0 spt-dL '(= (u x 0) 0) '(= (u_t x 0) (sin (/ (* 2 pi x) L))) '(x 0 L) '(t 0 inf))))
     (assert-equal (pde-status r) 'ok)
-    (assert-equal (pde-field r :check) 'partial)
+    ; единственная ненулевая мода (n = 2) — ряд сворачивается в замкнутую форму, проверка точная (PDE.6b.1)
+    (assert-equal (pde-field r :check) #t)
+    (assert-true (not (spt-has? (spt-rhs r) 'sum)))
     (assert-true (spt-has? (spt-rhs r) 'sin))))
 
 (deftest "PDE.2: Лаплас в прямоугольнике, одна ненулевая сторона u(x,b) = f(x) — sinh(nπy/a)/sinh(nπb/a)"
@@ -129,7 +131,9 @@
     (assert-equal (pde-field r :check) 'partial))
   (let ((r (spt-solve spt-heat spt-d0 spt-dL '(= (u x 0) (sin (/ (* pi x) L))) '(x 0 L) '(t 0 inf))))
     (assert-equal (pde-status r) 'ok)
-    (assert-true (spt-has? (spt-rhs r) 'piecewise)))
+    ; sin(πx/L) — одна мода: замкнутый ответ sin(πx/L) e^{−π²t/L²} (особый n свёрнут, PDE.6b.1)
+    (assert-equal (pde-field r :check) #t)
+    (assert-true (not (spt-has? (spt-rhs r) 'sum))))
   (let ((r (spt-solve spt-heat spt-d0 spt-dL spt-ic '(x 0 L) '(t 0 inf) :terms 3)))
     (assert-equal (pde-status r) 'ok)
     (assert-true (not (spt-has? (spt-rhs r) 'sum)))
@@ -142,7 +146,8 @@
     (assert-equal (pde-field r :check) 'partial))
   (let ((r (spt-solve '(= u_t (+ u_xx (* (exp (* -1 t)) (sin (* 3 x))))) spt-d0 '(= (u pi t) 0) '(= (u x 0) 0) '(x 0 pi) '(t 0 inf))))
     (assert-equal (pde-status r) 'ok)
-    (assert-equal (pde-field r :check) 'partial)))
+    ; источник e^{−t} sin 3x — одна мода: замкнуто (PDE.6b.1)
+    (assert-equal (pde-field r :check) #t)))
 
 (deftest "PDE.2: периодические условия на [−π, π]: x² → π²/3 + Σ 4(−1)^n/n² cos(nx) e^{−n²t}"
   (let ((r (spt-solve '(= u_t u_xx) '(= (u (* -1 pi) t) (u pi t)) '(= (u_x (* -1 pi) t) (u_x pi t)) '(= (u x 0) (^ x 2))
@@ -162,9 +167,12 @@
     (assert-equal (pde-status r) 'unknown)
     (assert-true (string-contains? (pde-field r :comment) "начальное условие")))
   (assert-equal (pde-status (spt-solve '(= u_t (* u u_xx)) spt-d0 '(= (u 1 t) 0) '(= (u x 0) 1) '(x 0 1))) 'unknown)
-  (let ((r (spt-solve '(= u_t u_xx) '(= (u 0 t) (sin t)) '(= (u 1 t) 0) '(= (u x 0) x) '(x 0 1))))
+  (let ((r (spt-solve '(= u_t u_xx) '(= (u 0 t) (f t)) '(= (u 1 t) 0) '(= (u x 0) x) '(x 0 1))))
     (assert-equal (pde-status r) 'unknown)
-    (assert-true (string-contains? (pde-field r :comment) "зависят от времени")))
+    (assert-true (string-contains? (pde-field r :comment) "Дюамеля")))
+  (let ((r (spt-solve '(= u_t u_xx) '(= (u 0 t) x) '(= (u 1 t) 0) '(= (u x 0) x) '(x 0 1))))
+    (assert-equal (pde-status r) 'unknown)
+    (assert-true (string-contains? (pde-field r :comment) "зависят от x")))
   ; без :domain концы отрезка берутся из условий
   (let ((r (spt-solve '(= u_t u_xx) spt-d0 '(= (u 1 t) 0) '(= (u x 0) x))))
     (assert-equal (pde-status r) 'ok)))

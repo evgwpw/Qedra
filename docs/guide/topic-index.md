@@ -9,6 +9,7 @@ One line per topic: `guide` with `topic=NAME` returns the card (5-15 functions, 
 * `definite`: improper definite integrals (`definite-integral`, `definite-convergence`, `definite-check`): residues, Jordan, tables, proven divergence, certificates.
 * `ode`: `dsolve` (general solution and Cauchy problem), `dsolve-check`, solution record accessors.
 * `pde`: partial differential equations: classification (type, order, linearity), checking a given answer `pdsolve-check` (`u = F(x - ct) + G(x + ct)`, conditions), tool `math` with `pde_check`.
+* `pde-bvp`: boundary data: Neumann/Robin, `g(t)`, sources (Duhamel), Poisson in a rectangle/disc/ball, insulated disc (zeros of J₁).
 * `pde-green`: Green's functions: fundamental solutions, reflections, Sturm-Liouville (`green-sl`), bilinear series, certificates.
 * `pde-similarity`: similarity solutions (scaling group, reduction to an ODE) and the biharmonic equation (polynomials, radial, Airy).
 * `variational`: calculus of variations: Euler-Lagrange, Euler-Poisson and PDE equations, Beltrami and other first integrals, natural boundary conditions, Noether.

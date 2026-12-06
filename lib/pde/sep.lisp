@@ -251,10 +251,19 @@
 
 ; v(x) с k v″ + f = 0 и краевыми условиями (Σ c0 v + c1 v′ = g на концах); #f — вырожденная система
 ; bcs: (slcond p g) для двух концов
-(define (sep-stationary bcs f k xv Xn)
+(define (sep-double-int f k xv a L)
+  (let* ((tau 'sepq2)
+         (ft (simplify (subst (list (list xv (simplify (list '+ a (list '* L tau))))) f)))
+         (i2 (sep-try (lambda () (integrate (integrate ft tau) tau)))))
+    (if (and i2 (not (contains-sym? i2 'integrate)))
+        (simplify (list '* (list '/ (list '* -1 (list '^ L 2)) k)
+                        (subst (list (list tau (simplify (list '/ (list '- xv a) L)))) i2)))
+        (simplify (list '* (list '/ -1 k) (integrate (integrate f xv) xv))))))
+
+(define (sep-stationary bcs f k xv Xn a L)
   (let* ((vp (if (pde-zero? f)
                  0
-                 (simplify (list '* (list '/ -1 k) (integrate (integrate f xv) xv)))))
+                 (sep-double-int f k xv a L)))
          (vp1 (simplify (diff xv vp)))
          (rows (map (lambda (b)
                       (let* ((cs (sep-bc-coefs (nth b 0) xv Xn)) (c0 (car cs)) (c1 (cadr cs)) (p (nth b 1))
@@ -378,8 +387,8 @@
         (if (not phi0) (sep-fail "не задано начальное условие u(x, t0) = φ(x)"))
         (if (and heat? (find vnode)) (sep-fail "для уравнения теплопроводности задаётся одно начальное условие u(x, t0)"))
         (if (and (not heat?) (not (find vnode))) (record-condition (list 'pde-zero-velocity) "pde: начальная скорость не задана — считается нулевой"))
-        (if (any? (lambda (g) (or (contains-sym? g tv) (contains-sym? g xv))) gs)
-            (sep-fail "краевые данные зависят от времени или от x: не поддержано (нужны постоянные)"))
+        (if (any? (lambda (g) (contains-sym? g xv)) gs)
+            (sep-fail "краевые данные зависят от x: не поддержано (нужны постоянные или функции времени)"))
         (let* ((sl (sep-solve-sl xv a b bcs pers u vars))
                (fams (pde-field sl :families))
                (idx (pde-field sl :index)))
@@ -388,22 +397,50 @@
            (lambda ()
              (let* ((rules (sep-params (append (list a b L f phi0 psi0 k t0) gs) vars dom))
                     (inhom? (any? (lambda (g) (not (pde-zero? (simplify g)))) gs))
+                    (tdep? (any? (lambda (g) (contains-sym? g tv)) gs))
                     (f-free? (not (contains-sym? f tv)))
-                    (stat? (and (pair? bcs) (or inhom? (and f-free? (not (pde-zero? f))))))
-                    (vres (and stat?
-                               (sep-stationary (map (lambda (e) (list (sep-bc->sl (nth e 1) (nth e 2) u vars xv Xn) (nth e 2) (nth e 3))) bcs)
-                                               (if f-free? f 0) k xv Xn)))
-                    (v (or vres 0)))
-               (if (and inhom? (not vres)) (sep-fail "стационарная часть для неоднородных краевых условий не найдена (вырожденная система)"))
+                    (stat? (and (pair? bcs) (not tdep?) (or inhom? (and f-free? (not (pde-zero? f))))))
+                    (bcl (map (lambda (e) (list (sep-bc->sl (nth e 1) (nth e 2) u vars xv Xn) (nth e 2) (nth e 3))) bcs))
+                    (vres (and stat? (sep-stationary bcl (if f-free? f 0) k xv Xn a L)))
+                    ; сдвиг v(x, t) на функцию, удовлетворяющую краевым условиям: g(t) и вырожденный случай (оба конца — Нейман)
+                    (shift? (and (pair? bcs) inhom? (or tdep? (not vres))))
+                    (vsh (and shift? (sep-shift bcl xv Xn)))
+                    (v (or vsh vres 0)))
+               (if (and shift? (not vsh)) (sep-fail "стационарная часть для неоднородных краевых условий не найдена (вырожденная система)"))
                (let* ((absorbed? (and vres f-free? (not (pde-zero? f))))
-                      (fw (if absorbed? 0 f))
-                      (phiw (simplify (list '- phi0 v)))
+                      (fw (cond (vsh (simplify (list '+ f (list '* k (diff xv (diff xv vsh)))
+                                                     (list '* -1 (if heat? (diff tv vsh) (diff tv (diff tv vsh)))))))
+                                (absorbed? 0)
+                                (else f)))
+                      (v0 (if vsh (subst (list (list tv t0)) v) v))
+                      (phiw (simplify (list '- phi0 v0)))
+                      (psiw (if (and vsh (not heat?)) (simplify (list '- psi0 (subst (list (list tv t0)) (diff tv vsh)))) psi0))
                       (sk (if heat? #f (sep-sqrt k)))
                       (src? (not (pde-zero? fw)))
                       (ctx (list 'ctx :x xv :a a :b b :L L :idx idx :rules rules :tv tv :t0 t0 :heat heat? :k k :sk sk))
-                      (members (map (lambda (fam) (sep-family-series fam ctx fw phiw psi0)) fams))
+                      (members (map (lambda (fam) (sep-family-series fam ctx fw phiw psiw)) fams))
                       (res (sep-assemble members v idx)))
                  (list (append res (list sl)) phiw v)))))))))))
+
+; сдвиг v(x, t): c0·v + c1·v′ = g(t) на концах (bcl — ((условие-Ш–Л точка g) …)); линейный по x, а при вырождении
+; (оба конца — Нейман, v′ = g/c1) — квадратичный; #f — иначе. Источник w = u − v добавляется Дюамелем.
+(define (sep-shift bcl xv Xn)
+  (let* ((r1 (car bcl)) (r2 (cadr bcl))
+         (cs1 (sep-bc-coefs (nth r1 0) xv Xn)) (cs2 (sep-bc-coefs (nth r2 0) xv Xn))
+         (c0a (car cs1)) (c1a (cadr cs1)) (pa (nth r1 1)) (ga (nth r1 2))
+         (c0b (car cs2)) (c1b (cadr cs2)) (pb (nth r2 1)) (gb (nth r2 2))
+         (ma (simplify (list '+ (list '* c0a pa) c1a)))
+         (mb (simplify (list '+ (list '* c0b pb) c1b)))
+         (det (simplify (list '- (list '* c0a mb) (list '* c0b ma)))))
+    (cond ((not (pde-zero? det))
+           (let ((A (simplify (list '/ (list '- (list '* ga mb) (list '* gb ma)) det)))
+                 (B (simplify (list '/ (list '- (list '* c0a gb) (list '* c0b ga)) det))))
+             (simplify (list '+ A (list '* B xv)))))
+          ((and (pde-zero? c0a) (pde-zero? c0b) (not (pde-zero? c1a)) (not (pde-zero? c1b)))
+           (let* ((B (simplify (list '/ ga c1a)))
+                  (C (simplify (list '/ (list '- (list '/ gb c1b) B) (list '- pb pa)))))
+             (simplify (list '+ (list '* B (list '- xv pa)) (list '* 1/2 C (list '^ (list '- xv pa) 2))))))
+          (else #f))))
 
 ; шаги разделения (после тихого вычисления) → результат
 (define (sep-record-steps eq xv tv heat? k out)
@@ -470,13 +507,36 @@
                           (range (+ (- n from) 1))))))
 
 ; группы (члены индекс): ряды по своему индексу; v — несуммируемая часть → (rhs eigen term coefficients)
+; первое подвыражение piecewise
+(define (sep-find-pw e)
+  (cond ((not (pair? e)) #f)
+        ((equal? (car e) 'piecewise) e)
+        (else (let loop ((l e)) (cond ((null? l) #f) ((sep-find-pw (car l)) (sep-find-pw (car l))) (else (loop (cdr l))))))))
+
+; член ряда, общий коэффициент которого нулевой, а отличны от нуля конечное число особых n (piecewise с (#t 0)): сумма этих
+; членов в замкнутой форме, иначе #f (например, источник sin(πx/L) в тепле: единственная мода n = 1)
+(define (sep-pw-finite t idx)
+  (let ((pw (sep-find-pw t)))
+    (if (and pw (pair? (cadr pw)) (equal? (car (last (cadr pw))) #t) (pde-zero? (simplify (cadr (last (cadr pw)))))
+             (every? (lambda (br) (or (equal? (car br) #t)
+                                      (and (pair? (car br)) (equal? (car (car br)) '=) (equal? (nth (car br) 1) idx) (integer? (nth (car br) 2)))))
+                     (cadr pw)))
+        (simplify (cons '+ (map (lambda (br) (simplify (subst (list (list idx (nth (car br) 2))) (pde-replace t pw (cadr br)))))
+                                (filter (lambda (br) (not (equal? (car br) #t))) (cadr pw)))))
+        #f)))
+
 (define (sep-assemble-groups groups v)
   (let* ((members (append-map car groups))
-         (terms (append-map (lambda (g) (filter (lambda (t) (not (pde-zero? t))) (map car (car g)))) groups))
-         (rest (simplify (cons '+ (cons v (map cadr members)))))
+         (all-terms (append-map (lambda (g) (map (lambda (t) (cons t (cadr g)))
+                                                 (filter (lambda (t) (not (pde-zero? t))) (map car (car g)))))
+                                groups))
+         (fins (map (lambda (p) (sep-pw-finite (car p) (cdr p))) all-terms))
+         (terms (map car (filter (lambda (p) (not (cdr p))) (map2 cons (map car all-terms) fins))))
+         (closed (filter (lambda (z) z) fins))
+         (rest (simplify (cons '+ (cons v (append closed (map cadr members))))))
          (series (append-map (lambda (g)
                                (map (lambda (t) (list 'sum t (cadr g) 1 'inf))
-                                    (filter (lambda (t) (not (pde-zero? t))) (map car (car g)))))
+                                    (filter (lambda (t) (and (not (pde-zero? t)) (not (sep-pw-finite t (cadr g))))) (map car (car g)))))
                              groups))
          (rest-parts (cond ((pde-zero? rest) '()) ((and (pair? rest) (equal? (car rest) '+)) (cdr rest)) (else (list rest))))
          (parts (append rest-parts series))
@@ -514,7 +574,7 @@
 
 ; одна часть решения: собственные функции по ev (однородные условия на сторонах ev), данные Дирихле на сторонах ov
 ; → (члены-ряда члены-n=0 собственные коэффициенты) или #f, если данных нет
-(define (sep-laplace-part uv ev ov evsides ovsides ea eb oa ob rules)
+(define (sep-laplace-part uv ev ov evsides ovsides ea eb oa ob rules nall?)
   (let* ((u (car uv)) (vars (cdr uv)) (unode (cons u vars)) (Xn 'Xsep)
          (g (lambda (p) (let ((h (filter (lambda (s) (sep-same-point? (nth s 2) p)) ovsides))) (nth (car h) 4)))))
     (if (every? (lambda (s) (pde-zero? (simplify (nth s 4)))) ovsides)
@@ -525,7 +585,7 @@
                (idx (pde-field sl :index))
                (g0 (g oa)) (g1 (g ob)))
           (if (not (every? (lambda (s) (equal? (nth s 3) unode)) ovsides))
-              (sep-fail "на сторонах с данными поддержаны только условия Дирихле u = g")
+              (sep-laplace-part-gen uv ev ov ovsides sl idx ea eb oa ob L Lo rules nall?)
               (let ((members (map (lambda (fam)
                                     (let* ((c0 (sep-coef g0 ev ea eb L fam idx rules)) (c1 (sep-coef g1 ev ea eb L fam idx rules))
                                            (mu (pde-field fam :mu)) (phi (pde-field fam :function))
@@ -548,30 +608,227 @@
 
 (define (sep-same-point? p q) (pde-zero? (simplify (list '- p q))))
 
+; сторона прямоугольника в точке p (из списка сторон одной переменной)
+(define (sep-side-at sides p)
+  (let ((h (filter (lambda (s) (sep-same-point? (nth s 2) p)) sides)))
+    (if (null? h) (sep-fail "условия сторон не совпадают с концами отрезка") (car h))))
+
+; (c0 c1) условия стороны s: c0·u + c1·∂u/∂ov = g
+(define (sep-side-coefs s uv ov)
+  (sep-bc-coefs (sep-bc->sl (nth s 3) (nth s 2) (car uv) (cdr uv) ov 'Ysep) ov 'Ysep))
+
+(define (sep-ykind c0 c1) (cond ((pde-zero? c1) 'D) ((pde-zero? c0) 'N) (else 'R)))
+
+; Y″ = μ²Y на [oa, ob] с условиями c0l·Y + c1l·Y′ = cl (в oa) и c0r·Y + c1r·Y′ = cr (в ob), μ ≠ 0
+(define (sep-yfun kl kr c0l c1l cl c0r c1r cr mu ov oa ob Lo)
+  (let* ((sl (list 'sinh (list '* mu (list '- ov oa)))) (cl1 (list 'cosh (list '* mu (list '- ov oa))))
+         (sr (list 'sinh (list '* mu (list '- ob ov)))) (cr1 (list 'cosh (list '* mu (list '- ob ov))))
+         (chL (list 'cosh (list '* mu Lo))) (shL (list 'sinh (list '* mu Lo))))
+    (simplify
+     (cond ((and (equal? kl 'N) (equal? kr 'N))
+            (list '/ (list '- (list '* cr cl1) (list '* cl cr1)) (list '* mu shL)))
+           ((and (equal? kl 'D) (equal? kr 'N))
+            (list '/ (list '+ (list '* cl cr1) (list '* (list '/ cr mu) sl)) chL))
+           ((and (equal? kl 'N) (equal? kr 'D))
+            (list '/ (list '+ (list '* -1 (list '/ cl mu) sr) (list '* cr cl1)) chL))
+           (else
+            ; Y = A ch(μ s) + (B/μ) sh(μ s), Y(oa) = A, Y′(oa) = B
+            (let* ((m1 (list '+ (list '* c0r (list '/ shL mu)) (list '* c1r chL)))
+                   (m2 (list '+ (list '* c0r chL) (list '* c1r mu shL)))
+                   (det (list '- (list '* c0l m1) (list '* c1l m2)))
+                   (A (list '/ (list '- (list '* cl m1) (list '* c1l cr)) det))
+                   (B (list '/ (list '- (list '* c0l cr) (list '* cl m2)) det)))
+              (list '+ (list '* A cl1) (list '* (list '/ B mu) sl))))))))
+
+; n = 0 (μ = 0): Y = A + B·s, s = ov − oa; #f — вырожденная система (чистый Нейман)
+(define (sep-yfun0 c0l c1l zl c0r c1r zr ov oa Lo)
+  (let* ((m (list '+ (list '* c0r Lo) c1r))
+         (det (simplify (list '- (list '* c0l m) (list '* c1l c0r)))))
+    (if (pde-zero? det)
+        #f
+        (simplify (list '+ (list '/ (list '- (list '* zl m) (list '* c1l zr)) det)
+                        (list '* (list '/ (list '- (list '* c0l zr) (list '* c0r zl)) det) (list '- ov oa)))))))
+
+; часть решения, когда на сторонах с данными (ov) не только Дирихле: Нейман, Робен — Y из sep-yfun
+(define (sep-laplace-part-gen uv ev ov ovsides sl idx ea eb oa ob L Lo rules nall?)
+  (let* ((sL (sep-side-at ovsides oa)) (sR (sep-side-at ovsides ob))
+         (csl (sep-side-coefs sL uv ov)) (csr (sep-side-coefs sR uv ov))
+         (kl (sep-ykind (car csl) (cadr csl))) (kr (sep-ykind (car csr) (cadr csr)))
+         (c0l (cond ((equal? kl 'D) 1) ((equal? kl 'N) 0) (else (car csl))))
+         (c1l (cond ((equal? kl 'D) 0) ((equal? kl 'N) 1) (else (cadr csl))))
+         (c0r (cond ((equal? kr 'D) 1) ((equal? kr 'N) 0) (else (car csr))))
+         (c1r (cond ((equal? kr 'D) 0) ((equal? kr 'N) 1) (else (cadr csr))))
+         (g0 (simplify (list '/ (nth sL 4) (cond ((equal? kl 'D) (car csl)) ((equal? kl 'N) (cadr csl)) (else 1)))))
+         (g1 (simplify (list '/ (nth sR 4) (cond ((equal? kr 'D) (car csr)) ((equal? kr 'N) (cadr csr)) (else 1)))))
+         (members (map (lambda (fam)
+                         (let* ((cl (sep-coef g0 ev ea eb L fam idx rules)) (cr (sep-coef g1 ev ea eb L fam idx rules))
+                                (mu (pde-field fam :mu)) (phi (pde-field fam :function))
+                                (Y (sep-yfun kl kr c0l c1l cl c0r c1r cr mu ov oa ob Lo))
+                                (zero (and (not nall?) (sep-zero-member fam idx)))
+                                (rest0 (if zero
+                                           (let* ((zl (sep-zero-coef g0 ev ea eb L fam idx rules))
+                                                  (zr (sep-zero-coef g1 ev ea eb L fam idx rules))
+                                                  (y0 (sep-yfun0 c0l c1l zl c0r c1r zr ov oa Lo)))
+                                             (if y0
+                                                 (simplify (list '* (car zero) y0))
+                                                 (sep-fail "нулевая гармоника: система для стороны вырождена")))
+                                           0)))
+                           (list (if (and (pde-zero? cl) (pde-zero? cr)) 0 (simplify (list '* phi Y)))
+                                 rest0
+                                 (list (list 'lambda_n (pde-field fam :lambda)) (list 'phi_n phi))
+                                 (append (if (pde-zero? cl) '() (list (list 'c0_n cl))) (if (pde-zero? cr) '() (list (list 'c1_n cr)))))))
+                       (pde-field sl :families))))
+    (list members idx)))
+
+; среднее значение данных g по стороне (по переменной w на [wa, wb])
+(define (sep-side-mean g w wa wb)
+  (let ((Lw (simplify (list '- wb wa))))
+    (if (pde-zero? (simplify g))
+        0
+        (let ((v (sep-try (lambda () (integrate g w wa wb)))))
+          (if (sep-bad-int? v) (sep-fail "среднее данных на стороне не вычислено") (simplify (list '/ v Lw)))))))
+
 (define (sep-laplace eq uv cls pc dom opts)
   (let* ((u (car uv)) (vars (cdr uv)))
     (if (not (= (length vars) 2)) (sep-fail "разделение переменных для Лапласа реализовано на прямоугольнике (две переменные)"))
-    (let* ((sides (map (lambda (c) (sep-classify-side c uv)) pc))
+    (let* ((sides0 (map (lambda (c) (sep-classify-side c uv)) pc))
            (xv (car vars)) (yv (cadr vars))
+           (xs0 (filter (lambda (s) (equal? (nth s 1) xv)) sides0))
+           (ys0 (filter (lambda (s) (equal? (nth s 1) yv)) sides0)))
+      (if (not (and (= (length xs0) 2) (= (length ys0) 2)))
+          (sep-fail "нужны по два условия на каждой паре сторон прямоугольника"))
+      (let* ((xr (sep-range xv dom sides0)) (yr (sep-range yv dom sides0))
+             (xa (car xr)) (xb (cadr xr)) (ya (car yr)) (yb (cadr yr))
+             (rules (sep-params (append (list xa xb ya yb) (map (lambda (s) (nth s 4)) sides0)) vars dom)))
+        (if (any? (lambda (s) (pde-has? (nth s 4) (if (equal? (nth s 1) xv) xv yv))) sides0)
+            (sep-fail "данные на стороне зависят от переменной, по которой задана сторона"))
+        (let* ((nc (map (lambda (s) (sep-side-coefs s uv (nth s 1))) sides0))
+               (nall? (every? (lambda (c) (and (pde-zero? (car c)) (not (pde-zero? (cadr c))))) nc))
+               (np (if nall? (sep-neumann-prep sides0 nc xv yv xa xb ya yb) #f))
+               (sides (if nall? (car np) sides0))
+               (xs (filter (lambda (s) (equal? (nth s 1) xv)) sides))
+               (ys (filter (lambda (s) (equal? (nth s 1) yv)) sides))
+               (P (if nall? (cadr np) 0))
+               (pa (pde-quiet (lambda () (sep-laplace-part uv xv yv xs ys xa xb ya yb rules nall?))))
+               (pb (pde-quiet (lambda () (sep-laplace-part uv yv xv ys xs ya yb xa xb rules nall?))))
+               (parts (filter (lambda (p) p) (list pa pb)))
+               (res (sep-assemble-groups parts (if nall? (simplify (list '+ P 'C1)) 0))))
+          (if nall?
+              (record-condition (list 'pde-up-to-constant 'C1) "pde: задача Неймана — решение определено с точностью до аддитивной постоянной C1"))
+          (if (step-log-enabled?)
+              (record-step 'pde-separate "Разделение переменных"
+                           (string-append "u = X(" (to-string xv) ")·Y(" (to-string yv) "): суперпозиция задач с одной неоднородной стороной; "
+                                          "X″ + λX = 0 с однородными условиями, Y″ − μ²Y = 0 — через ch/sh"
+                                          (if nall? "; Нейман: условие разрешимости — суммарный поток равен нулю, среднее данных снимается многочленом, решение до константы" ""))
+                           eq (car res) 'main))
+          (append res (list #f (if nall? (list 'C1) '()))))))))
+
+; Нейман на всех четырёх сторонах: средние данных → условие разрешимости (суммарный поток равен нулю) и гармонический
+; многочлен P с этими потоками; данные без средних. → (стороны P)
+(define (sep-neumann-prep sides nc xv yv xa xb ya yb)
+  (let* ((Lx (simplify (list '- xb xa))) (Ly (simplify (list '- yb ya)))
+         (norm (lambda (s c) (simplify (list '/ (nth s 4) (cadr c)))))
+         (mean (lambda (s c) (sep-side-mean (norm s c) (if (equal? (nth s 1) xv) yv xv)
+                                            (if (equal? (nth s 1) xv) ya xa) (if (equal? (nth s 1) xv) yb xb))))
+         (info (map2 (lambda (s c) (list s c (mean s c))) sides nc))
+         (find (lambda (v p) (car (filter (lambda (i) (and (equal? (nth (car i) 1) v) (sep-same-point? (nth (car i) 2) p))) info))))
+         (ml (nth (find xv xa) 2)) (mr (nth (find xv xb) 2))
+         (mb (nth (find yv ya) 2)) (mt (nth (find yv yb) 2))
+         (div (simplify (list '+ (list '/ (list '- mr ml) Lx) (list '/ (list '- mt mb) Ly)))))
+    (cond ((not (pde-zero? div))
+           (if (number? div)
+               (raise (list 'sep-inconsistent "условие разрешимости задачи Неймана нарушено: суммарный поток через границу не равен нулю"))
+               (sep-fail "условие разрешимости задачи Неймана (суммарный поток равен нулю) не проверено")))
+          (else
+           (list (map (lambda (i)
+                        (let ((s (car i)) (c (cadr i)) (m (caddr i)))
+                          (list (nth s 0) (nth s 1) (nth s 2) (nth s 3) (simplify (list '- (nth s 4) (list '* (cadr c) m))))))
+                      info)
+                 (simplify (list '+ (list '* ml (list '- xv xa)) (list '* 1/2 (list '/ (list '- mr ml) Lx) (list '^ (list '- xv xa) 2))
+                                 (list '* mb (list '- yv ya)) (list '* 1/2 (list '/ (list '- mt mb) Ly) (list '^ (list '- yv ya) 2)))))))))
+
+; ---------- Пуассон на прямоугольнике ----------
+
+; Y″ − μ²Y = c(y), Y(ya) = Y(yb) = 0: Y = Yp(y) − Yp(yb)·sh(μ(y − ya))/sh(μ·Lo), Yp(y) = (1/μ)∫_{ya}^{y} sh(μ(y − s)) c(s) ds
+(define (sep-poisson-y c mu yv ya yb Lo)
+  (if (sep-try (lambda () (polynomial? c yv)))
+      ; c — многочлен по y: частное решение Yp = −Σ c^(2k)/μ^(2k+2), добавка A ch(μ(y − ym)) + B sh(μ(y − ym)), ym — середина
+      (let* ((yp (let loop ((d c) (k 0) (acc 0))
+                   (if (pde-zero? (simplify d))
+                       (simplify acc)
+                       (loop (simplify (diff yv (diff yv d))) (+ k 1)
+                             (list '+ acc (list '* -1 d (list '^ mu (- (* -2 k) 2))))))))
+             (pa (simplify (subst (list (list yv ya)) yp))) (pb (simplify (subst (list (list yv yb)) yp)))
+             (shL (list 'sinh (list '* mu Lo))))
+        ; Y = Yp − Yp(ya)·sh(μ(yb − y))/sh(μLo) − Yp(yb)·sh(μ(y − ya))/sh(μLo): отношения не больше 1 — без потери точности при больших n
+        (simplify (list '- yp
+                        (list '/ (list '* pa (list 'sinh (list '* mu (list '- yb yv)))) shL)
+                        (list '/ (list '* pb (list 'sinh (list '* mu (list '- yv ya)))) shL))))
+      (sep-poisson-y-int c mu yv ya yb Lo)))
+
+(define (sep-poisson-y-int c mu yv ya yb Lo)
+  (let* ((s 'sepsy)
+         (yp (lambda (y)
+               (let ((v (sep-try (lambda () (integrate (list '* (list 'sinh (list '* mu (list '- y s))) (subst (list (list yv s)) c)) s ya y)))))
+                 (if (sep-bad-int? v)
+                     (sep-fail "Пуассон: интеграл частного решения по y не вычислен")
+                     (simplify (list '/ v mu)))))))
+    (simplify (list '- (yp yv) (list '* (yp yb) (list '/ (list 'sinh (list '* mu (list '- yv ya))) (list 'sinh (list '* mu Lo))))))))
+
+; ряд по собственным функциям X(x) (Дирихле на сторонах x = const) для Δu = F с нулевыми значениями на всех сторонах
+(define (sep-poisson-part uv F xs xa xb ya yb rules)
+  (let* ((u (car uv)) (vars (cdr uv)) (xv (car vars)) (yv (cadr vars))
+         (L (simplify (list '- xb xa))) (Lo (simplify (list '- yb ya)))
+         (bcs (map (lambda (s) (list 'bc (nth s 3) (nth s 2) 0)) xs))
+         (sl (sep-solve-sl xv xa xb bcs '() u vars))
+         (idx (pde-field sl :index))
+         (members
+          (map (lambda (fam)
+                 (let* ((fn (sep-coef F xv xa xb L fam idx rules))
+                        (mu (pde-field fam :mu)) (phi (pde-field fam :function))
+                        (sing (sep-sing-union (list fn) idx))
+                        (ygen (if (pde-zero? fn) 0 (sep-poisson-y (sep-generic fn) mu yv ya yb Lo)))
+                        (term (cond ((pde-zero? fn) 0)
+                                    ((null? sing) (simplify (list '* phi ygen)))
+                                    (else (list '* phi
+                                                (list 'piecewise
+                                                      (append (map (lambda (m)
+                                                                     (list (list '= idx m)
+                                                                           (sep-poisson-y (sep-at fn idx m) (simplify (subst (list (list idx m)) mu)) yv ya yb Lo)))
+                                                                   sing)
+                                                              (list (list #t ygen)))))))))
+                   (list term 0 (list (list 'lambda_n (pde-field fam :lambda)) (list 'phi_n phi)) (list (list 'f_n fn)))))
+               (pde-field sl :families))))
+    (list members idx)))
+
+(define (sep-poisson eq uv cls pc dom opts)
+  (let* ((u (car uv)) (vars (cdr uv)))
+    (if (not (= (length vars) 2)) (sep-fail "Пуассон: реализовано на прямоугольнике (две переменные)"))
+    (let* ((sides (map (lambda (c) (sep-classify-side c uv)) pc))
+           (xv (car vars)) (yv (cadr vars)) (unode (cons u vars))
            (xs (filter (lambda (s) (equal? (nth s 1) xv)) sides))
            (ys (filter (lambda (s) (equal? (nth s 1) yv)) sides)))
       (if (not (and (= (length xs) 2) (= (length ys) 2)))
           (sep-fail "нужны по два условия на каждой паре сторон прямоугольника"))
+      (if (not (every? (lambda (s) (equal? (nth s 3) unode)) sides))
+          (sep-fail "Пуассон на прямоугольнике: поддержаны условия Дирихле u = g на всех сторонах"))
       (let* ((xr (sep-range xv dom sides)) (yr (sep-range yv dom sides))
              (xa (car xr)) (xb (cadr xr)) (ya (car yr)) (yb (cadr yr))
-             (rules (sep-params (append (list xa xb ya yb) (map (lambda (s) (nth s 4)) sides)) vars dom)))
+             (F (sep-source eq uv (pde-diff-chain u vars (list xv xv))))
+             (rules (sep-params (append (list xa xb ya yb F) (map (lambda (s) (nth s 4)) sides)) vars dom)))
         (if (any? (lambda (s) (pde-has? (nth s 4) (if (equal? (nth s 1) xv) xv yv))) sides)
             (sep-fail "данные на стороне зависят от переменной, по которой задана сторона"))
-        (let* ((pa (pde-quiet (lambda () (sep-laplace-part uv xv yv xs ys xa xb ya yb rules))))
-               (pb (pde-quiet (lambda () (sep-laplace-part uv yv xv ys xs ya yb xa xb rules))))
-               (parts (filter (lambda (p) p) (list pa pb)))
+        (let* ((pp (pde-quiet (lambda () (sep-poisson-part uv F xs xa xb ya yb rules))))
+               (pa (pde-quiet (lambda () (sep-laplace-part uv xv yv xs ys xa xb ya yb rules #f))))
+               (pb (pde-quiet (lambda () (sep-laplace-part uv yv xv ys xs ya yb xa xb rules #f))))
+               (parts (filter (lambda (p) p) (list pp pa pb)))
                (res (sep-assemble-groups parts 0)))
           (if (step-log-enabled?)
               (record-step 'pde-separate "Разделение переменных"
-                           (string-append "u = X(" (to-string xv) ")·Y(" (to-string yv) "): суперпозиция задач с одной неоднородной стороной; "
-                                          "X″ + λX = 0 с однородными условиями, Y″ − λY = 0 — через sinh")
+                           (string-append "Δu = F: F раскладывается по X_n(" (to-string xv) ") с однородными условиями, Y_n″ − μ²Y_n = F_n(" (to-string yv)
+                                          ") — частное решение методом вариации и добавка с sh; данные на сторонах — суперпозиция гармонических частей")
                            eq (car res) 'main))
-          (append res (list #f)))))))
+          (append res (list #f '())))))))
 
 ; ---------- вход ----------
 
@@ -579,6 +836,7 @@
   (let ((pat (pde-field cls :pattern)))
     (cond ((or (equal? pat 'heat) (equal? pat 'wave)) (sep-evolution eq uv cls pc dom opts))
           ((equal? pat 'laplace) (sep-laplace eq uv cls pc dom opts))
+          ((equal? pat 'poisson) (sep-poisson eq uv cls pc dom opts))
           (else (sep-fail "образец уравнения не поддержан разделением переменных (тепло, волна, Лаплас)")))))
 
 (define (sep-unknown cls msg)
@@ -589,15 +847,17 @@
   (let ((r (try (sep-dispatch eq uv cls pc dom opts)
                 (lambda (e)
                   (let ((dd (error-data e)))
-                    (if (and (pair? dd) (equal? (car dd) 'sep-fail))
-                        (list 'sep-failed (cadr dd))
-                        (list 'sep-failed (string-append "разделение переменных: " (error-message e)))))))))
-    (if (equal? (car r) 'sep-failed)
-        (sep-unknown cls (cadr r))
-        (let* ((u (car uv))
-               (rhs (car r)) (sol (list '= uv rhs)))
-          (pde-solution 'series (list sol) '() (nth r 1) (nth r 2) (nth r 3) '() 'ok 'separation 'none
-                        :class cls :comment "ряд по собственным функциям задачи Штурма–Лиувилля" :sl (nth r 4))))))
+                    (cond ((and (pair? dd) (equal? (car dd) 'sep-fail)) (list 'sep-failed (cadr dd)))
+                          ((and (pair? dd) (equal? (car dd) 'sep-inconsistent)) (list 'sep-inconsistent (cadr dd)))
+                          (else (list 'sep-failed (string-append "разделение переменных: " (error-message e))))))))))
+    (cond ((equal? (car r) 'sep-failed) (sep-unknown cls (cadr r)))
+          ((equal? (car r) 'sep-inconsistent)
+           (pde-solution 'none '() '() '() '() '() '() 'inconsistent 'none 'none :class cls :comment (cadr r)))
+          (else
+           (let* ((u (car uv))
+                  (rhs (car r)) (sol (list '= uv rhs)))
+             (pde-solution 'series (list sol) '() (nth r 1) (nth r 2) (nth r 3) (if (> (length r) 5) (nth r 5) '()) 'ok 'separation 'none
+                           :class cls :comment "ряд по собственным функциям задачи Штурма–Лиувилля" :sl (nth r 4)))))))
 
 ; ---------- сертификат ряда ----------
 
@@ -819,8 +1079,10 @@
 ; уравнение с источником (E[0] ≠ 0): остаток по проекциям и точкам; без источника — точно по члену
 (define (sep-cert-equation neq uv dom sums rest rules)
   (let* ((vars (cdr uv)) (b0 (pde-subst neq uv 0))
-         (E (lambda (e) (pde-subst neq uv e))))
-    (if (pde-zero? b0)
+         (E (lambda (e) (pde-subst neq uv e)))
+         ; остаток без ряда не равен нулю (сдвиг на функцию с краевыми данными, источник): проверка проекциями
+         (exact? (and (pde-zero? b0) (equal? (pde-verdict (lambda (repl) (E rest)) '() vars dom) #t))))
+    (if exact?
         (cons (list 'exact (pde-verdict (lambda (repl) (E rest)) '() vars dom))
               (map (lambda (s)
                      (let* ((T1 (car (sep-abs-pw (car s) vars)))
@@ -889,7 +1151,7 @@
 
 (define (sep-with-check sep v sol)
   (pde-solution (pde-field sep :type) (list sol) '() (pde-field sep :eigen) (pde-field sep :term) (pde-field sep :coefficients)
-                '() 'ok 'separation v :class (pde-field sep :class) :comment (pde-field sep :comment)
+                (pde-field sep :constants) 'ok 'separation v :class (pde-field sep :class) :comment (pde-field sep :comment)
                 :sl (pde-field sep :sl) :partial (pde-field sep :partial)))
 
 ; Σ_{n=1}^{N} вместо (sum …): частичная сумма
