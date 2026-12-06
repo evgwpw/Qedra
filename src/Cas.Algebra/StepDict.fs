@@ -1066,6 +1066,21 @@ let private table : (string * Entry) list =
                        "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ",
                        "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ" ]
 
+      // --- PDE.7: автомодельные решения, комплексная амплитуда, бигармоническое ---
+      "pde-similarity", e (t "Автомодельное решение" "Similarity solution")
+                          [ "масштабная симметрия x → λᵃx, t → λᵇt, u → λᶜu оставляет уравнение и данные инвариантными (показатели — ядро линейной системы); автомодельная переменная ξ = x/t^β, анзац u = t^γ·f(ξ)",
+                            "the scaling symmetry x → λᵃx, t → λᵇt, u → λᶜu leaves the equation and the data invariant (the exponents form the kernel of a linear system); similarity variable ξ = x/t^β, ansatz u = t^γ·f(ξ)"
+                            "подстановка анзаца сводит уравнение к обыкновенному для f(ξ); условия при x = 0 и при t = 0, x → ∞ переходят в условия при ξ = 0 и ξ → ∞",
+                            "substituting the ansatz reduces the equation to an ordinary one for f(ξ); the conditions at x = 0 and at t = 0, x → ∞ become conditions at ξ = 0 and ξ → ∞"
+                            "ОДУ решено, константы найдены из условий (предел на бесконечности, при δ-данных — сохранение массы); ответ u = t^γ·f(x/t^β)",
+                            "the ODE is solved, the constants come from the conditions (limit at infinity, for δ data the conservation of mass); the answer is u = t^γ·f(x/t^β)"
+                            "ОДУ для f(ξ) в замкнутой форме не решается: ответ — анзац, ОДУ и условия на ξ (статус partial, сведение проверено подстановкой)",
+                            "the ODE for f(ξ) has no closed-form solution: the answer is the ansatz, the ODE and the conditions on ξ (status partial, the reduction is verified by substitution)"
+                            "комплексная амплитуда: u = Re(A·e^{iωt}·F(y)), k·F″ = iω·F; ограниченное решение F = e^{−(1+i)κy}, κ = √(ω/(2k)); вещественная часть — затухающая бегущая волна",
+                            "complex amplitude: u = Re(A·e^{iωt}·F(y)), k·F″ = iω·F; the bounded solution is F = e^{−(1+i)κy}, κ = √(ω/(2k)); the real part is a damped travelling wave"
+                            "бигармоническое Δ²u = 0: многочлен заданной степени с неопределёнными коэффициентами; Δ² даёт линейную систему по коэффициентам, её ядро — базис решений",
+                            "biharmonic Δ²u = 0: a polynomial of given degree with unknown coefficients; Δ² gives a linear system for the coefficients, its kernel is a basis of solutions" ]
+
       // --- summation (21l.1): символьное суммирование, L0–L2 ---
       "sum-symbolic", e (t "Символьное суммирование" "Symbolic summation") []
       "sum-empty", e (t "Пустой диапазон" "Empty range") []

@@ -160,10 +160,15 @@
     (assert-true (member? 'dalembert (pde-field r :hint))))
   ; не квазилинейное 1-го порядка (Гамильтон–Якоби): метод характеристик не применим — unknown с подсказкой
   (assert-equal (pde-field (pdsolve '(= (+ (^ u_x 2) u_t) 0) '(u x t)) :hint) '(characteristics))
-  ; нелинейное: методов нет, но ответ — unknown, не «нет решения»
+  ; нелинейное: общего метода нет; PDE.7 даёт только сведение u = t^{−1/2} f(x/√t) к ОДУ (partial, ответ-ОДУ), не «нет решения»
   (let ((r (pdsolve '(= u_t (+ u_xx (^ u 3))) '(u x t))))
-    (assert-equal (pde-status r) 'unknown)
-    (assert-equal (pde-field r :hint) '())))
+    (assert-equal (pde-status r) 'partial)
+    (assert-equal (pde-field r :method) 'similarity)
+    (assert-equal (pde-field r :exponents) '(1/2 1 -1/2))
+    (assert-true (pair? (pde-field r :ode))))
+  ; нелинейное без масштабной симметрии: unknown с подсказкой
+  (let ((r (pdsolve '(= u_t (+ u_xx (* x (^ u 3)) (sin u))) '(u x t))))
+    (assert-equal (pde-status r) 'unknown)))
 
 (deftest "PDE.0: pdsolve — доказуемая несовместность условий"
   (assert-equal (pde-status (pdsolve '(= u_t u_xx) '(u x t) '(= (u 0 t) 0) '(= (u 0 t) 1))) 'inconsistent)

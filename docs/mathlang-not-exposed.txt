@@ -105,6 +105,7 @@ pythagorean-hypotenuse pythagorean-leg sqrt-cf-period three-squares two-squares
 [ode — обыкновенные дифференциальные уравнения (шаги ODE.0–ODE.3); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 ode-check-detail pde-class-ref pde-field pde-solution pde-solutions pde-status pde-term pde-subst pde-diff-form pdsolve-check-detail
 pde-separate pde-characteristics pde-dalembert pde-transform sturm-liouville-orthogonality eigen-root-eval bessel-zero-num bessel-eigen bessel-eigen-check legendre-eigen legendre-eigen-check
+pde-scaling pde-similarity pde-biharmonic-polynomials pde-biharmonic-radial pde-airy-stress pde-airy-check
 green-fundamental green-fundamental-check green-reflection green-reflection-check green-sl green-sl-check green-solve-sl green-series green-series-check green-field green-kernel green-status green-certificate
 dsolve-check dsolve-conditions-check dsolve-series dsolve-system dsolve-system-check kovacic-check ode->system
 ode-autonomous ode-autonomous? ode-const-coeff? ode-drop-y ode-linear? ode-numeric-check ode-numeric-field

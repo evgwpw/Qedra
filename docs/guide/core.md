@@ -91,6 +91,7 @@ Each card has 5-15 functions with exact signatures, runnable examples and pitfal
 * `ode`: `dsolve` (general solution and Cauchy problem), `dsolve-check`, solution record accessors.
 * `pde`: partial differential equations: classification (type, order, linearity), checking a given answer `pdsolve-check` (`u = F(x - ct) + G(x + ct)`, conditions), tool `math` with `pde_check`.
 * `pde-green`: Green's functions: fundamental solutions (Laplace, Helmholtz, heat, wave), reflections (half-line, half-plane, ball), Sturm-Liouville on a segment (`green-sl`, `green-solve-sl`), bilinear series, certificates.
+* `pde-similarity`: similarity solutions (scaling group, reduction to an ODE: heat on a half-line, point source, Stokes plate, Blasius and Barenblatt as `partial`) and the biharmonic equation (polynomials, radial solutions, Airy stress function).
 * `variational`: calculus of variations: Euler-Lagrange, Euler-Poisson and PDE equations, Beltrami and other first integrals, natural boundary conditions, Noether.
 * `transforms`: Laplace transform and its inverse (`laplace`, `inverse-laplace`), `laplace-check`, `convolve`, `heaviside`, `dirac`; ODEs, systems and Volterra equations by Laplace (`laplace-dsolve`, `laplace-dsolve-system`, `laplace-volterra`), transfer functions (`transfer-function`, `stable?`).
 * `ztransform`: Z-transform and inverse (`ztransform`, `inverse-ztransform`, `ztransform-check`), linear recurrences by Z (`zsolve`, `zsolve-check`).

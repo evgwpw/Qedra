@@ -103,6 +103,12 @@ let private slowCases : Set<string * string> =
           "pde-green.lisp", "PDE.5: green-solve-sl — интеграл не берётся: ответ-интеграл, численная проверка"
           "pde-green.lisp", "PDE.5: билинейный ряд на прямоугольнике — двойной ряд против ряда с замкнутым множителем sinh по y"
           "pde-green.lisp", "PDE.5: каталог — Гельмгольц 3D e^{ikr}/(4πr) точно, 2D (i/4)H₀⁽¹⁾(kr) численно"
+          // PDE.7: сертификаты с численными пределами условий и ограниченности — секунды
+          "pde-selfsim.lisp", "PDE.7: Стокс — общее данное a cos ωt + b sin ωt и диспетчер pdsolve (область y > 0)"
+          "pde-selfsim.lisp", "PDE.7: мгновенный точечный источник u(x,0) = M·δ(x) — гауссово ядро M/√(4πkt)·e^{−x²/(4kt)} (поток первого интеграла K = 0)"
+          "pde-selfsim.lisp", "PDE.7: ступенька u(x,0) = a + b·θ(x) на прямой — a + b·(1 + erf(x/(2√(kt))))/2, предел ξ → ±∞ по обе стороны, как PDE.4"
+          "pde-selfsim.lisp", "PDE.7: ОДУ после подстановки: k·f″ + (ξ/2)·f′ = 0 и ξ = x/√t"
+          "pde-selfsim.lisp", "PDE.7: Баренблатт u_t = (u²)_xx — внутри носителя u = t^{−1/3}(A − ξ²/12), ξ = x/t^{1/3}: проверка точно; подделки → #f"
           // DG.2.0/DG.2.1: Вейль на S⁴ и Райсснер — Нордстрём (Риман 4-мерный с функциями) — секунды
           "dg-cartan.lisp", "weyl-check: Вейль без члена с R (S⁴, R = 12) → #f; настоящий — #t"
           "dg-cartan.lisp", "weyl-check: подделки → #f (Риман вместо Вейля, изменённая компонента)"
@@ -111,7 +117,7 @@ let private slowCases : Set<string * string> =
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "pde-sep.lisp", 55.0; "pde-green.lisp", 12.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
+    Map [ "pde-sep.lisp", 55.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
           "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
           "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
           "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0

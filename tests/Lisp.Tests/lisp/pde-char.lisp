@@ -256,7 +256,8 @@
 (deftest "PDE.3: отказы — нелинейное 2-го порядка, не квазилинейное 1-го, данные Коши не полны"
   (let ((r (pct-solve '(= (* u_xx u_yy) 1) pct-uy)))
     (assert-equal (pde-status r) 'unknown)
-    (assert-equal (pde-field r :hint) '()))
+    ; PDE.7: нелинейное порядка ≥ 2 идёт в автомодельный метод; без данных группа не определена (семейство) — unknown
+    (assert-equal (pde-field r :hint) '(similarity)))
   (let ((r (pct-solve '(= (+ (^ u_x 2) u_t) 0) pct-uv)))
     (assert-equal (pde-status r) 'unknown)
     (assert-equal (pde-field r :hint) '(characteristics))

@@ -966,7 +966,7 @@ ODE.5b (`lib/ode/reduction.lisp`): `reduce-order` (формула Абеля), `
 
 | Функция | Что делает |
 |---|---|
-| `(pdsolve уравнение (u x t) [условия] [:domain …] [:coords c] [:method m] [:terms N])` | диспетчер: классификация (`pde-classify`), несовместность условий (два условия на одно выражение в совпадающих или вложенных точках с разными числами) → `:status inconsistent`; метод `characteristics` (квазилинейное 1-го порядка, PDE.3) → `:type characteristic|closed|implicit`, `dalembert` (волна на прямой и полупрямой, PDE.3) → `closed|piecewise`, `separation` (PDE.2) для тепла, волны и Лапласа в декартовых координатах → `:type series`, ответ-ряд; сертификат в `:check`, условия применимости (`t < t*`, `c > 0`) — в `:conditions` и `record-condition`; иначе `:status unknown`, `:hint` — подходящие методы (`characteristics`, `dalembert`, `separation`, `transform`, `green`, `similarity`, …), `:comment` — причина. Фраза «решения нет» не выдаётся никогда |
+| `(pdsolve уравнение (u x t) [условия] [:domain …] [:coords c] [:method m] [:terms N])` | диспетчер: классификация (`pde-classify`), несовместность условий (два условия на одно выражение в совпадающих или вложенных точках с разными числами) → `:status inconsistent`; метод `characteristics` (квазилинейное 1-го порядка, PDE.3) → `:type characteristic|closed|implicit`, `dalembert` (волна на прямой и полупрямой, PDE.3) → `closed|piecewise`, `separation` (PDE.2) для тепла, волны и Лапласа в декартовых координатах → `:type series`, ответ-ряд; `similarity` (автомодельные и колеблющаяся граница, PDE.7) → `:type similarity\|closed`, при ОДУ без замкнутого решения — `:status partial`; `polynomial` (бигармоническое, PDE.7) → `:type polynomial`; сертификат в `:check`, условия применимости (`t < t*`, `c > 0`) — в `:conditions` и `record-condition`; иначе `:status unknown`, `:hint` — подходящие методы (`characteristics`, `dalembert`, `separation`, `transform`, `green`, `similarity`, …), `:comment` — причина. Фраза «решения нет» не выдаётся никогда |
 | `(pde-classify уравнение (u x t) [условия] [:coords c])` | `(pde-class :unknown … :vars … :order … :linear … :quasilinear … :homogeneous … :const-coeff … :type elliptic\|parabolic\|hyperbolic\|first-order\|higher-order\|unknown\|none :discriminant … :pattern heat\|wave\|laplace\|poisson\|helmholtz\|biharmonic\|transport\|burgers\|telegraph\|klein-gordon\|reaction-diffusion\|none :pattern-info … :coords cartesian\|polar\|cylindrical\|spherical :bc-homogeneous #t\|#f\|none)`; тип 2-го порядка по `b² − ac` (при переменных коэффициентах знак — `sign-of`, квадрат принимается с условием «≠ 0» через `record-condition`, иначе `unknown`); линейность — по коэффициентам при узлах-производных |
 | `(pde-class-ref класс :ключ)`, `(pde-field объект :ключ)` | поле результата классификации / объекта `pde-solution` по ключу |
 | `(pde-solution тип решения произвольные собственные член коэффициенты константы статус метод проверка …)` | конструктор объекта-ответа (лишние аргументы — пары `:ключ значение`) |
@@ -1136,6 +1136,33 @@ n = 2 `(i/4)(J₀(kr) + iY₀(kr))`; `heat` `(4πkt)^{−n/2}e^{−r²/4kt}`; `w
 | `(green-series 'interval L левое правое)`, `(green-series 'rectangle a b)` | билинейный ряд `Σ φₙφₙ/λₙ` (`(sum … n 1 inf)`, двойной для прямоугольника) с самосверкой; `:check numeric` |
 | `(green-series-check ядро 'interval L левое правое)`, `(green-series-check ядро 'rectangle a b)` | ряд против замкнутой формы в 5 точках: `numeric`, `#f`, `unknown` |
 | `(green-field g ключ)`, `(green-kernel g)`, `(green-status g)`, `(green-certificate g)` | доступ к объекту результата: `:kernel`, `:status` (`ok`\|`unknown`), `:check`, `:comment`, `:left`, `:right`, `:wronskian` |
+
+**Шаг PDE.7 — автомодельные решения, комплексная амплитуда, бигармоническое** (`lib/pde/similar.lisp`, тот же модуль `pde`; методы `similarity` и `polynomial` диспетчера: после Грина,
+до декартова разделения; нелинейное уравнение порядка ≥ 2 тоже идёт в `similarity`). *Показатели* масштабной группы `x → λᵃx, t → λᵇt, u → λᶜu` — ядро линейной системы (как
+`dimension-matrix` в `units`): строки — равенство весов слагаемых уравнения (слагаемое — произведение степеней неизвестной и её производных на степени `x`, `t` и константы;
+`u u_x`, `(u²)_xx`, `ψ_y ψ_xy` годятся) и согласие с данными: `u(x,0) = f(x)` однородна степени `s` → `c = a·s`, `u(0,t) = g(t)` → `c = b·q`, `u(∞,t) = u∞ ≠ 0` → `c = 0`, `M·δ(x)` — степень −1 (сохранение
+массы, `γ = −β`), `θ(x)` — 0. Ядро размерности 0 (несовместно) и ≥ 2 (семейство групп, например нулевые данные) — отказ с причиной, не догадка. Роль «времени» — переменная из образца
+(тепло, волна), иначе с меньшим порядком производных (`u_t` против `u_xx`; Блазиус: `x` против `y`). Переменная `ξ = x/t^β`, `β = a/b`, анзац `u = t^γ f(ξ)`, `γ = c/b`. *Сведение*: производные анзаца — цепное
+правило над символами `F₀, F₁, …`; при `t = 1`, `x = ξ` остаток по `t` исчезает (уравнение однородно по весу). *ОДУ* решает `dsolve` (ответ-степенной ряд не принимается); линейное второго порядка вида
+`A f″ + B f′ + C f = (A f′ + D f)′` (`D = B − A′`, `C = D′`) сводится к первому порядку с константой потока `Kflux`. *Условия*: `x = 0` → `ξ = 0`, `x → ∞` и `t = 0` → `ξ → ±∞` пределом
+`lim f·ξ^{−d} = r` (`d = ρ/β`, `ρ` — вес узла; предел — структурные правила `erf`, `erfc`, `exp`, степени, затем `limit`, затем рост на `ξ = 10, 20`: неизвестный предел — отказ; константа с расходящимся
+или численно ненулевым пределом при нулевых данных обнуляется — так отпадает `Kflux` у гауссова ядра); `δ`-данные добавляют условие массы `∫ f dξ = M`. Область по `x`: полупрямая, если есть условие на `x = 0`, иначе прямая.
+*Сертификат*: `pdsolve-check` ответа (уравнение, условия, ограниченность), без пройденной проверки ответ не выдаётся; ОДУ без замкнутого решения (Блазиус, Баренблатт) — ответ-анзац с полями `:ode`,
+`:ode-conditions`, `:variable`, `:exponents`, статус `partial`, проверка — сведение (пробные `eᶜ/³`, `ξ³ + 2ξ` подставляются в уравнение и в ОДУ, совпадение до `t^q` в двух точках, иначе отказ).
+*Комплексная амплитуда* (тепло `u_t = k u_ss`, `u(0,t) = a cos ωt + b sin ωt`, ограниченность; масштаб не годится, `ω` задаёт время): `u = Re((a − ib)e^{iωt}F(s))`, `k F″ = iωF`, `F = e^{−(1+i)κs}`,
+`κ = √(ω/(2k))` → `u = e^{−κs}(a cos(ωt − κs) + b sin(ωt − κs))` (Стокс, колеблющаяся пластина), проверка `pdsolve-check`. *Бигармоническое* `Δ²u = 0`: `pdsolve` без условий даёт общий многочлен степени
+`≤ :degree` (по умолчанию 4) — базис есть ядро линейной системы по коэффициентам (Δ² понижает степень на 4), 14 функций в плоскости, 34 в ℝ³, ответ `:type polynomial`, `:constants (C1 …)`, проверка точно; с условиями —
+`unknown` (готовый ответ проверяется `pdsolve-check`). Радиальные решения в ℝⁿ: `r^p`, `p ∈ {0, 2−n, 2, 4−n}`, при совпадении — ещё `r^p log r` (ℝ²: `1, log r, r², r² log r`); проверка `Δ_r Δ_r f = 0`. Функция Эри:
+`σ_xx = φ_yy`, `σ_yy = φ_xx`, `σ_xy = −φ_xy`; равновесие выполнено тождественно, совместность ⇔ `Δ²φ = 0`. Шаги — правило `pde-similarity`.
+
+| Функция | Что делает |
+|---|---|
+| `(pde-scaling уравнение (u x t) условия…)` | показатели масштабной группы → `(scaling :status ok :exponents (a b c) :time … :space … :beta … :gamma … :variable (= ξ …) :ansatz …)` (показатели нормированы на `b = 1`, порядок переменных как в `(u x t)`) или `(scaling :status unknown :comment причина)` |
+| `(pde-similarity уравнение (u x t) условия… [:domain …])` | метод без диспетчера: автомодельное решение или комплексная амплитуда → `pde-solution` (`:method similarity`, `:type similarity\|closed`, `:status ok\|partial\|unknown`, `:check`, `:ode`, `:variable`, `:exponents`, `:ode-conditions` при `partial`) |
+| `(pde-biharmonic-polynomials (x y …) deg)` | базис многочленов степени ≤ `deg` с `Δ²p = 0` (ядро линейной системы, целые коэффициенты) |
+| `(pde-biharmonic-radial n)` | радиальные решения `Δ²f = 0` в ℝⁿ как функции `r`: `1`, `r^p`, `r^p log r` |
+| `(pde-airy-stress φ (x y))` | напряжения `(airy :sigma-xx φ_yy :sigma-yy φ_xx :sigma-xy −φ_xy)` |
+| `(pde-airy-check φ (x y))` | `#t`: равновесие тождественно и `Δ²φ = 0`; `#f`: `Δ²φ ≠ 0`; `unknown` |
 
 ### gf — конечные поля GF(pⁿ) (шаг NT.3)
 
