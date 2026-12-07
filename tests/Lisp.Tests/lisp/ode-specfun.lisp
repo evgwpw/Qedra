@@ -87,14 +87,15 @@
     (assert-true (osf-check eq '(legendre-q 2 x)))
     (assert-true (not (string-contains? (osf-str r) "integrate")))))
 
-(deftest "ODE.9: Эрмит n = 3 — H₃ = 8x³−12x, второе через интеграл"
+(deftest "ODE.9: Эрмит n = 3 — H₃ = 8x³−12x, второе через erfi (SF.1: остаток ∫e^{x²}/H₃² полным каскадом)"
   (let* ((eq '(= (+ (diff (diff (y x) x) x) (* -2 x (diff (y x) x)) (* 6 (y x))) 0))
          (r (dsolve eq '(y x))))
     (assert-equal (ode-status r) 'ok)
-    (assert-true (osf-has? r "(* 8 (^ x 3))"))
     (assert-true (osf-check eq '(- (* 8 (^ x 3)) (* 12 x))))
-    ; второе решение допустимо через ∫e^{x²}/H₃²
-    (assert-true (string-contains? (osf-str r) "integrate"))))
+    (assert-true (osf-has? r "erfi"))
+    (assert-true (osf-check eq '(* (+ (* -3/2 x) (^ x 3))
+                                   (+ (* 2/3 (^ pi 1/2) (erfi x))
+                                      (* (+ 4 (* -4 (^ x 2))) (^ (+ (* -9 x) (* 6 (^ x 3))) -1) (exp (^ x 2)))))))))
 
 (deftest "ODE.9: ₂F₁ a = b = 1, c = 2 — y₁ = −log(1−x)/x"
   (let* ((eq '(= (+ (* x (- 1 x) (diff (diff (y x) x) x))
