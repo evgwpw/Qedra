@@ -1838,3 +1838,35 @@
     (assert-true (not (equal? (risch-nonelementary? f 'x) #t)))
     ; сам integrate (≈ 3–11 с, подстановка u = g) — проверяется на стенде, здесь только вердикт Риша
     (assert-true (not (risch::rs-ne-known? (simplify f) 'x)))))
+
+; ---------- INT.UNINT.2e: доказанная неэлементарность доходит до ответа integrate ----------
+; Ключ таблицы Риша (rs-ne-table) — форма башни после const-clean, а форма, поданная в rs-run, регистрируется
+; отдельно (rs-ne-proved): иначе доказательство терялось при сравнении форм (atan-башня переписывает константы).
+
+(define (iu-ne-cond? cs)
+  (any? (lambda (c) (and (pair? c) (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) cs))
+
+(deftest "риш/INT.UNINT.2e: ∫atan(c+(c−i)tanh(a+bx))/x — доказано, integrate несёт risch-nonelementary"
+  (let* ((E '(* (^ x -1) (atan (+ c (* -1 (+ %i (* -1 c)) (tanh (+ a (* b x))))))))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-equal (car R) 'integrate)
+    (assert-true (pair? risch::rs-ne-table))
+    (assert-true (iu-ne-cond? cs))))
+
+(deftest "риш/INT.UNINT.2e: Эрмит «знаменатель не нормален» — отказ с причиной, а не исключение"
+  (let* ((E '(* (^ (sinh (+ c (* d x))) 3) (^ (+ e1 (* f x)) -1)
+                (^ (+ a (* %i a (sinh (+ c (* d x))))) -1)))
+         (cr (capture-conditions (lambda () (try (integrate E 'x) (lambda (er) 'raised)))))
+         (R (car cr)))
+    (assert-true (not (equal? R 'raised)))
+    (assert-equal (car R) 'integrate)
+    (assert-equal risch::rs-ne-reason-last "Эрмит — знаменатель не нормален (НОД(U·DV, V) ≠ 1)")))
+
+(deftest "риш/INT.UNINT.2e: элементарный ответ через предпроверку условия risch-nonelementary не получает"
+  (let* ((E '(* (exp x) (^ (+ 1 (exp x)) -1)))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-true (not (contains-sym? R 'integrate)))
+    (assert-true (int-check R E 'x))
+    (assert-true (not (iu-ne-cond? cs)))))

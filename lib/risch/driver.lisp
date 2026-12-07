@@ -28,6 +28,9 @@
 (define rs-tv '%rst)                                                 ; связанная переменная root-sum до переименования
 (define rs-cur-table '())                                            ; таблица башни текущего запуска (для шагов)
 (define rs-ne-table '())                                             ; доказанно неэлементарные ((выражение x) …), не более 64
+; INT.UNINT.2e: ключ таблицы — форма башни после const-clean (её переписывает резольвента), поэтому исходная
+; форма поданная в rs-run регистрируется отдельно, когда доказано F = 0 (неэлементарность целиком).
+(define rs-ne-proved #f)                                             ; форма, для которой доказано F = 0 (в текущем запуске)
 
 ; ---------- кандидаты ----------
 (define (rs-has-kernel? e x)
@@ -317,7 +320,10 @@
                      (integrate::int-form (rs-show (car P)) (rs-tower-x tw)))))
     (cond ((equal? (car lr) 'ok) (rs-poly-step tw P (rs-deg P) (list (cadr lr) (car (caddr lr)))))
           ((equal? (car lr) 'none) (rs-ne-all tw P))
-          (else #f))))
+          ; INT.UNINT.2e: отказ с причиной, а не пустое «не знаю» (граничное уравнение aₘ = Dv + c·Dθ не решено)
+          (else (begin
+                  (set! rs-ne-reason-last "многочленная часть: граничное уравнение aₘ = Dv + c·Dθ не решено")
+                  (rs-unknown "многочленная часть: граничное уравнение aₘ = Dv + c·Dθ не решено" (car P)))))))
 
 (define (rs-int-poly-top tw P)
   (set! rs-poly-depth (+ rs-poly-depth 1))
@@ -369,30 +375,35 @@
              (list L rem))))))
 
 ; ---------- дробь на примитивном уровне ----------
+; (INT.UNINT.2e) редукция Эрмита может отказать (rs-hermite → #f с причиной) — это честное «не знаю»,
+; а не исключение: возвращаем #f, причина уже в rs-ne-reason-last и в условии risch-unknown.
 (define (rs-int-frac tw a d)
-  (let* ((x (rs-tower-x tw)) (hm (rs-hermite tw a d)) (g (car hm)) (h (cadr hm)) (r (caddr hm))
-         (gx (if (null? (car g)) 0 (rs-frac-expr tw g)))
-         (P (rs-scale (car r) (rs-inv (car (cadr r))))))                   ; для log знаменатель r — 1
-    (if rs-log?
-        (rs-note 'risch-hermite "Алгоритм Риша: редукция Эрмита"
-                 (rs-hermite-comment tw d g h r)
-                 (rs-th-subst tw (rs-frac-expr tw (list a d)))
-                 (rs-th-subst tw (simplify (list '+ gx (rs-frac-expr tw h) (rs-to-expr P (rs-top-theta tw)))))))
-    (let* ((hres (if (null? (car h)) (list 0 0) (rs-int-log-part tw (car h) (cadr h))))
-           (pres (and hres (rs-int-poly tw P))))
-      (cond ((not hres) #f)
-            ((and (not pres) (equal? (cadr hres) 0)) #f)
-            (else
-             (let* ((F (simplify (list '+ gx (car hres) (if pres (car pres) 0))))
-                    (R0 (list '+ (cadr hres) (if pres (cadr pres) (rs-to-expr P (rs-top-theta tw)))))
-                    (R (if (rs-zero? R0) 0 R0)))
-               (if rs-log?
-                   (rs-note 'risch-log-part "Алгоритм Риша: логарифмическая и многочленная части"
-                            (if (equal? R 0) "вычеты постоянны (метод Лазара–Риобу–Трагера), многочлен по θ интегрируется сверху вниз"
-                                "найден неконстантный вычет или нет подходящего q + c·log u: остаток неэлементарен")
-                            (integrate::int-form (rs-show (rs-frac-expr tw (list a d))) x)
-                            (if (equal? R 0) (rs-show F) (list '+ (rs-show F) (integrate::int-form (rs-show R) x)))))
-               (list F R)))))))
+  (let* ((x (rs-tower-x tw)) (hm (rs-hermite tw a d)))
+    (if (not hm)
+        #f
+        (let* ((g (car hm)) (h (cadr hm)) (r (caddr hm))
+               (gx (if (null? (car g)) 0 (rs-frac-expr tw g)))
+               (P (rs-scale (car r) (rs-inv (car (cadr r))))))               ; для log знаменатель r — 1
+          (if rs-log?
+              (rs-note 'risch-hermite "Алгоритм Риша: редукция Эрмита"
+                       (rs-hermite-comment tw d g h r)
+                       (rs-th-subst tw (rs-frac-expr tw (list a d)))
+                       (rs-th-subst tw (simplify (list '+ gx (rs-frac-expr tw h) (rs-to-expr P (rs-top-theta tw)))))))
+          (let* ((hres (if (null? (car h)) (list 0 0) (rs-int-log-part tw (car h) (cadr h))))
+                 (pres (and hres (rs-int-poly tw P))))
+            (cond ((not hres) #f)
+                  ((and (not pres) (equal? (cadr hres) 0)) #f)
+                  (else
+                   (let* ((F (simplify (list '+ gx (car hres) (if pres (car pres) 0))))
+                          (R0 (list '+ (cadr hres) (if pres (cadr pres) (rs-to-expr P (rs-top-theta tw)))))
+                          (R (if (rs-zero? R0) 0 R0)))
+                     (if rs-log?
+                         (rs-note 'risch-log-part "Алгоритм Риша: логарифмическая и многочленная части"
+                                  (if (equal? R 0) "вычеты постоянны (метод Лазара–Риобу–Трагера), многочлен по θ интегрируется сверху вниз"
+                                      "найден неконстантный вычет или нет подходящего q + c·log u: остаток неэлементарен")
+                                  (integrate::int-form (rs-show (rs-frac-expr tw (list a d))) x)
+                                  (if (equal? R 0) (rs-show F) (list '+ (rs-show F) (integrate::int-form (rs-show R) x)))))
+                     (list F R)))))))))
 
 ; ---------- exp-уровень (θ = exp η, Dθ = Dη·θ): Лорановы многочлены K[θ, 1/θ] ----------
 ; f = a/d: d = dₙ·θᵏ. Эрмит по нормальной части → g, h, r = P/θᵐ (Лоранов многочлен). ЛРТ для h: у унитарного S полиномиальная
@@ -481,34 +492,37 @@
           (else (list F (list '+ Rn U))))))
 
 (define (rs-int-exp-frac tw a d)
-  (let* ((x (rs-tower-x tw)) (th (rs-top-theta tw)) (hm (rs-hermite tw a d)) (g (car hm)) (h (cadr hm)) (r (caddr hm))
-         (gx (if (null? (car g)) 0 (rs-frac-expr tw g)))
-         (m (rde-ord (cadr r))))
-    (if (not (= m (rs-deg (cadr r))))
-        (rs-unknown "exp-уровень: знаменатель остатка Эрмита не степень θ" (cadr r))
-        (let* ((rn (rs-scale (car r) (rs-inv (car (cadr r))))))
-          (if rs-log?
-              (rs-note 'risch-hermite "Алгоритм Риша: редукция Эрмита"
-                       (rs-hermite-comment tw d g h r)
-                       (rs-th-subst tw (rs-frac-expr tw (list a d)))
-                       (rs-th-subst tw (simplify (list '+ gx (rs-frac-expr tw h)
-                                                       (rs-laurent-expr (rs-laurent-of rn m) th))))))
-          (let* ((hres (if (null? (car h)) (list 0 0 0) (rs-int-exp-log tw (car h) (cadr h))))
-                 (L (and hres (append (rs-laurent-of rn m) (if (rs-zero? (caddr hres)) '() (list (list 0 (caddr hres))))))))
-            (let ((pres (and hres (rs-int-laurent tw L))))
-            (cond ((not hres) #f)
-                  ((and (not pres) (equal? (cadr hres) 0)) #f)
-                  (else
-                   (let* ((F (simplify (list '+ gx (car hres) (if pres (car pres) 0))))
-                          (R0 (list '+ (cadr hres) (if pres (cadr pres) (rs-laurent-expr L th))))
-                          (R (if (rs-zero? R0) 0 R0)))
-                     (if rs-log?
-                         (rs-note 'risch-exp-part "Алгоритм Риша: экспоненциальная часть"
-                                  (if (equal? R 0) "вычеты постоянны, для каждого aᵢθⁱ решено уравнение Риша, a₀ проинтегрировано уровнем ниже"
-                                      "неконстантный вычет или уравнение Риша без решения: остаток неэлементарен")
-                                  (integrate::int-form (rs-show (rs-frac-expr tw (list a d))) x)
-                                  (if (equal? R 0) (rs-show F) (list '+ (rs-show F) (integrate::int-form (rs-show R) x)))))
-                     (list F R))))))))))
+  (let* ((x (rs-tower-x tw)) (th (rs-top-theta tw)) (hm (rs-hermite tw a d)))
+    (if (not hm)
+        #f
+        (let* ((g (car hm)) (h (cadr hm)) (r (caddr hm))
+               (gx (if (null? (car g)) 0 (rs-frac-expr tw g)))
+               (m (rde-ord (cadr r))))
+          (if (not (= m (rs-deg (cadr r))))
+              (rs-unknown "exp-уровень: знаменатель остатка Эрмита не степень θ" (cadr r))
+              (let* ((rn (rs-scale (car r) (rs-inv (car (cadr r))))))
+                (if rs-log?
+                    (rs-note 'risch-hermite "Алгоритм Риша: редукция Эрмита"
+                             (rs-hermite-comment tw d g h r)
+                             (rs-th-subst tw (rs-frac-expr tw (list a d)))
+                             (rs-th-subst tw (simplify (list '+ gx (rs-frac-expr tw h)
+                                                             (rs-laurent-expr (rs-laurent-of rn m) th))))))
+                (let* ((hres (if (null? (car h)) (list 0 0 0) (rs-int-exp-log tw (car h) (cadr h))))
+                       (L (and hres (append (rs-laurent-of rn m) (if (rs-zero? (caddr hres)) '() (list (list 0 (caddr hres))))))))
+                  (let ((pres (and hres (rs-int-laurent tw L))))
+                    (cond ((not hres) #f)
+                          ((and (not pres) (equal? (cadr hres) 0)) #f)
+                          (else
+                           (let* ((F (simplify (list '+ gx (car hres) (if pres (car pres) 0))))
+                                  (R0 (list '+ (cadr hres) (if pres (cadr pres) (rs-laurent-expr L th))))
+                                  (R (if (rs-zero? R0) 0 R0)))
+                             (if rs-log?
+                                 (rs-note 'risch-exp-part "Алгоритм Риша: экспоненциальная часть"
+                                          (if (equal? R 0) "вычеты постоянны, для каждого aᵢθⁱ решено уравнение Риша, a₀ проинтегрировано уровнем ниже"
+                                              "неконстантный вычет или уравнение Риша без решения: остаток неэлементарен")
+                                          (integrate::int-form (rs-show (rs-frac-expr tw (list a d))) x)
+                                          (if (equal? R 0) (rs-show F) (list '+ (rs-show F) (integrate::int-form (rs-show R) x)))))
+                             (list F R))))))))))))
 
 (define (rs-int-exp tw f)
   (let* ((th (rs-top-theta tw)) (tg (together f))
@@ -674,6 +688,7 @@
                                F e))
                   F))))
         ((equal? (simplify F) 0)
+         (set! rs-ne-proved e)
          (rs-ne-add! e x)
          (if rs-log?
              (rs-note 'risch-nonelementary "Алгоритм Риша: интеграл неэлементарен" rs-ne-reason
@@ -704,15 +719,19 @@
 ; нуль константы остался unknown, не выдаётся (rs-zero-unknown): «не знаю», в таблицу неэлементарных не пишется.
 (define (rs-run e x)
   (let* ((saved rs-zero-unknown)
-         (cl (begin (set! rs-zero-unknown #f) (const-clean e x)))
+         (saved-ne rs-ne-proved)
+         (cl (begin (set! rs-zero-unknown #f) (set! rs-ne-proved #f) (const-clean e x)))
          (e1 (car cl)))
     (if (cadr cl) (set! rs-zero-unknown #t))
     (let ((r (cond ((equal? e1 0) 0)
                    ((and (not (equal? e1 e)) (not (rs-has-kernel? e1 x)))
                     (let ((v (integrate e1 x))) (and (not (contains-sym? v 'integrate)) v)))
                    (else (rs-run-core e1 x)))))
-      (let ((unk rs-zero-unknown))
+      (let ((unk rs-zero-unknown) (ne rs-ne-proved))
         (set! rs-zero-unknown saved)
+        (set! rs-ne-proved saved-ne)
+        ; доказано F = 0 для e1 — это же верно и для исходной формы e (const-clean убирает только скрытые нули)
+        (if (and (not r) ne) (rs-ne-add! e x))
         (and r (not unk) r)))))
 
 (define (rs-run-core e x)
@@ -737,9 +756,11 @@
              (if (not r)
                  (begin
                    (if (rs-ne-known? (simplify e) x) (rs-note-refusal e x))
-                   (attempt-fail (if (rs-ne-known? (simplify e) x)
-                                     "доказано: интеграл неэлементарен"
-                                     "Риш не решил: не знаю"))))
+                   (attempt-fail (cond ((rs-ne-known? (simplify e) x)
+                                        "доказано: интеграл неэлементарен")
+                                       (rs-ne-reason-last
+                                        (string-append "Риш не решил: " (to-string rs-ne-reason-last)))
+                                       (else "Риш не решил: не знаю")))))
              r)))))
 
 (int-add-strategy int-risch)
