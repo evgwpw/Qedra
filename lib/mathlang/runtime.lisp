@@ -821,6 +821,8 @@
   (cond ((not (and (>= (length vals) 2) (<= (length vals) 3)))
          (error "diff: ожидается diff(выражение, переменная[, порядок])"))
         ((not (symbol? (cadr vals))) (error "diff: переменная дифференцирования — имя"))
+        ((and (= (length vals) 3) (symbol? (caddr vals)))
+         (diff-n (car vals) (cadr vals) (caddr vals)))
         ((and (= (length vals) 3) (not (and (integer? (caddr vals)) (>= (caddr vals) 0))))
          (error "diff: порядок — неотрицательное целое"))
         (else (m-diff-n (car vals) (cadr vals) (if (= (length vals) 3) (caddr vals) 1)))))

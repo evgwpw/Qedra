@@ -266,6 +266,9 @@ groebner-check groebner-lex ideal-certificate normal-form-with-quotients zero-di
 [trigsimp — финальная тригонометрическая нормализация (шаг N1); internal] внутренний механизм движка; пользователю служит уже доступное имя языка
 trigsimp-half-angle trigsimp-size
 
+[diffn — n-я производная при символьном n (DIFF.N); internal] во входном языке служит diff(e, x, n); сертификат — отдельная Lisp-функция
+diff-n diff-n-check
+
 [integrate, series, limit — анализ; internal] внутренний механизм движка; пользователю служит уже доступное имя языка
 alg-hermite-reduce int-add-strategy int-check int-check-how int-check-rubi int-check-rubi-how int-guard
 int-num int-piecewise-check int-rule integral-basis integral-basis-check integral-basis-check-general lim-add
