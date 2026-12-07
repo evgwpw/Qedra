@@ -2109,7 +2109,12 @@
          (let ((dv (try (diff x y) (lambda (err) 0))))
            (if (or (not dv) (equal? (simplify dv) 0))
                #f
-               (let ((q (try (simplify (list '/ u dv)) (lambda (err) #f))))
+               ; Simplify исходника для выражения с делением — Together[Simplify[Together[…]]] (как в K2/R175):
+               ; одним `simplify` общий множитель дроби не сокращается (INT.53: u/D[y,x] = -1/(2c) для
+               ; y = 1-2/(1+cx), u = y/(1-c²x²) оставалось дробью, и правило 8.8 #25 не срабатывало).
+               (let* ((e (list '/ u dv))
+                      (q1 (try (simplify e) (lambda (err) #f)))
+                      (q (if (and q1 (rubi-freeq q1 x)) q1 (try (rubi-together-simplify e) (lambda (err) #f)))))
                  (if (and q (rubi-freeq q x)) q #f)))))
         (else #f)))
 
