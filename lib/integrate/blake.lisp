@@ -33,32 +33,38 @@
 (define (bk-rat? v) (or (integer? v) (equal? (type-of v) 'rational)))
 
 ; ---------- многочлены как списки коэффициентов по возрастанию степеней (рациональные числа) ----------
+; BLAKE.2: коэффициенты — числа или рациональные функции параметров (символы, не равные x); bk-n приводит к общему знаменателю,
+; bk-zero? — точная проверка нуля (для чисел — обычная)
+(define (bk-n v) (if (number? v) v (together v)))
+(define (bk-zero? v) (if (number? v) (= v 0) (equal? (together v) 0)))
 (define (bk-trim a)
   (let loop ((r (reverse a)))
     (cond ((null? r) '())
-          ((= (car r) 0) (loop (cdr r)))
+          ((bk-zero? (car r)) (loop (cdr r)))
           (else (reverse r)))))
 (define (bk-deg a) (- (length (bk-trim a)) 1))
 (define (bk-padd a b)
   (cond ((null? a) b) ((null? b) a)
-        (else (cons (+ (car a) (car b)) (bk-padd (cdr a) (cdr b))))))
-(define (bk-pscale c a) (map (lambda (v) (* c v)) a))
+        (else (cons (bk-n (+ (car a) (car b))) (bk-padd (cdr a) (cdr b))))))
+(define (bk-pscale c a) (map (lambda (v) (bk-n (* c v))) a))
 (define (bk-pmul a b)
   (if (null? a) '()
       (bk-padd (bk-pscale (car a) b) (cons 0 (bk-pmul (cdr a) b)))))
-(define (bk-peval a v) (foldl (lambda (acc c) (+ (* acc v) c)) 0 (reverse a)))
+(define (bk-peval a v) (bk-n (foldl (lambda (acc c) (+ (* acc v) c)) 0 (reverse a))))
 (define (bk-pder a)
   (if (or (null? a) (null? (cdr a))) '()
       (let loop ((l (cdr a)) (i 1) (acc '()))
-        (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (cons (* i (car l)) acc))))))
+        (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (cons (bk-n (* i (car l))) acc))))))
 (define (bk-lc a) (let ((t (bk-trim a))) (if (null? t) 0 (car (reverse t)))))
 (define (bk-poly-expr cs x) (coefficients->poly cs x))
 (define (bk-coefs e x) (coefficients (expand e) x))
 
 ; ---------- разбор: f = R(x)·r(x)^(j/m) ----------
+; BLAKE.2: символы кроме x — параметры (коэффициенты из ℚ(параметры)); pi, %i и подобные константы — тоже символы: они
+; отсекаются отказом ступени (int-check/численная проверка), а не воротами
 (define (bk-ratl? e x)
   (cond ((number? e) #t)
-        ((symbol? e) (equal? e x))
+        ((symbol? e) #t)
         ((and (op-expr? e) (member? (car e) '(+ *))) (every? (lambda (u) (bk-ratl? u x)) (cdr e)))
         ((and (op-expr? e) (equal? (car e) '^) (integer? (nth e 2))) (bk-ratl? (nth e 1) x))
         (else #f)))
@@ -72,7 +78,7 @@
                (let ((p (bk-flatten (car l) x)))
                  (and p (loop (cdr l) (append rat (car p)) (append rad (cdr p))))))))
         ((and (op-expr? e) (equal? (car e) '^) (bk-rat? (nth e 2)) (not (integer? (nth e 2))))
-         (and (bk-polyq? (nth e 1) x) (cons '() (list (cons (nth e 1) (nth e 2))))))
+         (and (bk-polyq? (nth e 1) x) (contains-sym? (nth e 1) x) (cons '() (list (cons (nth e 1) (nth e 2))))))
         ((bk-ratl? e x) (cons (list e) '()))
         (else #f)))
 
@@ -96,7 +102,7 @@
                  (bk-fail! 'several-radicals)
                  (let* ((q (apply + (map cdr (cdr p))))
                         (cs (bk-coefs bexp x)))
-                   (cond ((not (every? bk-rat? cs)) (bk-fail! 'parameters))
+                   (cond ((not (every? (lambda (c) (bk-ratl? c x)) cs)) (bk-fail! 'parameters))
                          ((integer? q) (bk-fail! 'integer-power))
                          (else (bk-normalize (cons '* (car p)) bexp q x))))))))))
 
@@ -133,14 +139,16 @@
                (dd (bk-trim (bk-padd xr1 (bk-pscale (* -2 k) rc)))))
           (if (null? dd) '()
               (let* ((fl (factor-list (bk-poly-expr dd 'x)))
-                     (fs (map (lambda (fk) (cons (let ((cc (bk-coefs (car fk) 'x))) (bk-pscale (/ 1 (bk-lc cc)) cc)) (cadr fk))) (cdr fl)))
+                     ; множители над ℚ(параметры): чисто параметрические (степень 0 по x) — константы, в делители не входят
+                     (fs (map (lambda (fk) (cons (let ((cc (bk-coefs (car fk) 'x))) (bk-pscale (/ 1 (bk-lc cc)) cc)) (cadr fk)))
+                              (filter (lambda (fk) (> (bk-deg (bk-coefs (car fk) 'x)) 0)) (cdr fl))))
                      (a2 (bk-lc rc))
                      (res '()))
                 (for-each (lambda (cur)
                             (let* ((s2 (bk-pmul cur cur))
                                    (tt (bk-trim (bk-padd rc (bk-pscale (- a2) s2)))))
                               (if (and (pair? tt) (= (bk-deg tt) (* 2 k))
-                                       (every? (lambda (v) (= v 0)) (reverse (cdr (reverse tt)))))
+                                       (every? bk-zero? (reverse (cdr (reverse tt)))))
                                   (set! res (cons (list cur a2 (car (reverse tt))) res)))))
                           (bk-divisors fs h))
                 res))))))
@@ -166,34 +174,82 @@
   (let* ((t (together e)))
     (cons (bk-coefs (numer t) x) (bk-coefs (denom t) x))))
 
-; u = (un . ud), g = (gn . gd) — пары списков коэффициентов; ответ (a b) — коэффициенты a(u), b(u) по возрастанию, или #f
+; BLAKE.2: с параметрами сперва та же система при числовых значениях параметров (два набора, дёшево): нет решения при общих
+; значениях — нет и над ℚ(параметры); решение есть — оно показывает, какие из 2(ρ+1) неизвестных ненулевые, и символьная система
+; (nullspace над выражениями растёт быстро) решается только по этим столбцам. Ложного ответа это не даёт: итог проверяет int-check.
+(define (bk-spec-cs cs rules) (map (lambda (c) (if (number? c) c (bk-n (subst rules c)))) cs))
+(define (bk-support sol)
+  (let ((v (append (car sol) (cadr sol))))
+    (filter (lambda (j) (not (bk-zero? (nth v j)))) (range (length v)))))
 (define (bk-solve-rational u g)
+  (let* ((all (append (car u) (cdr u) (car g) (cdr g)))
+         (ps (int-symbols (cons '+ (filter (lambda (c) (not (number? c))) all)) 'x)))
+    (if (null? ps)
+        (bk-solve-core u g #f #f)
+        (let* ((spec (lambda (vs)
+                       (let ((rules (map2 list ps (take (append vs vs vs) (length ps)))))
+                         (bk-solve-core (cons (bk-spec-cs (car u) rules) (bk-spec-cs (cdr u) rules))
+                                        (cons (bk-spec-cs (car g) rules) (bk-spec-cs (cdr g) rules))
+                                        #f 'pick))))
+               (s1 (spec (car bk-par-sets))))
+          (and s1
+               (let* ((s2 (spec (cadr bk-par-sets)))
+                      (cols (sort (if s2 (bk-union (bk-support s1) (bk-support s2)) (bk-support s1)) <)))
+                 ; точки x для символьных строк — те, что дали независимые строки при числах (ранг n − 1: ядро одномерно)
+                 (let* ((rr (map (lambda (pr) (map (lambda (j) (nth (cdr pr) j)) cols)) (caddr s1)))
+                        (sel (map (lambda (i) (car (nth (caddr s1) i))) (bk-pick-rows rr (length cols)))))
+                   (bk-solve-core u g cols sel))))))))
+
+; независимые строки среди rows (в порядке поступления): список индексов
+(define (bk-pick-rows rows nc)
+  (let loop ((l rows) (i 0) (cur '()) (dim nc) (acc '()))
+    (if (null? l) (reverse acc)
+        (let* ((cand (cons (car l) cur)) (d (length (nullspace cand))))
+          (if (< d dim)
+              (loop (cdr l) (+ i 1) cand d (cons i acc))
+              (loop (cdr l) (+ i 1) cur dim acc))))))
+
+(define (bk-union a b) (append a (filter (lambda (v) (not (member? v a))) b)))
+
+; u = (un . ud), g = (gn . gd) — пары списков коэффициентов; ответ (a b) — коэффициенты a(u), b(u) по возрастанию, или #f;
+; cols — номера неизвестных (0..2ρ+1; a — первые ρ+1), которые могут быть ненулевыми, #f — все
+; sel — список точек x для строк (#f — подряд из bk-pts, пока не наберётся n + 4); 'pick — как #f, но третий элемент ответа —
+; точки независимых строк (для символьного прохода)
+(define (bk-solve-core u g cols0 sel)
   (let* ((eu (max (bk-deg (car u)) (bk-deg (cdr u))))
          (dg (max (bk-deg (car g)) (bk-deg (cdr g)))))
     (cond ((<= eu 0) #f)
           ((not (= (modulo dg eu) 0)) (bk-fail! 'degree-mismatch))
           (else
-           (let* ((rho (quotient dg eu)) (nun (* 2 (+ rho 1))))
-             (let loop ((pts bk-pts) (rows '()) (us '()))
+           (let* ((rho (quotient dg eu)) (nun (* 2 (+ rho 1)))
+                  (cols (if cols0 cols0 (range nun))) (nc (length cols)))
+             (let loop ((pts (if (pair? sel) sel bk-pts)) (rows '()) (us '()) (xs '()))
                (cond
-                 ((and (>= (length rows) (+ nun 4)) (>= (length us) (+ rho 4)))
-                  (let ((ns (nullspace rows)))
+                 ((if (pair? sel) (and (null? pts) (pair? rows))
+                      (and (>= (length rows) (+ nc 4)) (>= (length us) (+ rho 4))))
+                  (let ((ns (nullspace (reverse rows))))
                     (if (null? ns) (bk-fail! 'no-rational)
-                        (let* ((v (car ns))
-                               (a (take v (+ rho 1))) (b (drop v (+ rho 1))))
-                          (list a b)))))
+                        (let* ((v0 (car ns))
+                               (v (map (lambda (j) (let ((p (bk-index-of j cols))) (if p (nth v0 p) 0))) (range nun)))
+                               (a (map bk-n (take v (+ rho 1)))) (b (map bk-n (drop v (+ rho 1))))
+                               (pr (if (equal? sel 'pick) (map2 cons (reverse xs) (reverse rows)) '())))
+                          (list a b pr)))))
                  ((null? pts) (bk-fail! 'few-points))
                  (else
                   (let* ((xv (car pts))
                          (ud (bk-peval (cdr u) xv)) (gd (bk-peval (cdr g) xv)))
-                    (if (or (= ud 0) (= gd 0))
-                        (loop (cdr pts) rows us)
-                        (let* ((uv (/ (bk-peval (car u) xv) ud))
-                               (gv (/ (bk-peval (car g) xv) gd))
+                    (if (or (bk-zero? ud) (bk-zero? gd))
+                        (loop (cdr pts) rows us xs)
+                        (let* ((uv (bk-n (/ (bk-peval (car u) xv) ud)))
+                               (gv (bk-n (/ (bk-peval (car g) xv) gd)))
                                (pw (let pl ((i 0) (cur 1) (acc '()))
-                                     (if (> i rho) (reverse acc) (pl (+ i 1) (* cur uv) (cons cur acc)))))
-                               (row (append pw (map (lambda (v) (* -1 gv v)) pw))))
-                          (loop (cdr pts) (cons row rows) (if (member? uv us) us (cons uv us))))))))))))))
+                                     (if (> i rho) (reverse acc) (pl (+ i 1) (bk-n (* cur uv)) (cons cur acc)))))
+                               (row (map (lambda (j) (if (<= j rho) (nth pw j) (bk-n (* -1 gv (nth pw (- j rho 1)))))) cols)))
+                          (loop (cdr pts) (cons row rows) (if (member? uv us) us (cons uv us)) (cons xv xs)))))))))))))
+
+(define (bk-index-of v l)
+  (let loop ((l l) (i 0))
+    (cond ((null? l) #f) ((equal? (car l) v) i) (else (loop (cdr l) (+ i 1))))))
 
 ; ---------- обратная подстановка ----------
 ; (^ B q) с B = rad(u) (u-форма) → r^q·x^(−E·q) при E·q целом; u → u(x)
@@ -212,12 +268,35 @@
 ; численная проверка самой F (центральная разность, int-F-point-verdict) в 8 точках обеих полуосей: ни одной «bad/gross», ≥ 5 «ok»
 ; (точки, где f не вещественна, дают skip)
 (define bk-check-pts '(3/10 71/100 137/100 5/2 -3/10 -71/100 -7/5 -5/2))
+; параметры (BLAKE.2): два набора значений (различные простые доли — вырождения a = b, d = 0 не попадают); «bad/gross» ни в одном,
+; ≥ 5 «ok» в сумме
+(define bk-par-sets '((2 3 5 7 11 13 17 19) (7/3 5/2 11/4 13/5 17/6 19/7 23/8 29/9)))
 (define (bk-numeric-ok? F f x)
   (let* ((ps (int-symbols (list '+ F f) x))
-         (vals (map2 list ps (map (lambda (p) 1) ps)))
-         (rs (map (lambda (p) (try (int-F-point-verdict F f x p vals) (lambda (e) 'skip))) bk-check-pts)))
+         (sets (if (null? ps) '(()) (map (lambda (vs) (map2 list ps (take (append vs vs vs) (length ps)))) bk-par-sets)))
+         (rs (append-map (lambda (vals)
+                           (map (lambda (p) (try (int-F-point-verdict F f x p vals) (lambda (e) 'skip))) bk-check-pts))
+                         sets)))
     (and (null? (filter (lambda (r) (or (equal? r 'bad) (equal? r 'gross))) rs))
          (>= (length (filter (lambda (r) (equal? r 'ok)) rs)) 5))))
+
+; BLAKE.2: ответ с параметрами верен при общих значениях: параметрические знаменатели (основания отрицательных степеней без x)
+; не должны обращаться в 0 — условия записываются, как у остальных параметрических ответов
+(define (bk-param-denoms e x)
+  (cond ((not (pair? e)) '())
+        ((and (equal? (car e) '^) (= (length e) 3) (number? (nth e 2)) (< (nth e 2) 0)
+              (pair? (nth e 1)) (not (contains-sym? (nth e 1) x)))
+         (cons (nth e 1) (bk-param-denoms (nth e 1) x)))
+        (else (append-map (lambda (v) (bk-param-denoms v x)) (cdr e)))))
+(define (bk-note-conds! F x)
+  (let loop ((l (bk-param-denoms F x)) (seen '()))
+    (if (pair? l)
+        (let ((b (simplify (car l))))
+          (if (member? b seen)
+              (loop (cdr l) seen)
+              (begin
+                (record-condition (list '/= b 0) "метод Блейка: ответ верен при общих значениях параметров (знаменатель не обращается в 0)")
+                (loop (cdr l) (cons b seen))))))))
 
 (define bk-trace #f)
 (define bk-t0 0)
@@ -244,7 +323,7 @@
                          (F (try (simplify F0) (lambda (e) F0))))
                     (bk-log 'back F)
                     (set! bk-info info)
-                    (cond ((int-check F f x) F)
+                    (cond ((int-check F f x) (bk-note-conds! F x) F)
                           ; m = 2, E/2 нечётно: ответ x > 0 неверен при x < 0 (√(xᴱ q) = |x|^(E/2)·√q, F′ = −f при x < 0);
                           ; F̃ = (x/|x|)·F̂, F̂ — с |x| вместо x в обратной подстановке: верно на обеих полуосях
                           ((and (= m 2) (even? ee) (odd? (quotient ee 2)))
@@ -253,7 +332,7 @@
                                   (G (try (simplify G0) (lambda (e) G0))))
                              (bk-log 'signed G)
                              ; формальная производная от abs — sign (int-check не судит), поэтому численная проверка самого F
-                             (if (bk-numeric-ok? G f x) G (bk-fail! 'check-fails))))
+                             (if (bk-numeric-ok? G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))
                           (else (bk-fail! 'check-fails))))))))))
 
 (define (int-blake-recurse integrand us)

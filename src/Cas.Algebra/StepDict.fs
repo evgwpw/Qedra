@@ -999,7 +999,15 @@ let private table : (string * Entry) list =
                             "; стационарная часть v(", "; stationary part v("
                             "суперпозиция задач с одной неоднородной стороной; ", "superposition of problems with one inhomogeneous side; "
                             "X″ + λX = 0 с однородными условиями, Y″ − λY = 0 — через sinh",
-                            "X″ + λX = 0 with homogeneous conditions, Y″ − λY = 0 — through sinh" ]
+                            "X″ + λX = 0 with homogeneous conditions, Y″ − λY = 0 — through sinh"
+                            "X″ + λX = 0 с однородными условиями, Y″ − μ²Y = 0 — через ch/sh",
+                            "X″ + λX = 0 with homogeneous conditions, Y″ − μ²Y = 0 — through ch/sh"
+                            "; Нейман: условие разрешимости — суммарный поток равен нулю, среднее данных снимается многочленом, решение до константы",
+                            "; Neumann: the solvability condition is zero total flux, the mean of the data is removed by a polynomial, the solution is defined up to a constant"
+                            "Δu = F: F раскладывается по X_n(", "Δu = F: F is expanded in X_n("
+                            ") с однородными условиями, Y_n″ − μ²Y_n = F_n(", ") with homogeneous conditions, Y_n″ − μ²Y_n = F_n("
+                            ") — частное решение методом вариации и добавка с sh; данные на сторонах — суперпозиция гармонических частей",
+                            ") — a particular solution by variation of parameters plus an sh term; the data on the sides is a superposition of harmonic parts" ]
       "pde-fourier-coeffs", e (t "Коэффициенты Фурье" "Fourier coefficients")
                                 [ "c_n = (∫ φ(x)·φ_n(x) dx)/‖φ_n‖² — разложение начальных данных по собственным функциям",
                                   "c_n = (∫ φ(x)·φ_n(x) dx)/‖φ_n‖² — expansion of the initial data in the eigenfunctions" ]
@@ -1045,7 +1053,19 @@ let private table : (string * Entry) list =
                              "Тепло в круге: u = R(r)T(t), R″ + R′/r + λR = 0 с R(R₀) = 0 и ограниченностью: R = J₀(jₙ r/R₀), jₙ — нули J₀; T = e^{−k jₙ² t/R₀²}; коэффициенты — проекции начальных данных с весом r",
                              "Heat in a disc: u = R(r)T(t), R″ + R′/r + λR = 0 with R(R₀) = 0 and boundedness: R = J₀(jₙ r/R₀), jₙ the zeros of J₀; T = e^{−k jₙ² t/R₀²}; the coefficients are projections of the initial data with weight r"
                              "Цилиндр: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); коэффициенты — проекции данных на торцах с весом r",
-                             "Cylinder: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); the coefficients are projections of the end-face data with weight r" ]
+                             "Cylinder: u = J₀(jₙ r/R)·Z(z), Z″ = (jₙ/R)² Z, Z = sh(jₙ z/R), sh(jₙ(H − z)/R); the coefficients are projections of the end-face data with weight r"
+                             "Круг, Нейман: u_r(R, φ) = f(φ); условие разрешимости — среднее f равно нулю (суммарный поток); u = C + Σ (R/n)(r/R)ⁿ(aₙ cos nφ + bₙ sin nφ), решение до константы",
+                             "Disc, Neumann: u_r(R, φ) = f(φ); solvability condition: the mean of f is zero (total flux); u = C + Σ (R/n)(r/R)ⁿ(aₙ cos nφ + bₙ sin nφ), the solution is defined up to a constant"
+                             "Шар, Нейман: u_r(R, θ, φ) = f; условие разрешимости — среднее f по сфере равно нулю; u = C + Σ (R/l)(r/R)^l c_l Y_l (вне шара: −R/(l+1)(R/r)^{l+1}), решение до константы",
+                             "Ball, Neumann: u_r(R, θ, φ) = f; solvability condition: the mean of f over the sphere is zero; u = C + Σ (R/l)(r/R)^l c_l Y_l (outside: −R/(l+1)(R/r)^{l+1}), the solution is defined up to a constant"
+                             "Тепло в круге с теплоизолированной границей: R(r) = J₀(jₙ r/R₀) с J₀′ = −J₁, jₙ — нули J₁ (первый нуль 0 даёт постоянную — среднюю температуру); коэффициенты — проекции с весом r",
+                             "Heat in a disc with an insulated boundary: R(r) = J₀(jₙ r/R₀) with J₀′ = −J₁, jₙ the zeros of J₁ (the zero at 0 gives the constant — the mean temperature); the coefficients are projections with weight r"
+                             "Тепло в круге с зависимостью от φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)e^{−k j² t/R²}, j_{m,n} — нули J_m; коэффициенты — проекции начальных данных с весом r, для g = r^m замкнуто: 2R^m/(j J_{m+1}(j))",
+                             "Heat in a disc depending on φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)e^{−k j² t/R²}, j_{m,n} the zeros of J_m; the coefficients are projections of the initial data with weight r, for g = r^m closed: 2R^m/(j J_{m+1}(j))"
+                             "Цилиндр с зависимостью от φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)·Z(z), Z = sh(j(H − z)/R), sh(j z/R); коэффициенты — проекции данных на торцах с весом r",
+                             "Cylinder depending on φ: u = J_m(j_{m,n} r/R)(cos mφ, sin mφ)·Z(z), Z = sh(j(H − z)/R), sh(j z/R); the coefficients are projections of the end-face data with weight r"
+                             "Тепло в шаре, сферически симметрично: v = r u удовлетворяет теплу на отрезке, v(0) = v(R) = 0; u = (1/r) Σ bₙ sin(nπr/R) e^{−k n²π² t/R²}, bₙ = (2/R)∫ r f sin(nπr/R) dr (j₀(x) = sin x/x)",
+                             "Heat in a ball, spherically symmetric: v = r u satisfies the heat equation on a segment, v(0) = v(R) = 0; u = (1/r) Σ bₙ sin(nπr/R) e^{−k n²π² t/R²}, bₙ = (2/R)∫ r f sin(nπr/R) dr (j₀(x) = sin x/x)" ]
 
       // --- PDE.5: функции Грина ---
       "pde-green", e (t "Функция Грина" "Green's function")
@@ -1064,7 +1084,9 @@ let private table : (string * Entry) list =
                        "суперпозиция точечных источников: Δu = −Σ qᵢδ(x − xᵢ) даёт u = Σ qᵢ·G(|x − xᵢ|), G — фундаментальное решение −ΔG = δ",
                        "superposition of point sources: Δu = −Σ qᵢδ(x − xᵢ) gives u = Σ qᵢ·G(|x − xᵢ|), G is the fundamental solution −ΔG = δ"
                        "тепло на полупрямой: G = K(x − ξ) ∓ K(x + ξ) (нечётное/чётное продолжение), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ",
-                       "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ" ]
+                       "heat on the half-line: G = K(x − ξ) ∓ K(x + ξ) (odd/even extension), u = ∫₀^∞ G(x, ξ, t) f(ξ) dξ"
+                       "; краевое данное g(t): интеграл Дюамеля ∫₀^t g(τ)·x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))} dτ (особенность при τ → t подавлена экспонентой)",
+                       "; boundary datum g(t): Duhamel integral ∫₀^t g(τ)·x/(2√(πk)(t − τ)^{3/2})·e^{−x²/(4k(t − τ))} dτ (the singularity at τ → t is damped by the exponential)" ]
 
       // --- PDE.7: автомодельные решения, комплексная амплитуда, бигармоническое ---
       "pde-similarity", e (t "Автомодельное решение" "Similarity solution")
@@ -1126,6 +1148,13 @@ let private table : (string * Entry) list =
       "queue-mmck", e (t "Очередь M/M/c/K (конечная ёмкость)" "M/M/c/K queue (finite capacity)") []
       "queue-mminf", e (t "Очередь M/M/∞" "M/M/∞ queue") []
       "queue-servers", e (t "Подбор числа серверов" "Server sizing") []
+      // --- PROB.2.3: функции независимых случайных величин ---
+      "dist-sum", e (t "Распределение суммы независимых величин" "Distribution of a sum of independent variables") []
+      "dist-product", e (t "Распределение произведения независимых величин" "Distribution of a product") []
+      "dist-quotient", e (t "Распределение частного независимых величин" "Distribution of a quotient") []
+      "dist-max", e (t "Распределение максимума независимых величин" "Distribution of a maximum") []
+      "dist-min", e (t "Распределение минимума независимых величин" "Distribution of a minimum") []
+      "dist-transform", e (t "Распределение преобразования g(X)" "Distribution of a transform g(X)") []
     ]
 
 let private byRule : Collections.Generic.Dictionary<string, Entry> =

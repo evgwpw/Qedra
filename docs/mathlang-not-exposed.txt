@@ -146,7 +146,8 @@ dist-variance sample-correlation sample-covariance sample-median
 
 [stats — математическая статистика (шаг PROB.b); internal] роль выполняет доступное имя (pdf, cdf, mean, variance, …): распределение — первый аргумент; шаг статистических процедур (quantile, mle, f_test)
 dist-cdf-cert dist-cdf-num dist-quantile-bounds dist-quantile-num dist-sf-num f-test-variances mle-score
-quantile-dist
+quantile-dist mcnemar-exact-p mcnemar-test mcnemar-check confint-paired-diff confint-paired-diff-check
+sample-size-paired sample-size-paired-check p-adjust p-adjust-check
 
 [markov — марковские цепи (шаг PROB.2.1); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)
 markov-absorption markov-absorption-check markov-absorbing-states markov-chain markov-chain-check markov-chain?
@@ -159,6 +160,10 @@ birth-death-stationary birth-death-stationary-check birth-death-prob
 
 [queue — очереди M/M (шаг PROB.2.2); missing] M/M/1, Эрланг C, M/M/c/K, M/M/∞, подбор серверов
 queue-mm1 queue-mm1-check queue-mmc queue-mmc-check queue-mmck queue-mmck-check queue-mminf queue-mminf-check queue-servers queue-servers-check
+
+[prob-func — функции случайных величин (шаг PROB.2.3); missing] распределения суммы, произведения, частного, max/min, g(X); имена и сигнатуры — в guide(topic=prob-func)
+triangular-dist cauchy-dist dist-sum dist-sum-check dist-product dist-product-check dist-quotient dist-quotient-check
+dist-max dist-max-check dist-min dist-min-check dist-transform dist-transform-check
 
 
 [diffgeom — дифференциальная геометрия кривых и поверхностей (шаг DG); missing] нужна пользователю, во входном языке нет (имя и сигнатура — в research/mathlang/AUDIT.md)

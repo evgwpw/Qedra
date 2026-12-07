@@ -22,6 +22,17 @@ web/app/dist/
 
 ## LEAN.L2: локальный проект mathlib (6,9 ГБ) и олеаны — не коммитятся
 qedra-lean/
+.pilot/
+.class/
+
+## LEAN.KERNEL: сборка ядра проверки — только исходники .lean
+lean/kernel/**/*.olean
+lean/kernel/**/*.ilean
+lean/kernel/**/*.c
+
+## L4: пакеты теорем собираются генератором перед прогоном
+lean/batch/
+lean/batch-narrow/
 
 ## RUBI.GEN.1: исходники Rubi (.m) скачивает tools/rubi/fetch-source.mjs (коммит — в tools/rubi/SOURCE.txt)
 vendor/rubi/

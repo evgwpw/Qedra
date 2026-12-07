@@ -34,8 +34,8 @@ let ``GD.1: guide без темы — ядро и список тем`` () =
         Assert.Contains(t, Guide.topics)
     for t in Guide.allTopics do
         Assert.Contains(t, r.Result.Value)
-        // каждая тема (и таблица synonyms) названа в ядре отдельной строкой списка
-        Assert.Contains("* `" + t + "`", Guide.core)
+        // GD.3: каждая тема (и synonyms, topics) названа в ядре по имени в разделе списка
+        Assert.Contains("`" + t + "`", Guide.core)
     // инструменты из таблицы упомянуты в ядре
     for t in McpHost.tools do
         Assert.Contains("`" + t.Name + "`", Guide.core)
@@ -71,6 +71,50 @@ let ``GD.1: размеры — ядро не больше 14000 байт, кар
     for t in Guide.topics do
         Assert.True(bytes (cardOf t) <= 6000, sprintf "%s.md: %d байт" t (bytes (cardOf t)))
         Assert.True((cardOf t).[0] <> char 0xFEFF, t + ": BOM")
+
+// --- Шаг GD.3: ядро не растёт с числом модулей — в ядре имена тем, в указателе (guide topic=topics) строка на тему ---
+
+// Раздел «Topics» ядра: строки списка «* Раздел: `имя`, `имя`.» → имена
+let private coreTopicNames : string list =
+    let lines = Guide.core.Replace("\r", "").Split('\n')
+    let start = lines |> Array.findIndex (fun l -> l.StartsWith "## Topics")
+    [ for l in lines |> Array.skip (start + 1) |> Array.takeWhile (fun l -> not (l.StartsWith "## ")) do
+        if l.StartsWith "* " then
+            for m in Regex.Matches(l, "`([^`]+)`") -> m.Groups.[1].Value ]
+
+// Указатель: строки «* `имя`: описание» → (имя, описание)
+let private indexRows : (string * string) list =
+    [ for l in Guide.topicIndexText.Replace("\r", "").Split('\n') do
+        let m = Regex.Match(l, @"^\* `([^`]+)`: (.+)$")
+        if m.Success then yield (m.Groups.[1].Value, m.Groups.[2].Value.Trim()) ]
+
+[<Fact>]
+let ``GD.3: каждая тема — в разделе ядра по имени и в указателе со строкой описания`` () =
+    let indexNames = indexRows |> List.map fst
+    for t in Guide.topics @ [ "synonyms" ] do
+        Assert.True(List.contains t coreTopicNames, "нет в разделе Topics ядра: " + t)
+        Assert.True(List.contains t indexNames, "нет в указателе topic-index.md: " + t)
+    for (n, d) in indexRows do
+        Assert.True(d.Length >= 10, "указатель: пустое описание у " + n)
+        Assert.True(List.contains n Guide.topics || n = "synonyms", "указатель: нет такой темы " + n)
+    Assert.Equal(indexNames.Length, (List.distinct indexNames).Length)
+    // ядро называет только существующие темы и ничего лишнего в списке тем (имена, не описания)
+    for n in coreTopicNames do Assert.Contains(n, Guide.allTopics)
+    Assert.Equal(Guide.topics.Length + 2, (List.distinct coreTopicNames).Length)
+
+[<Fact>]
+let ``GD.3: guide(topics) — указатель; размер указателя не больше 12000 байт`` () =
+    let s = McpHost.Server()
+    let r = s.Call("guide", args [ "topic", el "topics" ])
+    Assert.Equal(ToolResponse.Answer, r.Status)
+    Assert.Equal(Guide.topicIndexText, r.Result.Value)
+    Assert.Contains("* `integration`:", r.Result.Value)
+    Assert.True(Encoding.UTF8.GetByteCount Guide.topicIndexText <= 12000, sprintf "topic-index.md: %d байт" (Encoding.UTF8.GetByteCount Guide.topicIndexText))
+    // ядро без списка описаний: вывод без темы короче ядра с указателем и не содержит описаний
+    let core = (s.Call("guide", args [])).Result.Value
+    Assert.DoesNotContain("Gosper, Zeilberger", core)
+    // ядро не содержит ссылки на устаревший формат списка
+    Assert.Contains("topic=\"topics\"", core)
 
 // Имена из сигнатур раздела «## Functions»: все `(имя ...)` в строке маркера до первого «`: »
 let private signatureNames (card: string) : string list =

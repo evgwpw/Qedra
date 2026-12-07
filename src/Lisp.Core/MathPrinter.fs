@@ -198,8 +198,14 @@ let private unaryText (operand: string) : string =
 //   - перед унарным минусом — со скобками: 2*(-x)
 let private joinFactors (left: string) (right: string) : string =
     if right.StartsWith("(") then
+        // «число» — цифры (с «.», «/» и ведущим минусом), а не всё, что кончается цифрой:
+        // имя e1/x1 перед скобкой иначе печаталось без «*» и читалось как вызов e1(…)
         let leftIsNumberOrParen =
-            left.Length > 0 && (left.[left.Length - 1] = ')' || Char.IsDigit left.[left.Length - 1])
+            left.Length > 0
+            && (left.[left.Length - 1] = ')'
+                || (left
+                    |> Seq.mapi (fun i c -> Char.IsDigit c || c = '.' || c = '/' || (i = 0 && c = '-'))
+                    |> Seq.forall id))
         if leftIsNumberOrParen then left + right else left + "*" + right
     elif right.Length > 0 && (Char.IsLetter right.[0] || right.[0] = '%')
          && left.Length > 0 && left |> Seq.forall (fun c -> Char.IsDigit c) then left + right

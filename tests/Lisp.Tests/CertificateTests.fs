@@ -340,4 +340,4 @@ let ``LEAN.L1: certificate lean — kind lean, lean_source и status generated``
     Assert.DoesNotContain("sorry", src)
     let lean = d.GetProperty("lean")
     Assert.Equal("generated", lean.GetProperty("status").GetString())
-    Assert.Equal("leanprover/lean4:v4.34.0-rc2", lean.GetProperty("toolchain").GetString())
+    Assert.Equal("leanprover/lean4:v4.36.0", lean.GetProperty("toolchain").GetString())

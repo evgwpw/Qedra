@@ -256,7 +256,7 @@ let tools : ToolSpec list =
       { Name = "guide"; Op = "guide"
         Description =
             "Return the on-demand LLM guide (markdown). Without 'topic': the short core (input syntax, how to read the response: status / "
-            + "conditions / certificates, which tool when) and the list of topic cards (the same text is the MCP resource lisp://guide). "
+            + "conditions / certificates, which tool when) and the topic names by area (the same text is the MCP resource lisp://guide); topic \"topics\" is one line per topic. "
             + "With 'topic' (e.g. \"integration\", \"ode\", \"linear-algebra\", \"sums\"): a card with 5-15 functions with exact signatures, "
             + "runnable examples and pitfalls. A name from other systems (Maple, Maxima), from the original Rubi language (\"DSolve\", \"FactorInteger\", \"Eigenvalues\", ...) or a tool "
             + "name is accepted and returns the right card; topic \"synonyms\" is the whole table. An unknown topic returns an error with "

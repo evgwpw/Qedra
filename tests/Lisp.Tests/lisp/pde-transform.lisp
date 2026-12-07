@@ -72,10 +72,10 @@
     (assert-equal (pde-status r) 'ok)
     (assert-true (ptr-ok? (pde-field r :check)))))
 
-(deftest "PDE.4: тепло на полупрямой — непосильное честно отклоняется: g(t), нелинейное начальное, область — отрезок"
-  (let ((r (ptr-solve ptr-heat ptr-uv '(= (u 0 t) (sin t)) '(= (u x 0) 0) :domain ptr-half)))
+(deftest "PDE.4: тепло на полупрямой — непосильное честно отклоняется: поток h(t), ступенька в начальном, область — отрезок (g(t) и общее f — PDE.6b.2)"
+  (let ((r (ptr-solve ptr-heat ptr-uv '(= (u_x 0 t) (sin t)) '(= (u x 0) 0) :domain ptr-half)))
     (assert-equal (pde-status r) 'unknown))
-  (let ((r (ptr-solve ptr-heat ptr-uv '(= (u 0 t) 1) '(= (u x 0) (exp (* -1 x))) :domain ptr-half)))
+  (let ((r (ptr-solve ptr-heat ptr-uv '(= (u 0 t) 1) '(= (u x 0) (heaviside (+ x -1))) :domain ptr-half)))
     (assert-equal (pde-status r) 'unknown))
   (let ((r (ptr-solve ptr-heat ptr-uv '(= (u 0 t) 1) '(= (u x 0) 0) :domain '((x 0 1) (t 0 inf)))))
     (assert-true (not (equal? (pde-field r :method) 'transform)))))

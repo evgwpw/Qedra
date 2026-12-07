@@ -842,6 +842,16 @@
         ((equal? r #f) "остаток не равен 0: ответ не проходит проверку")
         (else "проверить ответ не удалось")))
 
+; ответ — сумма интегралов, один из которых идёт по времени до t (интеграл Дюамеля)
+(define (pde-duhamel-answer? rhs vars)
+  (let ((ss (if (and (pair? rhs) (equal? (car rhs) '+)) (cdr rhs) (list rhs))))
+    (and (not (pde-has? rhs 'sum))
+         (or (and (pair? rhs) (equal? (car rhs) '+)
+                  (any? (lambda (s) (and (pair? s) (equal? (car s) 'integrate) (= (length s) 5) (equal? (nth s 3) 0)
+                                         (or (member? (nth s 4) vars) (equal? (pde-inf-sign (nth s 4)) 1))))
+                        ss))
+             (any? (lambda (s) (and (pair? s) (equal? (car s) 'integrate) (= (length s) 5) (member? (nth s 4) vars))) ss)))))
+
 ; (вердикт остаток ((условие вердикт) …)): остаток — левая часть уравнения после подстановки ответа и упрощения
 ; (#f, если подстановка не удалась); вердикты условий — в порядке записи
 (define (pde-check-parts eq sol uv args)
@@ -870,6 +880,10 @@
               ((and (pair? rhs) (equal? (car rhs) 'piecewise))
                (let ((h (hook 'piecewise-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; интеграл Дюамеля по времени ∫₀^t … dτ (краевое данное g(t) на полупрямой), возможно плюс интеграл по ξ: green.lisp
+              ((pde-duhamel-answer? rhs vars)
+               (let ((h (hook 'duhamel-check)))
+                 (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
               ; ответ-интеграл по прямой ∫_{−∞}^{∞} … ds (ядро теплопроводности/Пуассона): transform.lisp
               ((and (pair? rhs) (equal? (car rhs) 'integrate) (= (length rhs) 5)
                     (pde-inf-sign (nth rhs 3)) (pde-inf-sign (nth rhs 4)))
@@ -888,6 +902,9 @@
               ((and (pde-has? rhs 'sum) (pde-has? rhs 'bessel-zero))
                (let ((h (hook 'bessel-series-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
+              ; ряд шара Σ bₙ sin(nπr/R)/r (радиальная неизвестная (u r t)): curv.lisp
+              ((and (pde-has? rhs 'sum) (member? (car vars) '(r rho)) (= (length vars) 2) (not (null? (hook 'radial-series-check))))
+               ((hook 'radial-series-check) eq rhs uv pc dom conds))
               ((pde-has? rhs 'sum)
                (let ((h (pde-hooks 'get 'series-check)))
                  (if (null? h) (list 'unknown #f '()) (h eq rhs uv pc dom conds))))
@@ -1049,6 +1066,8 @@
                              ((pde-partial? r6) r6)
                              ((and sep (equal? (pde-status sep) 'ok))
                               ((pde-hooks 'get 'separation-certify) sep eq uv conds dom opts))
+                             ((and sep (equal? (pde-status sep) 'inconsistent)) sep)
+                             ((and r4 (pair? r4) (equal? (car r4) 'pde-solution) (equal? (pde-status r4) 'inconsistent)) r4)
                              (else
                               (pde-solution 'unknown '() '() '() '() '() '() 'unknown 'none 'none
                                             :class cls :hint cands :requested want

@@ -51,8 +51,12 @@ let synonyms : Map<string, string> =
             | _ -> [||])
     |> Array.fold (fun m (n, t) -> if Map.containsKey n m then m else Map.add n t m) Map.empty
 
-// Темы для показа: карточки и таблица синонимов
-let allTopics : string list = topics @ [ "synonyms" ]
+// Шаг GD.3: тема-указатель «topics» — по строке на тему (docs\guide\topic-index.md); в ядре только имена тем
+let topicIndexText : string =
+    defaultArg (readResource "guide/topic-index.md") "guide/topic-index.md is not embedded"
+
+// Темы для показа: карточки, таблица синонимов и указатель
+let allTopics : string list = topics @ [ "synonyms"; "topics" ]
 
 let private topicList () = String.Join(", ", allTopics)
 
@@ -71,13 +75,14 @@ let resolve (name: string) : string option =
     let t = name.Trim().ToLowerInvariant()
     if List.contains t allTopics then Some t else Map.tryFind t synonyms
 
-// guide(topic): None или пусто — ядро + список тем; тема или синоним — карточка (synonyms — таблица); иначе Error с подсказками
+// guide(topic): None или пусто — ядро (имена тем по разделам); тема или синоним — карточка (synonyms — таблица, topics — указатель); иначе Error с подсказками
 let text (topic: string option) : Result<string, string> =
     match topic |> Option.map (fun t -> t.Trim().ToLowerInvariant()) with
-    | None | Some "" -> Ok (core.TrimEnd() + "\n\nAvailable topics (call guide with topic=NAME): " + topicList () + "\n")
+    | None | Some "" -> Ok (core.TrimEnd() + "\n\nAvailable topics: the names are listed above; call guide with topic=\"topics\" for one line per topic, then topic=NAME for a card.\n")
     | Some t ->
         match resolve t with
         | Some "synonyms" -> Ok synonymsText
+        | Some "topics" -> Ok topicIndexText
         | Some r when (card r).IsSome -> Ok (card r).Value
         | _ ->
             let sg = suggestions t

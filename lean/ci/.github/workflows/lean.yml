@@ -13,13 +13,25 @@ name: lean
         default: rubi-pilot
         required: true
       source:
-        description: "catalog — lean/catalog/*.lean из снимка; pilot — будущий LEAN.PILOT"
+        description: "catalog — lean/catalog/*.lean из снимка; pilot — корпус LEAN.PILOT (pilot_pack)"
         default: catalog
         required: true
+      pilot_pack:
+        description: "gz корпуса пилота в этом репозитории (source=pilot), см. research/lean/pilot.mjs --pack"
+        default: lean/pilot/sample-500x2.gz
+        required: false
+      run_label:
+        description: "суффикс каталога results (иначе прогоны того же снимка затирают друг друга)"
+        default: ""
+        required: false
       shards:
         description: Число осколков (по одному job на осколок)
         default: "4"
         required: true
+      norm:
+        description: "второй проход (закрыватель) для source=pilot: 1 — включить"
+        default: "0"
+        required: false
       timeout_s:
         description: Таймаут на пакет, секунды
         default: "900"
@@ -42,7 +54,7 @@ jobs:
   check:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +69,8 @@ jobs:
           if [ "${{ inputs.source }}" = "catalog" ]; then
             cp snapshot/lean/catalog/*.lean lean/catalog/
           else
-            echo "source=${{ inputs.source }} ещё не реализован (см. карточку LEAN.PILOT)"; exit 1
+            # корпус пилота уже собран снимком генератора: в репозитории лежит один gz
+            node tools/lean/unpack.mjs "${{ inputs.pilot_pack }}" lean/pilot
           fi
           echo "snapshot $(git -C snapshot rev-parse HEAD)" > snapshot.sha
 
@@ -87,18 +100,64 @@ jobs:
           du -sh .lake || true
           cat lean-toolchain
 
+      - name: Lisp для второго прохода
+        if: inputs.source == 'pilot' && inputs.norm == '1'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Сборка Lisp (Qedra)
+        if: inputs.source == 'pilot' && inputs.norm == '1'
+        run: |
+          git clone --quiet --depth 1 https://github.com/evgwpw/Qedra.git qedra-src
+          cd qedra-src
+          dotnet publish src/Lisp.Host/Lisp.Host.fsproj -c Release -r linux-x64 --self-contained true -o out -nologo -p:DebugType=None -p:DebugSymbols=false
+
       - name: Пакет и проверка осколка
         env:
           LEAN_TIMEOUT_MS: ${{ format('{0}000', inputs.timeout_s) }}
         run: |
-          mapfile -t all < <(ls lean/catalog/*.lean | sed 's#.*/##; s#\.lean$##' | sort)
+          if [ "${{ inputs.source }}" = "catalog" ]; then dir=lean/catalog; else dir=lean/pilot; export LEAN_ALLOW_PARTIAL=1; fi
+          mapfile -t all < <(ls "$dir"/*.lean | sed 's#.*/##; s#\.lean$##' | sort)
           n=${#all[@]}
           per=$(( (n + ${{ inputs.shards }} - 1) / ${{ inputs.shards }} ))
           start=$(( (${{ matrix.shard }} - 1) * per ))
           mine=( "${all[@]:start:per}" )
-          echo "осколок ${{ matrix.shard }}: ${#mine[@]} теорем из $n"
-          node tools/lean/gen-batch.mjs --narrow --out-dir lean/batch "${mine[@]}"
-          node tools/lean/check-batch.mjs lean/batch/shard-1.lean
+          echo "осколок ${{ matrix.shard }}: ${#mine[@]} пакетов из $n"
+          if [ "${#mine[@]}" -eq 0 ]; then echo "осколок пуст — это ошибка, а не успех"; exit 1; fi
+          # Отрицательные сертификаты (ne-*.lean) импортируют SpivakCalculus.* — модулей нет ни в
+          # mathlib, ни в этом репозитории, поэтому осколок, которому достался ne-файл, сначала
+          # собирает их olean-ы в проект (lake env lean не берёт файлы вне корня проекта).
+          has_ne=0
+          for id in "${mine[@]}"; do case "$id" in ne-*) has_ne=1 ;; esac; done
+          if [ "$has_ne" = "1" ]; then
+            rm -rf qedra-lean/SpivakCalculus
+            cp -r lean/ne/SpivakCalculus qedra-lean/SpivakCalculus
+            mkdir -p qedra-lean/.lake/build/lib/lean/SpivakCalculus
+            # Сбой сборки модулей не срывает замер: отрицательные теоремы просто останутся unknown,
+            # а весь осколок с ними (до 20 теорем) не потеряется.
+            if ! ( cd qedra-lean && for m in Liouville RatFuncDeriv ExpSq ExpMinusSq ExpRat ExpRatInv ExpNegQuartic ExpQuadParam; do
+                     lake env lean -o ".lake/build/lib/lean/SpivakCalculus/$m.olean" "SpivakCalculus/$m.lean" || exit 1
+                   done ); then
+              echo "предупреждение: модули SpivakCalculus не собрались — отрицательные теоремы останутся unknown"
+            fi
+          fi
+          if [ "${{ inputs.source }}" = "catalog" ]; then
+            # каталог: по теореме на файл, пакет собирается здесь
+            node tools/lean/gen-batch.mjs --narrow --out-dir lean/batch "${mine[@]}"
+            node tools/lean/check-batch.mjs lean/batch/shard-1.lean
+          else
+            # пилот: пакеты уже собраны генератором (шапка + #print axioms внутри)
+            files=(); for id in "${mine[@]}"; do files+=("$dir/$id.lean"); done
+            if [ "${{ inputs.norm }}" = "1" ]; then
+              # lean из elan: абсолютный путь, иначе дочерний процесс его не находит
+              export LEAN_BIN="$HOME/.elan/bin"
+              LISP_EXE="$PWD/qedra-src/out/Lisp" LEAN_BIN="$LEAN_BIN" node tools/lean/norm-batch.mjs "${files[@]}"
+            fi
+            node tools/lean/check-batch.mjs "${files[@]}"
+          fi
+          # пустой файл результатов — признак сбоя конвейера, а не «нечего проверять»
+          test -s research/lean/batch-results.jsonl || { echo "нет результатов проверки"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -106,6 +165,10 @@ jobs:
           name: lean-${{ matrix.shard }}
           path: |
             research/lean/batch-results.jsonl
+            lean/pilot/index.jsonl
+            lean/pilot/not-generated.jsonl
+            lean/pilot/meta.json
+            lean/pilot/norm-summary.json
             snapshot.sha
           if-no-files-found: warn
 
@@ -129,7 +192,11 @@ jobs:
           QEDRA_REF: ${{ inputs.qedra_ref }}
           SHARDS: ${{ inputs.shards }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
-        run: node tools/lean/summarize.mjs artifacts
+        run: |
+          if [ -n "${{ inputs.run_label }}" ]; then
+            export RUN_LABEL="lean-$(date -u +%Y-%m-%d)-${{ inputs.run_label }}"
+          fi
+          node tools/lean/summarize.mjs artifacts
 
       - name: Коммит результатов
         run: |
