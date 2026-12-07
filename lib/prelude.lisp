@@ -333,6 +333,8 @@
 (load (string-append lib-dir "integrate/nested.lisp"))
 ; Шаг INT.ANSATZ.8: строгая часть метода Блейка (эрмитова форма, сертификат неэлементарности) для S(x)·√q(x)
 (load (string-append lib-dir "integrate/ansatz-cert.lisp"))
+; Шаг INT.SF.2: кирпичики Ei(c·(x − ρ)) по полюсам знаменателя (Ei/Si/Ci/Shi/Chi для Σ R(x)·e^(cx+d), в том числе с параметрами)
+(load (string-append lib-dir "integrate/sf-poles.lisp"))
 ; Шаг INT.OWN.B9: определённые интегралы с параметрами через размерности + квадратура + PSLQ (эксперимент, до api)
 (load (string-append lib-dir "integrate/dimensional.lisp"))
 ; Шаг INT.FLOOR: определённые интегралы с floor/ceiling — разбиение по точкам скачков (до api: int-definite зовёт ifl-definite)

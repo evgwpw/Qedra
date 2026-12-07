@@ -119,7 +119,7 @@
         ((and (op-expr? e) (equal? (car e) '^) (integer? (nth e 2))) (an-const-ok? (nth e 1)))
         (else (an-bad! "функция от параметров"))))
 
-(define an-spec-heads '(erf erfc erfi Ei li Si Ci atan lambert_w))
+(define an-spec-heads '(erf erfc erfi Ei li Si Ci Shi Chi atan lambert_w))
 
 ; сырая производная спецфункции (в терминах exp/log/sin/cos и константы an-kp)
 (define (an-spec-d head u)
@@ -136,6 +136,9 @@
                    (list '^ (list '+ 1 (list 'lambert_w u)) -1))))
           ((equal? head 'Si) (list '* du (list 'sin u) (list '^ u -1)))
           ((equal? head 'Ci) (list '* du (list 'cos u) (list '^ u -1)))
+          ; Shi′ = sinh u/u, Chi′ = cosh u/u (INT.SF.2): через exp(±u), знаменатель u
+          ((equal? head 'Shi) (list '* du 1/2 (list '+ (list 'exp u) (list '* -1 (list 'exp (list '* -1 u)))) (list '^ u -1)))
+          ((equal? head 'Chi) (list '* du 1/2 (list '+ (list 'exp u) (list 'exp (list '* -1 u))) (list '^ u -1)))
           (else (set! an-raw-lbase (an-add-new an-raw-lbase (simplify (list '+ 1 (list '^ u 2)))))
                 (list '* du (list '^ (list '+ 1 (list '^ u 2)) -1))))))
 
@@ -1379,7 +1382,8 @@
   (let* ((dmax (if (pair? more) (car more) int-ansatz-d-max))
          (tlim (if (and (pair? more) (pair? (cdr more))) (cadr more) int-ansatz-time-limit))
          (rg (begin (set! an-stats '()) (try (an-gaussian f x) (lambda (e) #f))))
-         (r0 (or rg (try (int-ansatz-hermite f x) (lambda (e) #f))
+         (r0 (or rg (try (and (int-sf-poles-applicable? f x) (int-sf-poles f x)) (lambda (e) #f))
+                 (try (int-ansatz-hermite f x) (lambda (e) #f))
                  (try (an-run f x dmax tlim) (lambda (e) (an-bad! (string-append "ошибка: " (to-string e))) #f))))
          (lift? (and (pair? more) (pair? (cdr more)) (pair? (cddr more)) (caddr more)))
          (r (or r0 (and (or int-ansatz-lift-enabled lift?) (an-lifted f x dmax tlim)))))
@@ -1392,4 +1396,3 @@
     (if (not r)
         (set! an-stats (append an-stats (list (list 'fail (or an-fail "нет решения при d ≤ d-max"))))))
     r))
-

@@ -111,6 +111,9 @@ without-heur
 int-ansatz-ne
 int-ansatz-hermite
 int-ansatz-ne-info
+# Кирпичики Ei(c(x−ρ)) по полюсам знаменателя (INT.SF.2): вызываются из integrate/int-ansatz; функции — для тестов и замеров.
+int-sf-poles
+int-sf-poles-applicable?
 ac-trig-recip!
 ac-trig-recip
 

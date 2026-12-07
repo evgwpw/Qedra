@@ -37,7 +37,10 @@
 
 (deftest "ansatz: неэлементарные интегралы — честный отказ #f"
   (for-each (lambda (f) (assert-equal (int-ansatz f 'x 2) #f))
-            '((/ (exp x) x) (exp (* x (exp x))) (/ (sin x) x) (/ 1 (log x)) (/ (log x) (+ 1 x)))))
+            '((exp (* x (exp x))) (/ 1 (log x)) (/ (log x) (+ 1 x))))
+  ; INT.SF.2: eˣ/x и sin x/x — кирпичики Ei/Si по полюсу знаменателя (ответ проверен int-check), не отказ
+  (assert-equal (int-ansatz '(/ (exp x) x) 'x 2) '(Ei x))
+  (assert-equal (int-ansatz '(/ (sin x) x) 'x 2) '(Si x)))
 
 ; INT.ANSATZ.3: e^(x²) берёт комплексный (гауссов) анзац через erfi
 (deftest "ansatz: e^(x²) = (√π/2)·erfi x — гауссов анзац"
@@ -183,11 +186,13 @@
   (let ((s (car (filter (lambda (s) (and (pair? s) (equal? (car s) 1))) (int-ansatz-stats))))) (nth s 2)))
 
 (deftest "ansatz: тень — знаменатель (x+1)³ даёт полюс ответа ≤ 2: неизвестных меньше, ответ тот же"
+  ; INT.SF.2: int-ansatz берёт такие f кирпичиками по полюсам (sf-poles.lisp) раньше подбора; здесь проверяется сам подбор (an-run)
   (let* ((f '(* (exp x) (+ (^ x 2) (* 2 x) -1) (^ (+ x 1) -3)))
-         (F1 (az-solved f)) (nu1 (az-nu)) (sh (az-stat-has? 'shadow))
+         (az-run (lambda () (let ((F (integrate::an-run f 'x 3 3))) (assert-true F) (assert-true (int-check F f 'x)) F)))
+         (F1 (az-run)) (nu1 (az-nu)) (sh (az-stat-has? 'shadow))
          (old integrate::int-ansatz-shadow))
     (set! integrate::int-ansatz-shadow #f)
-    (let ((F0 (unwind-protect (az-solved f) (set! integrate::int-ansatz-shadow old))))
+    (let ((F0 (unwind-protect (az-run) (set! integrate::int-ansatz-shadow old))))
       (assert-true sh)
       (assert-true (< nu1 (az-nu)))
       (assert-true (equal? (simplify (together (list '+ F1 (list '* -1 F0)))) 0)))))

@@ -902,12 +902,17 @@
 (define (int-ansatz-fallback f x)
   (and int-ansatz-enabled
        (let* ((proved (int-ne-proved? f x)))
-         (or (not proved) (int-ansatz-after-proof? f x)))
+         ; INT.SF.2: после доказанной неэлементарности — только кирпичики Ei(c(x−ρ)) по полюсам знаменателя (f = Σ R(x)·e^(cx+d),
+         ; sin/cos/sinh/cosh линейного аргумента): ответ в Ei/Si/Ci/Shi/Chi, неэлементарность не опровергается; тот же переключатель
+         ; «ответ в спецфункциях после доказанной неэлементарности», что и у Rubi (without-rubi, without-rubi-after-proof возвращают отказ Риша)
+         (or (not proved) (int-ansatz-after-proof? f x)
+             (and int-rubi-enabled int-rubi-on-nonelementary (int-guard-raw (lambda () (int-sf-poles-applicable? f x))))))
        (let* ((proved (int-ne-proved? f x))
+              (poles-only (and proved (not (int-ansatz-after-proof? f x))))
               (r (with-step ('ansatz "Анзац" (int-form f x)
                                     :comment "запасная стратегия: ответ — многочлен от кирпичиков подынтегрального с неизвестными коэффициентами, F' = f"
                                     :after (lambda (v) (if v (int-p v) "")))
-                  (int-guard-raw (lambda () (int-ansatz f x))))))
+                  (int-guard-raw (lambda () (if poles-only (int-sf-poles f x) (int-ansatz f x)))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
               (or (not proved) (int-has-special? r))
               (begin (if proved (int-drop-ne-conditions)) r)))))

@@ -34,8 +34,10 @@
     (assert-equal (int-check '(+ (/ (exp x) x) (Ei x)) f 'x) #f)
     (assert-equal (int-check '(Ei x) f 'x) #f)))
 
-(deftest "SF.1: остаток g = f не раскрывается (цикл), прежний partial сохраняется"
+(deftest "SF.1: остаток g = f не раскрывается полным каскадом (цикл); берёт его ступень SF.2 в анзаце (не рекурсия)"
   (let* ((f '(/ (exp x) x))
-         (F (list '+ 1 (list 'integrate f 'x))))
+         (F (list '+ 1 (list 'integrate f 'x)))
+         (G (integrate::int-ansatz-complete F f 'x)))
     (assert-equal (integrate::int-resid-full f f 'x) #f)
-    (assert-equal (integrate::int-ansatz-complete F f 'x) F)))
+    (assert-true (not (contains-sym? G 'integrate)))
+    (assert-true (int-check G f 'x))))

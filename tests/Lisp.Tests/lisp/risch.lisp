@@ -1276,11 +1276,17 @@
     (assert-true (r8-part-ok? r8-B 1 '(^ (+ 1 (^ x 2)) -2) p))
     (assert-equal (degree (denom (together (cadr p))) 'x) 2)))
 
-(deftest "риш/21k.7b: ∫eˣ·log x = eˣ log x − Ei(x) (SF.1: остаток ∫eˣ/x — полным каскадом); условие — только на остатке"
+; INT.SF.2: по умолчанию остаток ∫eˣ/x берёт ступень Ei по полюсам знаменателя — ответ полный: eˣ log x − Ei(x)
+(deftest "риш/21k.7b + SF.2: ∫eˣ·log x = eˣ log x − Ei(x) по умолчанию; без спецфункций после доказательства — eˣ log x − ∫eˣ/x, условие на остатке"
   (conditions-clear)
   (let* ((e '(* (exp x) (log x))) (F (integrate e 'x)))
-    (assert-equal F '(+ (* (exp x) (log x)) (* -1 (Ei x))))
-    (assert-true (int-check F e 'x))
+    (assert-true (not (contains-sym? F 'integrate)))
+    (assert-true (contains-sym? F 'Ei))
+    (assert-true (int-check F e 'x)))
+  (conditions-clear)
+  (let* ((e '(* (exp x) (log x))) (F (without-rubi (lambda () (integrate e 'x)))))
+    (assert-equal F '(+ (* (exp x) (log x)) (* -1 (integrate (* (^ x -1) (exp x)) x))))
+    (assert-true (r8-partial-ok? e F))
     (assert-equal (map car (filter (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions)))
                   '((risch-nonelementary (integrate (* (^ x -1) (exp x)) x)))))
   (assert-equal (risch-nonelementary? '(* (exp x) (log x)) 'x) #t))
@@ -1295,10 +1301,14 @@
   (assert-equal (risch-integrate '(/ (exp (^ x 2)) (^ x 2)) 'x)
                 '(+ (* -1 (^ x -1) (exp (^ x 2))) (* 2 (integrate (exp (^ x 2)) x)))))
 
-(deftest "риш/21k.7b: ∫eˣ/x³ через integrate — остаток ½∫eˣ/x взят полным каскадом (SF.1); ∫e⁻ˣ/x²"
+(deftest "риш/21k.7b + SF.2: ∫eˣ/x³ через integrate — полный ответ с ½Ei(x); без спецфункций после доказательства — частичный с остатком ½∫eˣ/x; ∫e⁻ˣ/x²"
   (let* ((e '(/ (exp x) (^ x 3))) (F (integrate e 'x)))
-    (assert-equal F '(+ (* 1/2 (^ x -2) (+ -1 (* -1 x)) (exp x)) (* 1/2 (Ei x))))
+    (assert-true (not (contains-sym? F 'integrate)))
+    (assert-true (contains-sym? F 'Ei))
     (assert-true (int-check F e 'x)))
+  (let* ((e '(/ (exp x) (^ x 3))) (F (without-rubi (lambda () (integrate e 'x)))))
+    (assert-equal F '(+ (* 1/2 (^ x -2) (+ -1 (* -1 x)) (exp x)) (* 1/2 (integrate (* (^ x -1) (exp x)) x))))
+    (assert-true (r8-partial-ok? e F)))
   (let* ((e '(/ (exp (* -1 x)) (^ x 2))) (F (risch-integrate e 'x)))
     (assert-equal F '(+ (* -1 (^ x -1) (exp (* -1 x))) (* -1 (integrate (* (^ x -1) (exp (* -1 x))) x))))
     (assert-true (r8-partial-ok? e F))))
