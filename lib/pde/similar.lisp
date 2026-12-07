@@ -66,6 +66,9 @@
 
 ; узлы уравнения: (N nodes syms idxs Ns) — N нормализовано с вычисленными diff (нелинейные (u²)_xx раскрыты)
 (define (pss-eq-parts eq uv)
+  (pde-quiet (lambda () (pss-eq-parts-1 eq uv))))
+
+(define (pss-eq-parts-1 eq uv)
   (let* ((u (car uv)) (vars (cdr uv))
          (N (pde-normalize (pde-eval-diffs (pde-prep eq uv))))
          (nodes (pde-nodes N u vars '()))

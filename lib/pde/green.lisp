@@ -828,6 +828,36 @@
                                 (if (and (equal? v0 #t) (equal? vf #t)) 'partial 'numeric)
                                 :class cls :green g)))))))))
 
+; pdsolve-check для Δu = Σ sᵢ·δ(x − xᵢ) (PDE.8): однородная часть (подстановка вне источников) множитель при источнике не видит —
+; ответ c·G проходит её при любом c. Поток: разность ответа и ответа каталога −Σ sᵢ·G(|x − xᵢ|) ограничена у каждого источника
+; (ε = 1e-3 и 1e-6); источники не в виде c·δ(x − x₀)… или не ℝ², ℝ³ — unknown.
+(define (grn-point-flux eq rhs uv)
+  (try
+   (let* ((vars (cdr uv)) (n (length vars))
+          (cls (pde-classify eq uv))
+          (src (pde-field (cons 'info (pde-field cls :pattern-info)) :rhs))
+          (terms (if (null? src) '() (pdt-terms src)))
+          (ps (map (lambda (z) (grn-point-term z vars)) terms)))
+     (if (or (not (member? n '(2 3))) (null? terms) (any? (lambda (z) (not z)) ps))
+         'unknown
+         (let* ((G (green-kernel (green-fundamental 'laplace n)))
+                (canon (simplify (cons '+ (map (lambda (p)
+                                                 (list '* (simplify (* -1 (car p)))
+                                                       (pde-replace G 'r (list 'sqrt (grn-dist2 vars (cadr p))))))
+                                               ps))))
+                (d (list '- rhs canon))
+                (prules (grn-param-rules (list '+ d) vars 0))
+                (one (lambda (p)
+                       (let ((pt (map (lambda (c) (pde-num c prules)) (cadr p))))
+                         (if (any? (lambda (c) (not c)) pt)
+                             'unknown
+                             (grn-regular-verdict
+                              d
+                              (lambda (eps)
+                                (append (map2 (lambda (v c) (list v (if (equal? v (car vars)) (+ c eps) c))) vars pt) prules))))))))
+           (pde-combine (map one ps)))))
+   (lambda (er) 'unknown)))
+
 ; ---------- pdsolve: тепло на полупрямой с нулевым краевым условием (отражение) ----------
 
 (define (grn-cond-time? c uv neq)
@@ -950,6 +980,7 @@
    (lambda (er) (list 'unknown #f '()))))
 
 (pde-hooks 'put 'half-integral-check grn-half-integral-parts)
+(pde-hooks 'put 'point-flux grn-point-flux)
 
 ; ---------- сертификат: интеграл Дюамеля ∫₀^t g(τ)·K(x, t − τ) dτ (+ интеграл по ξ) на полупрямой ----------
 

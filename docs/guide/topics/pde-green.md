@@ -2,6 +2,8 @@
 
 Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=>` after a form is the printed result it must give. Green's functions (step PDE.5). **Convention:** `G` solves `L G = delta` with `L` chosen so the kernel is positive (causal): `-Delta` (Laplace), `-Delta - k^2` (Helmholtz), `d_t - k Delta` (heat), `d_tt - c^2 d_xx` (wave), `L u = -(p u')' + q u` (Sturm-Liouville). Then `L u = f` is solved by `u = integral of G f`, and `Delta u = -q delta` gives `u = q G`. Every result is an object `(green :kind .. :kernel .. :status ok|unknown .. :check #t|numeric|#f|unknown .. :comment ..)`; no certificate, no answer. `pdsolve` uses the same code: a boundary value problem in one variable `(u x)`, point sources of Poisson in the plane and space, heat on a half-line with zero boundary value (`:method green`).
 
+In the `math` tool the names are `green_fundamental("laplace", 3)`, `green_sl(1, 0, [x, 0, 1], dirichlet, dirichlet)`, `green_reflection("heat", "half-line", dirichlet)`, `green_series("interval", 1, dirichlet, dirichlet)`, `green_kernel(g)`, `green_field(g, "left")` (kinds and domains are strings, vectors stand for lists).
+
 ## Functions
 
 * `(green-fundamental kind n [param])`: catalog, `kind` `laplace` (n = 2: `-log r/(2 pi)`, n >= 3), `helmholtz` (n = 2, 3; param `k`), `heat` (n >= 1; `k`), `wave` (n = 1; `c`); kernel in `r` (and `t`).

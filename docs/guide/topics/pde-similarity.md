@@ -2,6 +2,8 @@
 
 Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=>` after a form is the printed result it must give. Similarity solutions and the biharmonic equation (step PDE.7). The scaling group `x -> L^a x, t -> L^b t, u -> L^c u` must leave the equation and the data invariant; the exponents are the kernel of a linear system (rows: equal weights of the terms, agreement with the data). Then `xi = x/t^beta`, `u = t^gamma f(xi)` reduces the PDE to an ODE for `f` (`dsolve`), the constants come from the conditions at `xi = 0` and `xi -> inf` (limits). Every answer is certified by `pdsolve-check`; an ODE without a closed form gives `:status partial` with the ansatz, the ODE and its conditions; no certificate, no answer. `pdsolve` uses it as method `similarity` (after Green) and `polynomial`; nonlinear equations of order >= 2 go to `similarity`.
 
+In the `math` tool: `pde_scaling(u_t = k*u_xx, u(x,t), u(0,t) = 1, u(x,0) = 0)`, `pde_similarity(...)`, `pde_biharmonic_polynomials([x, y], 3)`, `pde_biharmonic_radial(2)`, `pde_airy_stress(x^2*y, [x, y])`, `pde_airy_check(...)`.
+
 ## Functions
 
 * `(pde-scaling eq (u x t) cond ...)`: `(scaling :status ok :exponents (a b c) :time .. :space .. :beta .. :gamma .. :variable (= xi ..) :ansatz ..)`, exponents normalized to `b = 1`; or `:status unknown` with the reason (data not homogeneous, a family of groups, e.g. zero data).

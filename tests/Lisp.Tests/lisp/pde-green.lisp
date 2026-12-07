@@ -312,3 +312,21 @@
     (assert-true (string-contains? sr "Функция Грина"))
     (assert-true (string-contains? se "Green's function"))
     (assert-true (string-contains? se "Wronskian"))))
+
+; ---------- PDE.8: проверка чужого ответа с точечным источником и краевая задача одной переменной ----------
+
+(deftest "PDE.8: pdsolve-check — точечный источник: поток; верный ответ принят, множитель (2π вместо 4π, π вместо 2π) и сдвиг центра → #f"
+  (let ((e2 '(= (+ u_xx u_yy) (* -1 (dirac x) (dirac y))))
+        (e3 '(= (+ u_xx u_yy u_zz) (* -1 (dirac x) (dirac y) (dirac z))))
+        (e2s '(= (+ u_xx u_yy) (* -1 (dirac (- x 1)) (dirac y)))))
+    (assert-true (member? (pdsolve-check e2 '(= (u x y) (/ (* -1 (log (sqrt (+ (^ x 2) (^ y 2))))) (* 2 pi))) '(u x y)) '(#t numeric)))
+    (assert-equal (pdsolve-check e2 '(= (u x y) (/ (* -1 (log (sqrt (+ (^ x 2) (^ y 2))))) pi)) '(u x y)) #f)
+    (assert-true (member? (pdsolve-check e3 '(= (u x y z) (/ 1 (* 4 pi (sqrt (+ (^ x 2) (^ y 2) (^ z 2)))))) '(u x y z)) '(#t numeric)))
+    (assert-equal (pdsolve-check e3 '(= (u x y z) (/ 1 (* 2 pi (sqrt (+ (^ x 2) (^ y 2) (^ z 2)))))) '(u x y z)) #f)
+    (assert-true (member? (pdsolve-check e2s '(= (u x y) (/ (* -1 (log (sqrt (+ (^ (- x 1) 2) (^ y 2))))) (* 2 pi))) '(u x y)) '(#t numeric)))
+    (assert-equal (pdsolve-check e2s '(= (u x y) (/ (* -1 (log (sqrt (+ (^ x 2) (^ y 2))))) (* 2 pi))) '(u x y)) #f)))
+
+(deftest "PDE.8: pdsolve-check — краевая задача −u″ = 1 с одной переменной (u x): ответ x(1−x)/2 верен, x(1−x²)/3 → #f"
+  (let ((eq '(= (* -1 (diff (diff (u x) x) x)) 1)))
+    (assert-true (member? (pdsolve-check eq '(= (u x) (/ (* x (- 1 x)) 2)) '(u x) '(= (u 0) 0) '(= (u 1) 0) '(x 0 1)) '(#t numeric)))
+    (assert-equal (pdsolve-check eq '(= (u x) (/ (* x (- 1 (^ x 2))) 3)) '(u x) '(= (u 0) 0) '(= (u 1) 0) '(x 0 1)) #f)))

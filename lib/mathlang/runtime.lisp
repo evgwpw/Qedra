@@ -62,6 +62,10 @@
           m-integrate m-integrate-change m-line-integral m-arc-length m-surface-integral m-surface-area
           m-region m-rect-region m-triangle-region m-disk-region m-annulus-region m-integrate-region
           m-green-check m-stokes-check m-gauss-check
+          ; PDE.8: обёртки УрЧП (вектор → список, строка → символ, ключ-строка → ключевое слово)
+          m-pde-field m-pde-solutions m-pde-biharmonic-polynomials m-pde-airy-stress m-pde-airy-check
+          m-green-fundamental m-green-fundamental-check m-green-reflection m-green-reflection-check m-green-sl m-green-sl-check
+          m-green-solve-sl m-green-series m-green-series-check m-green-field
           m-table-dist m-mean m-variance m-stddev m-pdf m-cdf m-prob m-mgf m-moment m-quantile m-expectation m-dist-support
           m-sample-mean m-sample-variance m-sample-stddev m-median m-quantile-sample m-covariance m-correlation
           m-linear-regression m-frequencies m-bayes m-total-probability
@@ -488,6 +492,22 @@
                       ; PDE.6: операторы по метрике в криволинейных координатах (polar, cylindrical, spherical или матрица)
                       (laplace_beltrami laplace-beltrami) (grad_metric grad-metric) (div_metric div-metric)
                       (coord_metric coord-metric) (pde_curvilinear pde-curvilinear)
+                      ; PDE.8: проверка ответа под вторым именем, результат pdsolve, автомодельность, бигармоническое, собственные задачи
+                      (pdsolve_check pdsolve-check) (pde_solutions m-pde-solutions) (pde_status pde-status) (pde_term pde-term)
+                      (pde_field m-pde-field) (pde_similarity pde-similarity) (pde_scaling pde-scaling)
+                      (pde_biharmonic_polynomials m-pde-biharmonic-polynomials) (pde_biharmonic_radial pde-biharmonic-radial)
+                      (pde_airy_stress m-pde-airy-stress) (pde_airy_check m-pde-airy-check)
+                      (bessel_zero_num bessel-zero-num) (eigen_root_eval eigen-root-eval)
+                      (bessel_eigen bessel-eigen) (bessel_eigen_check bessel-eigen-check)
+                      (legendre_eigen legendre-eigen) (legendre_eigen_check legendre-eigen-check)
+                      (sturm_liouville_orthogonality sturm-liouville-orthogonality)
+                      ; PDE.8: функции Грина (виды, области, условия — строки "laplace", "half-line" или символы dirichlet, neumann)
+                      (green_fundamental m-green-fundamental) (green_fundamental_check m-green-fundamental-check)
+                      (green_reflection m-green-reflection) (green_reflection_check m-green-reflection-check)
+                      (green_sl m-green-sl) (green_sl_check m-green-sl-check) (green_solve_sl m-green-solve-sl)
+                      (green_series m-green-series) (green_series_check m-green-series-check)
+                      (green_field m-green-field) (green_kernel green-kernel) (green_status green-status)
+                      (green_certificate green-certificate)
                       ; LL.2a: Эрмит, обобщённый Лагерр, присоединённые Лежандра (Феррерс), сферические функции Y_l^m
                       (hermite_h hermite-h) (laguerre_l laguerre-l) (legendre_p legendre-p) (spherical_y spherical-y)
                       ; LL.2b: вырожденная гипергеометрическая M, U (DLMF гл. 13) и функции Уиттекера
@@ -620,6 +640,28 @@
     (if (and (symbol? y) (symbol? (cadr yx)))
         (dsolve-check (m-y-fun eq y yx) (m-y-fun sol y yx) yx)
         (dsolve-check eq sol yx))))
+; PDE.8: аргументы функций УрЧП из входного языка — вектор [x, y] → список, строка "laplace" → символ laplace
+(define (m-pde-arg a)
+  (cond ((string? a) (string->symbol a))
+        ((tensor? a) (map m-pde-arg (tensor->list a)))
+        ((and (pair? a) (equal? (car a) 'm-vector)) (map m-pde-arg (cdr a)))
+        (else a)))
+(define (m-pde-key a) (if (string? a) (string->symbol (string-append ":" a)) a))
+(define (m-pde-field r key) (pde-field r (m-pde-key key)))
+(define (m-pde-solutions r) (m-make-vector (pde-solutions r)))   ; вектор уравнений [u(x, t) = …]
+(define (m-green-field g key) (green-field g (m-pde-key key)))
+(define (m-pde-biharmonic-polynomials vars deg) (pde-biharmonic-polynomials (m-pde-arg vars) deg))
+(define (m-pde-airy-stress phi vars) (pde-airy-stress phi (m-pde-arg vars)))
+(define (m-pde-airy-check phi vars) (pde-airy-check phi (m-pde-arg vars)))
+(define (m-green-fundamental &rest a) (apply green-fundamental (map m-pde-arg a)))
+(define (m-green-fundamental-check &rest a) (apply green-fundamental-check (map m-pde-arg a)))
+(define (m-green-reflection &rest a) (apply green-reflection (map m-pde-arg a)))
+(define (m-green-reflection-check &rest a) (apply green-reflection-check (map m-pde-arg a)))
+(define (m-green-sl &rest a) (apply green-sl (map m-pde-arg a)))
+(define (m-green-sl-check &rest a) (apply green-sl-check (map m-pde-arg a)))
+(define (m-green-solve-sl &rest a) (apply green-solve-sl (map m-pde-arg a)))
+(define (m-green-series &rest a) (apply green-series (map m-pde-arg a)))
+(define (m-green-series-check &rest a) (apply green-series-check (map m-pde-arg a)))
 ; нерешённое условие: piecewise с этой ветви (условие — вычисленное значение, ответ — как записан)
 (define (m-piecewise-rest c e rest) (list 'piecewise (cons (list c e) rest)))
 

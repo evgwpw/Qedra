@@ -498,6 +498,14 @@
 (define (pde-classify eq uv &rest args)
   (if (not (pde-uvars-ok? uv))
       (error "pde-classify: второй аргумент — (u x t) с двумя и более переменными")
+      ; PDE.8: коэффициенты уравнения считаются `diff` по служебным символам — их шаги дифференцирования в журнал не пишутся
+      (let ((r (pde-quiet (lambda () (pde-classify-core eq uv args)))))
+        (if (step-log-enabled?)
+            (record-step 'pde-classify "Классификация уравнения" (pde-class-comment (car r)) eq (cadr r) 'main))
+        (car r))))
+
+; → (cls N): класс уравнения и его нормализованная левая часть
+(define (pde-classify-core eq uv args)
       (let* ((u (car uv)) (vars (cdr uv)) (n (length vars))
              (sp (pde-split-args args vars))
              (opts (nth sp 2))
@@ -539,9 +547,7 @@
                         :const-coeff (and constc #t) :type type :discriminant (cdr ty)
                         :pattern (car pat) :pattern-info (cdr pat) :coords coords
                         :bc-homogeneous (pde-conds-homogeneous pc))))
-        (if (step-log-enabled?)
-            (record-step 'pde-classify "Классификация уравнения" (pde-class-comment cls) eq N 'main))
-        cls)))
+        (list cls N)))
 
 ; ---------- подстановка решения ----------
 
@@ -840,6 +846,7 @@
   (cond ((equal? r #t) "ответ подставлен в уравнение и условия: остаток 0 точно")
         ((equal? r 'numeric) "ответ подставлен в уравнение и условия: остаток 0 численно")
         ((equal? r #f) "остаток не равен 0: ответ не проходит проверку")
+        ((equal? r 'partial) "ответ-ряд или интеграл: уравнение и условия проверены по общему члену, данные — численно")
         (else "проверить ответ не удалось")))
 
 ; ответ — сумма интегралов, один из которых идёт по времени до t (интеграл Дюамеля)
@@ -855,8 +862,8 @@
 ; (вердикт остаток ((условие вердикт) …)): остаток — левая часть уравнения после подстановки ответа и упрощения
 ; (#f, если подстановка не удалась); вердикты условий — в порядке записи
 (define (pde-check-parts eq sol uv args)
-  (if (not (pde-uvars-ok? uv))
-      (error "pdsolve-check: третий аргумент — (u x t) с двумя и более переменными")
+  (if (not (or (pde-uvars-ok? uv) (and (pair? uv) (= (length uv) 2) (symbol? (car uv)) (symbol? (cadr uv)))))
+      (error "pdsolve-check: третий аргумент — (u x t) или (u x) краевой задачи")
       (let* ((u (car uv)) (vars (cdr uv))
              (sp (pde-split-args args vars))
              (dom (cadr sp))
@@ -919,8 +926,12 @@
                                    (filter (lambda (h) (member? h sh))
                                            (foldl (lambda (a c) (if (and c (equal? (car c) 'eq)) (pde-heads (cadddr c) a uv) a)) '() pc))))
                          (rs (map (lambda (c) (pde-check-condition c rhs uv (if (and c (equal? (car c) 'eq)) dheads '()) dom)) pc))
+                         ; точечные источники δ в уравнении: подстановка вне источников множитель не видит — ещё и поток (green.lisp)
+                         (rflux (if (pde-has? neq 'dirac)
+                                    (let ((h (hook 'point-flux))) (if (null? h) 'unknown (h eq rhs uv)))
+                                    #t))
                          (z (try (simplify (together (pde-subst neq uv rhs))) (lambda (er) #f))))
-                    (list (pde-combine (cons r0 rs)) z (map2 list conds rs))))))))))
+                    (list (pde-combine (cons r0 (cons rflux rs))) z (map2 list conds rs))))))))))
 
 ; (pdsolve-check eq sol (u x t) [условия] [:domain …]) → #t | numeric | #f | unknown
 (define (pdsolve-check eq sol uv &rest args)
@@ -1001,6 +1012,14 @@
 
 ; (pdsolve eq (u x t) [условия] [:domain …] [:coords c] [:method m] [:terms N])
 (define (pdsolve eq uv &rest args)
+  (let ((r (apply pdsolve-run (cons eq (cons uv args)))))
+    ; PDE.8: итоговый шаг — ответ и вердикт сертификата (данные для независимой проверки: подстановка в уравнение и условия)
+    (if (and (step-log-enabled?) (pair? r) (equal? (car r) 'pde-solution) (member? (pde-status r) '(ok partial))
+             (pair? (pde-solutions r)) (not (equal? (pde-field r :check) 'none)))
+        (record-step 'pde-check "Проверка решения" (pde-check-comment (pde-field r :check)) (car (pde-solutions r)) (pde-field r :check) 'main))
+    r))
+
+(define (pdsolve-run eq uv &rest args)
   (if (and (pair? uv) (= (length uv) 2) (symbol? (car uv)) (symbol? (cadr uv)) (not (null? (pde-hooks 'get 'green-bvp)))
            (any? (lambda (a) (pde-domain-entry? a (cdr uv))) args))
       ; краевая задача с одной переменной (u x) и отрезком (x a b): функция Грина (green.lisp)

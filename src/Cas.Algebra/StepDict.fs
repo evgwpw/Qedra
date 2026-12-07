@@ -956,6 +956,8 @@ let private table : (string * Entry) list =
                          "ответ подставлен в уравнение и условия: остаток 0 численно",
                          "the answer is substituted into the equation and the conditions: the residual is 0 numerically"
                          "остаток не равен 0: ответ не проходит проверку", "the residual is not 0: the answer fails the check"
+                         "ответ-ряд или интеграл: уравнение и условия проверены по общему члену, данные — численно",
+                         "the series or integral answer: the equation and the conditions are checked for the general term, the data numerically"
                          "проверить ответ не удалось", "the answer could not be verified" ]
 
       // --- PDE.1: задача Штурма–Лиувилля (собственные значения и функции) ---

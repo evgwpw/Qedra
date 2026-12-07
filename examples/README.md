@@ -26,6 +26,7 @@
 | `18-number-theory.mth` | теория чисел: `powmod`, `crt`, `isprime`, `factorint`, `pell`, `pell_solutions`, `sum_of_two_squares`, `pythagorean_triples`, диофантово уравнение, GF(2⁸) (AES) |
 | `19-differential-forms.mth` | дифференциальные формы: `extd`, `wedge`, `pullback`, `form_potential` (и отказ для dθ), `grad`/`div`/`curl`/`laplacian`, `potential`, `vector_potential`, `integrate_form` (работа, площадь, поток через сферу) |
 | `20-ode.mth` | ОДУ (ODE.0): квадратуры `y′ = f(x)`, `y″ = f(x)`, объект `ode-solution`, сертификат `ode_check`; вне квадратур — `unknown` |
+| `21-pde.mth` | УрЧП (PDE.8): `pdsolve` — характеристики, Даламбер, разделение переменных, преобразование Лапласа, круг, точечный источник; `pdsolve_check` — верный ответ, неверный показатель, неверная нормировка; честный отказ `unknown` |
 | `demo.mth` | обзор входного языка (шаг 21) |
 | `programs.mth` | программирование на входном языке: циклы, `return`, итераторы |
 

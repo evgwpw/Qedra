@@ -1,0 +1,10 @@
+[u(x, t) = sin(-2*t + x)]
+[u(x, t) = 1/2*sin(x - c*t) + 1/2*sin(x + c*t)]
+[u(x, t) = exp(-k*t)*sin(x)]
+[u(x, t) = erfc(x/(2k^(1/2)*t^(1/2)))]
+[u(r, phi) = r^2*cos(2phi)/R^2]
+[u(x, y, z) = 1/(4pi*sqrt(x^2 + y^2 + z^2))]
+true
+false
+false
+unknown

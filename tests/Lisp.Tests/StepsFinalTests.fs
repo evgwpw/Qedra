@@ -372,6 +372,22 @@ let ``сквозной набор: журнал выключен — шагов 
 [<Fact; Trait("Category", "Slow")>]
 let ``сквозной набор (дополнительные задачи): журнал выключен — шагов нет, ответы те же; ответ с захватом и без совпадают`` () = checkJournalOff extraTasks
 
+// PDE.8: три учебные задачи УрЧП — тепло на отрезке (разделение переменных), волна на прямой (Даламбер), Лаплас в круге (Пуассон);
+// корень дерева — классификация, затем метод и проверка ответа; ru и en — одна структура, перевод без русских букв
+let private pdeTasks : (string * string) list =
+    [ "(pdsolve '(= u_t (* k u_xx)) '(u x t) '(= (u 0 t) 0) '(= (u pi t) 0) '(= (u x 0) (* x (- pi x))) '(x 0 pi) '(t 0 inf))", "pde-classify"
+      "(pdsolve '(= u_tt (* (^ c 2) u_xx)) '(u x t) '(= (u x 0) (sin x)) '(= (u_t x 0) 0))", "pde-classify"
+      "(pdsolve '(= (+ u_rr (/ u_r r) (/ u_phiphi (^ r 2))) 0) '(u r phi) '(= (u R phi) (cos (* 2 phi))) '(r 0 R))", "pde-classify" ]
+
+[<Fact>]
+let ``УрЧП: тепло на отрезке, волна на прямой, Лаплас в круге — дерево шагов, корень pde-classify, checkSteps без ложных`` () = checkTree pdeTasks
+
+[<Fact>]
+let ``УрЧП: brief — подмножество full, en и ru — одна структура, перевод без русских букв`` () = checkBriefLang pdeTasks
+
+[<Fact>]
+let ``УрЧП: журнал выключен — шагов нет, ответы те же`` () = checkJournalOff pdeTasks
+
 [<Fact>]
 let ``trace: шаги упрощателя переводятся (simplify:имя), без предупреждений`` () =
     let s = AgentApi.makeSession ()

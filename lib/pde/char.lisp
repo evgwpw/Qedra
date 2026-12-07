@@ -46,6 +46,9 @@
 
 ; (a b c) для a u_v1 + b u_v2 = c; неизвестная u внутри коэффициентов — символ pdU; #f — не квазилинейное 1-го порядка
 (define (ch-parts eq uv)
+  (pde-quiet (lambda () (ch-parts-1 eq uv))))
+
+(define (ch-parts-1 eq uv)
   (let* ((u (car uv)) (vars (cdr uv))
          (N (pde-normalize (pde-prep eq uv)))
          (nodes (pde-nodes N u vars '()))
@@ -370,6 +373,9 @@
 
 ; таблица коэффициентов: (N узлы символы Ns таблица)
 (define (ch-table eq uv)
+  (pde-quiet (lambda () (ch-table-1 eq uv))))   ; PDE.8: коэффициенты — `diff` по служебным символам, шагов дифференцирования в журнале нет
+
+(define (ch-table-1 eq uv)
   (let* ((u (car uv)) (vars (cdr uv))
          (N (pde-normalize (pde-prep eq uv)))
          (nodes (pde-nodes N u vars '()))

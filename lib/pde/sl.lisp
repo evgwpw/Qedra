@@ -291,6 +291,9 @@
 
 ; → (a2 w c lam) | строка-причина отказа
 (define (sl-eq-parts eq X x opts)
+  (pde-quiet (lambda () (sl-eq-parts-1 eq X x opts))))
+
+(define (sl-eq-parts-1 eq X x opts)
   (let* ((uv (list X x))
          (N (pde-normalize (pde-prep eq uv)))
          (nodes (pde-nodes N X (list x) '()))

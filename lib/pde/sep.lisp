@@ -332,6 +332,9 @@
 
 ; коэффициент при узле nd в линеаризованном уравнении N (узлы заменены символами)
 (define (sep-source eq uv tnode)
+  (pde-quiet (lambda () (sep-source-1 eq uv tnode))))   ; PDE.8: шаги дифференцирования служебных символов в журнал не пишутся
+
+(define (sep-source-1 eq uv tnode)
   (let* ((u (car uv)) (vars (cdr uv))
          (N (pde-normalize (pde-prep eq uv)))
          (nodes (pde-nodes N u vars '()))
@@ -515,9 +518,17 @@
 
 ; член ряда, общий коэффициент которого нулевой, а отличны от нуля конечное число особых n (piecewise с (#t 0)): сумма этих
 ; членов в замкнутой форме, иначе #f (например, источник sin(πx/L) в тепле: единственная мода n = 1)
+(define (sep-all-pw e)
+  (cond ((not (pair? e)) '())
+        ((equal? (car e) 'piecewise) (list e))
+        (else (append-map sep-all-pw e))))
+
+; PDE.8: два разных piecewise в одном члене (коэффициенты данных u и u_t с разными особыми n) — не сворачивать: подстановка
+; ветвей первого теряет вторую моду (волна: u(x,0) = sin 3x, u_t(x,0) = sin x)
 (define (sep-pw-finite t idx)
   (let ((pw (sep-find-pw t)))
     (if (and pw (pair? (cadr pw)) (equal? (car (last (cadr pw))) #t) (pde-zero? (simplify (cadr (last (cadr pw)))))
+             (every? (lambda (z) (equal? z pw)) (sep-all-pw t))
              (every? (lambda (br) (or (equal? (car br) #t)
                                       (and (pair? (car br)) (equal? (car (car br)) '=) (equal? (nth (car br) 1) idx) (integer? (nth (car br) 2)))))
                      (cadr pw)))
