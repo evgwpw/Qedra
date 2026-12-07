@@ -902,12 +902,17 @@
 (define (int-ansatz-fallback f x)
   (and int-ansatz-enabled
        (let* ((proved (int-ne-proved? f x)))
-         (or (not proved) (int-ansatz-after-proof? f x)))
+         ; INT.SF.2: после доказанной неэлементарности — только кирпичики Ei(c(x−ρ)) по полюсам знаменателя (f = Σ R(x)·e^(cx+d),
+         ; sin/cos/sinh/cosh линейного аргумента): ответ в Ei/Si/Ci/Shi/Chi, неэлементарность не опровергается; тот же переключатель
+         ; «ответ в спецфункциях после доказанной неэлементарности», что и у Rubi (without-rubi, without-rubi-after-proof возвращают отказ Риша)
+         (or (not proved) (int-ansatz-after-proof? f x)
+             (and int-rubi-enabled int-rubi-on-nonelementary (int-guard-raw (lambda () (int-sf-poles-applicable? f x))))))
        (let* ((proved (int-ne-proved? f x))
+              (poles-only (and proved (not (int-ansatz-after-proof? f x))))
               (r (with-step ('ansatz "Анзац" (int-form f x)
                                     :comment "запасная стратегия: ответ — многочлен от кирпичиков подынтегрального с неизвестными коэффициентами, F' = f"
                                     :after (lambda (v) (if v (int-p v) "")))
-                  (int-guard-raw (lambda () (int-ansatz f x))))))
+                  (int-guard-raw (lambda () (if poles-only (int-sf-poles f x) (int-ansatz f x)))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
               (or (not proved) (int-has-special? r))
               (begin (if proved (int-drop-ne-conditions)) r)))))
@@ -960,25 +965,88 @@
                   (int-guard-raw (lambda () (int-heur f x 'gated))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r))))
 
-; INT.ANSATZ.6: невычисленные остатки частичного ответа F (каждый (integrate g x)) — анзац; все взяты — подставить
-; (итог проверен int-check по f), иначе F как был.
-(define (int-subst-integrals e x)
+; SF.1: невычисленный остаток частичного ответа (integrate g x) отдаётся полному каскаду integrate
+; (g ≠ f — защита от цикла; глубина 1: остатки внутри g больше не раскрываются; бюджет — общий,
+; вложенный вызов идёт внутри текущего int-guard). Условия вложенного вызова изолированы
+; capture-conditions и переносятся только при приёмке ответа; глобальные признаки верхней формы
+; восстанавливаются. Ответ с оставшимся integrate не принимается.
+(define int-resid-full-on #f)
+; SF.1: общий бюджет задачи. Верхний integrate ставит срок; остаток тратит из него же,
+; а не получает новый 20-секундный лимит (int-ansatz-complete идёт уже вне int-budgeted).
+(define int-task-deadline #f)
+
+(define (int-task-budget thunk)
+  (if int-task-deadline
+      (thunk)
+      (let ((old int-task-deadline))
+        (set! int-task-deadline (and int-time-limit (+ (clock-us) (* int-time-limit 1000000))))
+        (unwind-protect (thunk) (set! int-task-deadline old)))))
+
+(define (int-task-remaining)
+  (and int-task-deadline (/ (- int-task-deadline (clock-us)) 1000000.0)))
+
+(define (int-resid-budget thunk)
+  (let ((rem (int-task-remaining)))
+    (cond ((and rem (<= rem 0)) #f)
+          ((not rem) (thunk))
+          (else (let ((r (call-with-time-limit rem thunk)))
+                  (and (pair? r) (equal? (car r) 'ok) (cadr r)))))))
+
+(define (int-resid-conditions cs)
+  (for-each (lambda (c) (record-condition (car c) (cadr c))) cs)
+  #t)
+
+(define (int-resid-full g f x)
+  (and (not int-resid-full-on)
+       (not (equal? (int-norm g) (int-norm f)))
+       (let ((old-on int-resid-full-on)
+             (old-top int-top-form)
+             (old-ne int-none-proved)
+             (old-ref int-refusal-kept))
+         (set! int-resid-full-on #t)
+         (let ((cc (unwind-protect
+                      (capture-conditions
+                       (lambda ()
+                         (int-resid-budget
+                          (lambda ()
+                            ; шаги вложенной попытки не подмешиваются в журнал верхней задачи:
+                            ; в ответ попадает только итог (принятый после int-check)
+                            (call-quietly (lambda () (int-guard-raw (lambda () (integrate g x)))))))))
+                    (begin
+                      (set! int-resid-full-on old-on)
+                      (set! int-top-form old-top)
+                      (set! int-none-proved old-ne)
+                      (set! int-refusal-kept old-ref)))))
+           (let ((r (car cc)) (cs (cadr cc)))
+             (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
+                  (begin (int-resid-conditions cs) r)))))))
+
+; INT.ANSATZ.6: невычисленные остатки частичного ответа F (каждый (integrate g x)) — полный integrate (SF.1),
+; а если он не взял — анзац; все взяты — подставить (итог проверен int-check по f), иначе F как был.
+(define (int-subst-integrals e x f)
   (cond ((not (op-expr? e)) e)
         ((and (equal? (car e) 'integrate) (= (length e) 3) (equal? (nth e 2) x))
-         (or (int-ansatz-fallback (nth e 1) x) #f))
+         (or (int-resid-full (nth e 1) f x)
+             (int-ansatz-fallback (nth e 1) x)
+             #f))
         (else
          (let loop ((l (cdr e)) (acc '()))
            (if (null? l)
                (cons (car e) (reverse acc))
-               (let ((v (int-subst-integrals (car l) x)))
+               (let ((v (int-subst-integrals (car l) x f)))
                  (and v (loop (cdr l) (cons v acc)))))))))
 
 (define (int-ansatz-complete F f x)
   (if (and int-ansatz-enabled F (int-guard-raw (lambda () (int-has-integrate? F))))
-      (let ((G (int-guard-raw (lambda () (int-subst-integrals F x)))))
+      (let ((G (int-guard-raw (lambda () (int-subst-integrals F x f)))))
         (if (and G (not (int-has-integrate? G))
                  (int-guard-raw (lambda () (int-check (simplify G) f x))))
-            (simplify G)
+            ; SF.1: если остаток дал спецфункции, сначала пробуем полный ответ Rubi по исходной f —
+            ; он даёт каноническую форму (Shi/Chi, Ei) и не подменяет уже найденный элементарный ответ
+            (let ((R (and (int-has-special? G) (int-rubi-complete F f x))))
+              (if (and R (not (equal? R F)) (not (int-has-integrate? R)))
+                  R
+                  (simplify G)))
             F))
       F))
 
@@ -1225,7 +1293,9 @@
   (let* ((args (int-parse-args e more)) (f (car args)) (x (cadr args)) (lims (cdr (cdr args))))
     (cond ((not (symbol? x)) (error "integrate: переменная интегрирования — символ"))
           ((object? f) (let ((r (try-method 'integrate (list f) (list f x)))) (if r (car r) (list 'integrate f x))))
-          ((null? lims) (int-sf-real-final
+          ((null? lims) (int-task-budget
+                         (lambda ()
+                          (int-sf-real-final
                          (or (let ((P (int-param-integrate f x))) (and P (int-refine-by-rubi P f x)))
                              (let* ((F (int-antiderivative f x))
                                     (G (and F (int-rubi-complete (int-ansatz-complete (int-refine-by-rubi F f x) f x) f x))))
@@ -1243,7 +1313,7 @@
                                    (int-ansatz-fallback f x)
                                    (begin (int-note-refusal-steps f x)
                                           (int-unevaluated-final f x)))))
-                         f x))
+                         f x))))
           ((= (length lims) 2) (int-definite f x (car lims) (cadr lims)))
           ; внутренний пятый аргумент 'classic (его ставит definite): только первообразная и пределы, без обращения к definite
           ((and (= (length lims) 3) (equal? (nth lims 2) 'classic)) (int-definite-classic f x (car lims) (cadr lims)))

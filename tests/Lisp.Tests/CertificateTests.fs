@@ -88,7 +88,7 @@ let ``22.6: флаг выключен или не задан — certificate nul
 // Шаг 21k.4: Риш доказал неэлементарность — status nonelementary, условие risch-nonelementary, сертификат kind nonelementary;
 // exp-уровень — unknown. RUBI.CH2: 1/ln x теперь решается через Γ(0, −ln x) (ответ проверен), см. ниже.
 [<Fact>]
-let ``21k.4: integrate 1/log x — ответ li(x) без условия-дефекта; log(log x) — частичный answer`` () =
+let ``21k.4: integrate 1/log x — ответ li(x) без условия-дефекта; log(log x) — полный ответ li`` () =
     let s = McpHost.Server()
     let call (kvs: (string * JsonElement) list) = JsonDocument.Parse(ToolResponse.toJson (s.Call("integrate", args kvs))).RootElement
     let r = call [ "expr", el "1/log(x)"; "var", el "x"; "certificate", flag true ]
@@ -111,8 +111,11 @@ let ``21k.4: integrate 1/log x — ответ li(x) без условия-деф
     Assert.True(conds.ValueKind = JsonValueKind.Null || conds.GetArrayLength() = 0)
     let p = call [ "expr", el "log(log(x))"; "var", el "x" ]
     Assert.Equal("answer", p.GetProperty("status").GetString())
-    Assert.Contains("integrate", p.GetProperty("result").GetString())
-    Assert.Equal(JsonValueKind.Array, p.GetProperty("warnings").ValueKind)
+    // SF.1: частичный ответ x·log(log x) − ∫1/log x; остаток взят полным каскадом (li)
+    Assert.Equal("(+ (* x (log (log x))) (* -1 (li x)))", p.GetProperty("result").GetString())
+    // полный ответ больше не частичный: предупреждения нет (null), но формат поля — прежний
+    let pw = p.GetProperty("warnings")
+    Assert.True(pw.ValueKind = JsonValueKind.Null || pw.ValueKind = JsonValueKind.Array)
     // 21k.5: exp-уровень — RDE Dy + 2xy = 1 без решения: exp(x²) доказанно неэлементарен
     // RUBI.CH3: exp(x²) после доказательства берётся Rubi (erfi) — доказанный отказ показываем на exp(eˣ)
     // RUBI.STUBS: exp(eˣ) берётся Rubi (Ei(eˣ)) — доказанный отказ показываем на x^x

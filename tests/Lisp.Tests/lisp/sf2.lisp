@@ -69,9 +69,10 @@
   (assert-equal (integrate '(/ (sin x) x) 'x) '(Si x))
   (assert-equal (integrate '(/ (sin (* 2 x)) x) 'x) '(Si (* 2 x))))
 
-(deftest "sf2/9: int-rubi-complete выключаем — прежний частичный ответ с (integrate …)"
+(deftest "sf2/9: int-rubi-complete выключаем — остаток берёт полный каскад (SF.1), ответ проверен"
   (let ((old integrate::int-rubi-complete-on))
     (set! integrate::int-rubi-complete-on #f)
     (let ((F (unwind-protect (integrate (math-read "f**(a + b*x**2)*x**6") 'x)
                (set! integrate::int-rubi-complete-on old))))
-      (assert-true (contains-sym? F 'integrate)))))
+      (assert-true (not (contains-sym? F 'integrate)))
+      (assert-true (int-check F (math-read "f**(a + b*x**2)*x**6") 'x)))))
