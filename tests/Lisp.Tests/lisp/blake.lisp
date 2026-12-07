@@ -99,3 +99,48 @@
 (deftest "blake: integrate с радикалом степени 4 даёт ответ (ступень каскада)"
   (let ((f (math-eval "(x**4-1)/x**2/(x**4+1)**(1/2)")))
     (assert-equal (integrate f 'x) '(* (^ x -1) (^ (+ 1 (^ x 4)) 1/2)))))
+
+; BLAKE.3: подстановки вычисляются — инволюция ветвных точек σ (u = x + σ(x)) и сдвиг u = r/(x − x₀)ᴷ в ветвную точку (info: moeb / shift)
+(define (bk-solved-kind s kind)
+  (let* ((f (math-eval s)) (F (bk-int-blake-slow f)))
+    (assert-true F)
+    (assert-true (int-check F f 'x))
+    (assert-equal (car (cadr (int-blake-stats))) kind)
+    F))
+
+(deftest "blake/BLAKE.3: 429 (x²−2x−1)/((3x²+2x+1)√(x³−x)) — инволюция ветвных точек, atanh"
+  (let ((F (bk-solved-kind "(x^2-2*x-1)/(3*x^2+2*x+1)/(x^3-x)^(1/2)" 'moeb)))
+    (assert-true (contains-sym? F 'atanh))))
+
+(deftest "blake/BLAKE.3: корни — рациональные точки и неприводимый квадратный множитель (1280, 956, 1212)"
+  (bk-solved-kind "(x^2+2)/(x^2+2*x-2)/(x^3+1)^(1/2)" 'moeb)
+  (bk-solved-kind "(x^2+3*x-2)/(x^2-2*x-1)/(x^3-x)^(1/2)" 'moeb)
+  (bk-solved-kind "(x^2+2)/(x^2-2*x-2)/(x^3-1)^(1/2)" 'moeb))
+
+(deftest "blake/BLAKE.3: корень степени 3 — σ с неподвижной ветвной точкой, ρ — дробь по u (2260, 2626)"
+  (bk-solved-kind "(1+x)/(x^2+4*x+1)/(-x^3+1)^(1/3)" 'moeb)
+  (bk-solved-kind "(1+x)/(x^2+3*x+1)/(-x^3+1)^(1/3)" 'moeb))
+
+(deftest "blake/BLAKE.3: эталон 568 с параметрами a, b, d — z = y/(x−a)², сдвиг в ветвную точку"
+  (let ((F (bk-solved-kind "(a^2*b-a*(2*a-b)*x-(-a+2*b)*x^2+x^3)/(x*(-a+x)*(-b+x))^(1/2)/(-a^3+(3*a^2+b*d)*x-(3*a+d)*x^2+x^3)" 'shift)))
+    ; −2·atanh(√d·z)/√d записывается как 2·atan(z/√(−1/d))/(d·√(−1/d)): те же функции, ветвь √(−1/d)
+    (assert-true (or (contains-sym? F 'atan) (contains-sym? F 'atanh)))
+    (assert-equal (take (cadr (int-blake-stats)) 3) '(shift a 4))))
+
+(deftest "blake/BLAKE.3: сдвиг при m = 3 и m = 2, K > N (2861, 296)"
+  (bk-solved-kind "(-b+x)/((-a+x)*(-b+x)^2)^(2/3)/(a-b*d+(-1+d)*x)" 'shift)
+  (bk-solved-kind "x^4*(4*x^5+9)/(x^6+x)^(1/2)/(a*x^9-x^5-1)" 'shift))
+
+(deftest "blake/BLAKE.3: σ с параметрами (698, 1008) и три параметра a, b, c (2852)"
+  (bk-solved-kind "(k^2*x^2-2*x+1)/((1-x)*x*(-k^2*x+1))^(1/2)/(-1+2*x+(k^2-2)*x^2)" 'moeb)
+  (bk-solved-kind "x*(-b+x)*(a*b-2*a*x+x^2)/(-a+x)/(x*(-a+x)*(-b+x))^(1/2)/(a*d+(-b-d)*x+x^2)" 'moeb)
+  (bk-solved-kind "(-a*(a*b+a*c-2*b*c)+2*(a^2-b*c)*x+(-2*a+b+c)*x^2)/((-a+x)*(-b+x)*(-c+x))^(2/3)/(-b*c+a^2*d+(-2*a*d+b+c)*x+(-1+d)*x^2)" 'moeb))
+
+(deftest "blake/BLAKE.3: подделка отвергается int-check; дифференциал без инвариантности — честный отказ"
+  (let* ((f (math-eval "(x^2-2*x-1)/(3*x^2+2*x+1)/(x^3-x)^(1/2)")) (F (bk-int-blake-slow f)))
+    (assert-true F)
+    (assert-true (not (int-check (* 2 F) f 'x)))
+    (assert-true (not (int-check (+ F 'x) f 'x))))
+  ; (2x−1)/((x+1)√(x³−x²−x)) и (2x²−1)/((x²+1)√(x⁴−x²−1)) — ни одна σ не оставляет f dx инвариантным
+  (assert-equal (bk-int-blake-slow (math-eval "(-1+2*x)/(1+x)/(x^3-x^2-x)^(1/2)")) #f)
+  (assert-equal (bk-int-blake-slow (math-eval "(2*x^2-1)/(x^2+1)/(x^4-x^2-1)^(1/2)")) #f))
