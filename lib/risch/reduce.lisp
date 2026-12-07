@@ -64,6 +64,8 @@
     (list (car qr) (list (car e) dn) (list (cadr e) ds))))
 
 ; ---------- редукция Эрмита ----------
+; (INT.UNINT.2e) НОД(U·DV, V) ≠ 1 — не исключение: «не знаю» с причиной (условие risch-unknown,
+; rs-ne-reason-last для журнала попыток), вызывающий получает #f.
 (define (rs-hermite-normal tw a d g)                                 ; d унитарен и нормален, deg a < deg d, g — накопленная дробь
   (let* ((fs (cdr (rs-sqfree d))))
     (if (or (null? fs) (< (cadr (last fs)) 2))
@@ -71,7 +73,9 @@
         (let* ((fm (last fs)) (V (car fm)) (m (cadr fm)) (U (rs-quo d (rs-pow V m))) (dV (rs-deriv-poly tw V))
                (sol (rs-diophantine (rs-mul U dV) V (rs-scale a (rs-inv (- 1 m))))))
           (if (not sol)
-              (error "risch: Эрмит — знаменатель не нормален (НОД(U·DV, V) ≠ 1)")
+              (begin
+                (set! rs-ne-reason-last "Эрмит — знаменатель не нормален (НОД(U·DV, V) ≠ 1)")
+                (rs-unknown "Эрмит — знаменатель не нормален (НОД(U·DV, V) ≠ 1)" (list U dV V)))
               (let* ((B (car sol)) (C (cadr sol)) (Vm (rs-pow V (- m 1))))
                 (rs-hermite-normal tw
                                    (rs-sub (rs-scale C (- 1 m)) (rs-mul U (rs-deriv-poly tw B)))
@@ -82,12 +86,14 @@
 ; r = P + as/ds (многочлен + специальная часть). d ≠ 0.
 (define (rs-hermite tw a d)
   (let* ((cr (rs-canonical tw a d)) (nf (cadr cr)) (sf (caddr cr)) (dn (cadr nf)) (c (rs-inv (car dn)))
-         (res (rs-hermite-normal tw (rs-scale (car nf) c) (rs-scale dn c) (list '() (list 1))))
-         (h (cadr res)) (qr (rs-divmod (car h) (cadr h)))             ; для Dθ степени ≥ 2 (tan) в h может появиться многочлен
-         (p (rs-add (car cr) (car qr))))
-    (list (rs-frac-cancel (car res))
-          (rs-frac-cancel (list (cadr qr) (cadr h)))
-          (rs-frac-cancel (list (rs-add (rs-mul p (cadr sf)) (car sf)) (cadr sf))))))
+         (res (rs-hermite-normal tw (rs-scale (car nf) c) (rs-scale dn c) (list '() (list 1)))))
+    (if (not res)
+        #f
+        (let* ((h (cadr res)) (qr (rs-divmod (car h) (cadr h)))      ; для Dθ степени ≥ 2 (tan) в h может появиться многочлен
+               (p (rs-add (car cr) (car qr))))
+          (list (rs-frac-cancel (car res))
+                (rs-frac-cancel (list (cadr qr) (cadr h)))
+                (rs-frac-cancel (list (rs-add (rs-mul p (cadr sf)) (car sf)) (cadr sf))))))))
 
 ; ---------- Лазар — Риобу — Трагер ----------
 (define (rs-kappa lower p) (rs-trim (map (lambda (c) (rs-deriv lower c)) p)))
