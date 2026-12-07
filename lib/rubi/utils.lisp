@@ -3794,14 +3794,32 @@
 ; правило Rubi не срабатывало на форме, которую мы не умеем раскрыть.
 
 ; (a+b*x) -> (a b); #f, если форма другая или a,b зависят от x
+; MatchQ[u, a_.+b_.*x_] источника (IUF.m:1419-1423) над плоским Times: b может быть
+; подпроизведением, например (+ d (* c d x)) -> (d (* c d)); образец ac-match такого
+; связывания не даёт, поэтому второе слагаемое разбирается здесь.
+(define (rubi-binom-parts-pair a p x)
+  (and (not (contains-sym? a x))
+       (pair? p) (equal? (car p) '*)
+       (let ((xs (filter (lambda (f) (equal? f x)) (cdr p)))
+             (rs (filter (lambda (f) (not (equal? f x))) (cdr p))))
+         (and (equal? (length xs) 1) (pair? rs)
+              (not (contains-sym? (cons '* rs) x))
+              (list a (if (null? (cdr rs)) (car rs) (cons '* rs)))))))
+
+(define (rubi-binom-parts-flat base x)
+  (and (pair? base) (equal? (car base) '+) (equal? (length base) 3)
+       (or (rubi-binom-parts-pair (cadr base) (caddr base) x)
+           (rubi-binom-parts-pair (caddr base) (cadr base) x))))
+
 (define (rubi-binom-parts base x)
   (let ((m (ac-match (quote (+ ?a (* ?b x))) base :identities #t)))
-    (and m
-         (let ((a (cadr (assoc (quote ?a) m)))
-               (b (cadr (assoc (quote ?b) m))))
-           (and (not (contains-sym? a x)) (not (contains-sym? b x))
-                (not (equal? b 0))
-                (list a b))))))
+    (if m
+        (let ((a (cadr (assoc (quote ?a) m)))
+              (b (cadr (assoc (quote ?b) m))))
+          (and (not (contains-sym? a x)) (not (contains-sym? b x))
+               (not (equal? b 0))
+               (list a b)))
+        (rubi-binom-parts-flat base x))))
 
 (define (rubi-sum-length u)
   (if (rubi-sumq u) (length (cdr u)) 0))
@@ -4229,11 +4247,15 @@
 
 ; знаменатель -> список (множитель . кратность); при quad допускаются и неприводимые квадратные
 ; множители: Apart исходника Rubi раскладывает и их (1/(x*(a+c x^2)) -> 1/(a x) - c x/(a(a+c x^2))).
+; Третий аргумент skip: множители без x (d³ в d³·x²·(1+c x)³) идут в коэффициенты, как в Apart источника;
+; без него (прежнее поведение) такой множитель отменял разложение.
 (define (rubi-den-factors den x &rest more)
-  (let ((quad (and (pair? more) (car more))))
+  (let ((quad (and (pair? more) (car more)))
+        (skip (and (pair? more) (pair? (cdr more)) (cadr more))))
     (let ((f (factor den)))
       (let loop ((fs (if (rubi-productq f) (cdr f) (list f))) (acc '()))
         (cond ((null? fs) (reverse acc))
+              ((and skip (not (contains-sym? (car fs) x))) (loop (cdr fs) acc))
               ((and (pair? (car fs)) (equal? (car (car fs)) '^))
                (let ((b (cadr (car fs))) (m (caddr (car fs)))
                      (d (rubi-safe-degree (cadr (car fs)) x)))
@@ -4274,11 +4296,76 @@
 
 ; разложение рациональной функции на простейшие; quad — учитывать квадратные множители
 ; (числитель A+B*x). Без quad — только линейные множители (прежнее поведение).
+; Множители знаменателя по записи u: (^ b -n) с b степени 1 (при quad и 2). Нужны, когда `factor` не раскладывает
+; развёрнутый знаменатель с мнимыми коэффициентами ((1 + i·c·x)³·x²), а Apart источника раскладывает.
+(define (rubi-den-factors-from-u u x quad)
+  (let loop ((fs (if (rubi-productq u) (cdr u) (list u))) (acc '()))
+    (cond ((null? fs) (and (pair? acc) (reverse acc)))
+          ((and (pair? (car fs)) (equal? (car (car fs)) '^) (equal? (length (car fs)) 3)
+                (integer? (caddr (car fs))) (< (caddr (car fs)) 0))
+           (let ((d (rubi-safe-degree (cadr (car fs)) x)))
+             (and (or (equal? d 1) (and quad (equal? d 2)))
+                  (loop (cdr fs) (cons (cons (cadr (car fs)) (- (caddr (car fs)))) acc)))))
+          (else (loop (cdr fs) acc)))))
+
+; множители, по записи u, дают знаменатель den с точностью до множителя без x (иначе разложение было бы ложным)
+(define (rubi-den-factors-check facs den x)
+  (and facs
+       (let* ((p (expand (cons '* (map (lambda (f) (list '^ (car f) (cdr f))) facs))))
+              (q (try (poly-quotient den p x) (lambda (err) #f)))
+              (r (try (poly-remainder den p x) (lambda (err) #f))))
+         (and q r (equal? (simplify r) 0) (not (contains-sym? q x)) facs))))
+
+; Apart источника (Together над Q(I)): квадратный множитель, делящийся на линейный (1 + c²x² на 1 + i·c·x),
+; раскладывается: B = L·M, кратность L растёт на кратность B. Нужен при мнимой единице в знаменателе:
+; `factor` ядра раскладывает только над целыми, и базис (1+icx)², (1+c²x²) не взаимно прост.
+(define (rubi-gauss-split facs x)
+  (let loop ((fs facs))
+    (let ((hit (let find ((l fs))
+                 (cond ((null? l) #f)
+                       ((equal? (rubi-safe-degree (car (car l)) x) 2)
+                        (let ((lin (let f2 ((k fs))
+                                     (cond ((null? k) #f)
+                                           ((and (equal? (rubi-safe-degree (car (car k)) x) 1)
+                                                 (let ((r (try (poly-remainder (car (car l)) (car (car k)) x)
+                                                               (lambda (err) #f))))
+                                                   (and r (equal? (simplify r) 0))))
+                                            (car k))
+                                           (else (f2 (cdr k)))))))
+                          (if lin (list (car l) lin) (find (cdr l)))))
+                       (else (find (cdr l)))))))
+      (if (not hit)
+          fs
+          (let* ((b (car hit)) (lin (cadr hit))
+                 (mq (expand (poly-quotient (car b) (car lin) x)))
+                 (rest (filter (lambda (e) (and (not (equal? e b)) (not (equal? e lin)))) fs)))
+            (loop (cons (cons mq (cdr b))
+                        (cons (cons (car lin) (+ (cdr lin) (cdr b))) rest))))))))
+
+; в u нет нецелых степеней x-зависимого основания (корней по x): Apart источника раскладывает знаменатель,
+; в числителе допустимы функции (atanh(c x)), но не радикалы от x — для них прежнее поведение (знаменатель с
+; множителем без x не раскладывается): иначе разложение числителя с корнями уводит вложенный Int в бюджет
+; (4.2.4.2/1195, 1302 терялись).
+(define (rubi-rational-in? e x)
+  (cond ((not (contains-sym? e x)) #t)
+        ((not (pair? e)) #t)
+        ((and (equal? (car e) '^) (equal? (length e) 3))
+         (and (integer? (caddr e)) (rubi-rational-in? (cadr e) x)))
+        (else (every? (lambda (a) (rubi-rational-in? a x)) (cdr e)))))
+
 (define (rubi-apart u x &rest more)
   (let* ((quad (and (pair? more) (car more)))
          (num (expand (numer u)))
          (den (expand (denom u)))
-         (facs (rubi-den-factors den x quad)))
+         (rat (rubi-rational-in? u x))
+         (facs (cond ((not rat) (rubi-den-factors den x quad))
+                     ((contains-sym? u '%i)
+                      (or (let ((g (rubi-den-factors-from-u u x quad)))
+                            (and g (rubi-den-factors-check (rubi-gauss-split g x) den x)))
+                          (rubi-den-factors den x quad #t)))
+                     (else
+                      (or (rubi-den-factors den x quad #t)
+                          (rubi-den-factors-check (rubi-den-factors-from-u u x quad) den x))))))
     (if (not facs)
         u
         (let* ((basis (rubi-apart-basis facs x))
@@ -4323,8 +4410,8 @@
                     u
                     (let* ((pairs (rubi-solve-pairs sol))
                            (val (lambda (v)
-                                  (let ((e (car (filter (lambda (eq) (equal? (cadr eq) v)) pairs))))
-                                    (and e (caddr e))))))
+                                  (let ((es (filter (lambda (eq) (and (pair? eq) (pair? (cdr eq)) (equal? (cadr eq) v))) pairs)))
+                                    (and (pair? es) (caddr (car es)))))))
                       (if (not (every? (lambda (v) (val v)) vars))
                           u
                           (let ((terms

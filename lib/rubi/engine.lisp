@@ -1506,6 +1506,11 @@
         ; (правила 2.1/2.3: F^(g (e+f x)), F^(c v)); без группировки exp(-4 x/n)*(a+b x)^p не находило ни одного правила
         ((and (equal? (car e) '^) (= (length e) 3) (not (contains-sym? (cadr e) x)))
          (list '^ (cadr e) (rubi-group-term (rubi-group-free (caddr e) x) x)))
+        ; INT.53b (Д2): аргумент функции — произведение с несколькими x-свободными множителями (sin(3·i·x) после
+        ; DeactivateTrig sinh(3x)): `Sin[e_.+f_.*x_]` источника берёт f = 3·i (Flat), а ac-match связывает ?f. с одним
+        ; множителем. Группируем так же, как показатель экспоненты выше (только вызовы функций, не + * ^).
+        ((and (symbol? (car e)) (not (member? (car e) '(+ * ^))) (pair? (cdr e)))
+         (cons (car e) (map (lambda (a) (rubi-group-term (rubi-group-free a x) x)) (cdr e))))
         (else (cons (car e) (map (lambda (a) (rubi-group-free a x)) (cdr e))))))
 ; RUBI.SYM.4: исходник Rubi сводит отрицательную степень тригонометрической функции к обратной голове
 ; (1/Cos[u] -> Sec[u], 1/Sin[u] -> Csc[u], 1/Tan[u] -> Cot[u], и обратно: 1/Sec[u] -> Cos[u]), причём

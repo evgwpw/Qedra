@@ -21,7 +21,7 @@
   "template": "tan(▢)",
   "summary": "тангенс; полюса (π/2 + πk) не вычисляются",
   "topic": "Арифметика и элементарные функции",
-  "example": null
+  "example": "eigen_root_num(tan(mu) = -mu/2, 1)"
  },
  {
   "name": "cot",
@@ -256,6 +256,22 @@
   "example": null
  },
  {
+  "name": "floor",
+  "signature": "floor(u)",
+  "template": "floor(▢)",
+  "summary": "целая часть ⌊u⌋: число или постоянная — целое, иначе форма floor(x)",
+  "topic": "Арифметика и элементарные функции",
+  "example": "integrate(floor(x), x, 0, 5)"
+ },
+ {
+  "name": "ceiling",
+  "signature": "ceiling(u)",
+  "template": "ceiling(▢)",
+  "summary": "потолок ⌈u⌉: наименьшее целое ≥ u; от выражения с символом — форма ceiling(x)",
+  "topic": "Арифметика и элементарные функции",
+  "example": null
+ },
+ {
   "name": "min",
   "signature": "min(a, b, ...)",
   "template": "min(▢, b, ...)",
@@ -294,22 +310,6 @@
   "summary": "численно в 12 точках главной ветви: numeric, mismatch или unknown; условие можно опустить (тогда…",
   "topic": "Арифметика и элементарные функции",
   "example": null
- },
- {
-  "name": "floor",
-  "signature": "floor(u)",
-  "template": "floor(▢)",
-  "summary": "целая часть ⌊u⌋: число или постоянная — целое, иначе форма floor(x)",
-  "topic": "Арифметика и элементарные функции",
-  "example": "floor(7/2)"
- },
- {
-  "name": "ceiling",
-  "signature": "ceiling(u)",
-  "template": "ceiling(▢)",
-  "summary": "потолок ⌈u⌉: наименьшее целое ≥ u; от выражения с символом — форма ceiling(x)",
-  "topic": "Арифметика и элементарные функции",
-  "example": "ceiling(7/2)"
  },
  {
   "name": "simplify",
@@ -1640,78 +1640,6 @@
   "example": null
  },
  {
-  "name": "pdsolve",
-  "signature": "pdsolve(уравнение, u(x,t), условия…, [x, 0, L], [t, 0, inf])",
-  "template": "pdsolve(▢, u(x,t), условия…, [x, 0, L], [t, 0, inf])",
-  "summary": "диспетчер: классификация, доказуемая несовместность условий (inconsistent)",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "pde_classify",
-  "signature": "pde_classify(уравнение, u(x,t))",
-  "template": "pde_classify(▢, u(x,t))",
-  "summary": "число переменных, порядок, линейность, квазилинейность, однородность, постоянные коэффициенты",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "pde_canonical",
-  "signature": "pde_canonical(уравнение, u(x,y))",
-  "template": "pde_canonical(▢, u(x,y))",
-  "summary": "канонический вид уравнения 2-го порядка с постоянными коэффициентами: тип, замена, уравнение",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "pde_check",
-  "signature": "pde_check(уравнение, u(x,t) = ответ, u(x,t), условия…, область…)",
-  "template": "pde_check(▢, u(x,t) = ответ, u(x,t), условия…, область…)",
-  "summary": "сертификат чужого ответа: true (остаток после подстановки точно 0, условия выполнены)",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "sturm_liouville",
-  "signature": "sturm_liouville(уравнение, X(x), условия…, [x, a, b])",
-  "template": "sturm_liouville(▢, X(x), условия…, [x, a, b])",
-  "summary": "задача Штурма–Лиувилля: собственные значения, функции и нормы",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "sturm_liouville_check",
-  "signature": "sturm_liouville_check(уравнение, X(x), φ, λ, условия…, [x, a, b])",
-  "template": "sturm_liouville_check(▢, X(x), φ, λ, условия…, [x, a, b])",
-  "summary": "сертификат подстановкой собственной функции в уравнение и условия: true (точно)",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "bessel_zero",
-  "signature": "bessel_zero(ν, k)",
-  "template": "bessel_zero(▢, k)",
-  "summary": "k-й положительный нуль функции Бесселя J_ν; от дробного ν (0.0) — число",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "eigen_root",
-  "signature": "eigen_root(уравнение, k)",
-  "template": "eigen_root(▢, k)",
-  "summary": "k-й положительный корень уравнения по mu — символьная голова",
-  "topic": "ОДУ",
-  "example": null
- },
- {
-  "name": "eigen_root_num",
-  "signature": "eigen_root_num(уравнение, k)",
-  "template": "eigen_root_num(▢, k)",
-  "summary": "число: k-й положительный корень уравнения по mu (сканирование и бисекция, полюса tan отбрасываются)",
-  "topic": "ОДУ",
-  "example": null
- },
- {
   "name": "ode_numeric",
   "signature": "ode_numeric(уравнение, y(x), [x, a, b], y(x0) = v, y'(x0) = w, …)",
   "template": "ode_numeric(▢, y(x), [x, a, b], y(x0) = v, y'(x0) = w, …)",
@@ -1733,6 +1661,326 @@
   "template": "plot_direction_field(▢, x, y, x0, x1, y0, y1)",
   "summary": "поле направлений y′ = f(x, y) в окне; в Lisp (plot-direction-field) дополнительно :curves ((x y)…",
   "topic": "ОДУ",
+  "example": null
+ },
+ {
+  "name": "pdsolve",
+  "signature": "pdsolve(уравнение, u(x,t), условия…, [x, 0, L], [t, 0, inf])",
+  "template": "pdsolve(▢, u(x, t), условия…, [x, 0, L], [t, 0, inf])",
+  "summary": "диспетчер: классификация, доказуемая несовместность условий (inconsistent); разделение переменных…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_canonical",
+  "signature": "pde_canonical(уравнение, u(x,y))",
+  "template": "pde_canonical(▢, u(x, y))",
+  "summary": "канонический вид уравнения 2-го порядка с постоянными коэффициентами: тип, замена xi(x,y)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_classify",
+  "signature": "pde_classify(уравнение, u(x,t))",
+  "template": "pde_classify(▢, u(x, t))",
+  "summary": "число переменных, порядок, линейность, квазилинейность, однородность, постоянные коэффициенты, тип…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_check",
+  "signature": "pde_check(уравнение, u(x,t) = ответ, u(x,t), условия…, область…)",
+  "template": "pde_check(▢, u(x, t) = ответ, u(x, t), условия…, область…)",
+  "summary": "сертификат чужого ответа: true (остаток после подстановки точно 0, условия выполнены), numeric (0…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville",
+  "signature": "sturm_liouville(уравнение, X(x), условия…, [x, a, b])",
+  "template": "sturm_liouville(▢, X(x), условия…, [x, a, b])",
+  "summary": "задача Штурма–Лиувилля: собственные значения, функции и нормы для X'' + lambda*X = 0 с условиями…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville_check",
+  "signature": "sturm_liouville_check(уравнение, X(x), φ, λ, условия…, [x, a, b])",
+  "template": "sturm_liouville_check(▢, X(x), φ, λ, условия…, [x, a, b])",
+  "summary": "сертификат подстановкой собственной функции в уравнение и условия: true (точно), numeric (корень…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "bessel_zero",
+  "signature": "bessel_zero(ν, k)",
+  "template": "bessel_zero(▢, k)",
+  "summary": "k-й положительный нуль функции Бесселя J_ν; от дробного ν (0.0) — число, bessel_zero(1/2, k) =…",
+  "topic": "Уравнения в частных производных",
+  "example": "bessel_zero(0.0, 1)"
+ },
+ {
+  "name": "eigen_root",
+  "signature": "eigen_root(уравнение, k)",
+  "template": "eigen_root(▢, k)",
+  "summary": "k-й положительный корень уравнения по mu — символьная голова (Робен: h*sin(mu*L) + mu*cos(mu*L) = 0)",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "eigen_root_num",
+  "signature": "eigen_root_num(уравнение, k)",
+  "template": "eigen_root_num(▢, k)",
+  "summary": "число: k-й положительный корень уравнения по mu (сканирование и бисекция, полюса tan отбрасываются)",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pdsolve_check",
+  "signature": "pdsolve_check(…)",
+  "template": "pdsolve_check(▢)",
+  "summary": "то же, что pde_check (имя по образцу pdsolve); для краевой задачи одной переменной —…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_solutions",
+  "signature": "pde_solutions(r)",
+  "template": "pde_solutions(▢)",
+  "summary": "части результата pdsolve: вектор уравнений [u(x, t) = …], статус (ok, partial, unknown…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_status",
+  "signature": "pde_status(r)",
+  "template": "pde_status(▢)",
+  "summary": "части результата pdsolve: вектор уравнений [u(x, t) = …], статус (ok, partial, unknown…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_term",
+  "signature": "pde_term(r)",
+  "template": "pde_term(▢)",
+  "summary": "части результата pdsolve: вектор уравнений [u(x, t) = …], статус (ok, partial, unknown…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_field",
+  "signature": "pde_field(r, \"check\")",
+  "template": "pde_field(▢, \"check\")",
+  "summary": "части результата pdsolve: вектор уравнений [u(x, t) = …], статус (ok, partial, unknown…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_scaling",
+  "signature": "pde_scaling(уравнение, u(x,t), условия…)",
+  "template": "pde_scaling(▢, u(x, t), условия…)",
+  "summary": "автомодельность без диспетчера: показатели масштабной группы, xi = x/t^β, анзац (pde_scaling(u_t =…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_similarity",
+  "signature": "pde_similarity(…)",
+  "template": "pde_similarity(▢)",
+  "summary": "автомодельность без диспетчера: показатели масштабной группы, xi = x/t^β, анзац (pde_scaling(u_t =…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_biharmonic_polynomials",
+  "signature": "pde_biharmonic_polynomials([x, y], N)",
+  "template": "pde_biharmonic_polynomials(▢, y], N)",
+  "summary": "бигармоническое: базис многочленов степени ≤ N с Δ²p = 0; радиальные решения в R^n (1, r^(2−n)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_biharmonic_radial",
+  "signature": "pde_biharmonic_radial(n)",
+  "template": "pde_biharmonic_radial(▢)",
+  "summary": "бигармоническое: базис многочленов степени ≤ N с Δ²p = 0; радиальные решения в R^n (1, r^(2−n)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_airy_stress",
+  "signature": "pde_airy_stress(phi, [x, y])",
+  "template": "pde_airy_stress(▢, [x, y])",
+  "summary": "бигармоническое: базис многочленов степени ≤ N с Δ²p = 0; радиальные решения в R^n (1, r^(2−n)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "pde_airy_check",
+  "signature": "pde_airy_check(phi, [x, y])",
+  "template": "pde_airy_check(▢, [x, y])",
+  "summary": "бигармоническое: базис многочленов степени ≤ N с Δ²p = 0; радиальные решения в R^n (1, r^(2−n)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_fundamental",
+  "signature": "green_fundamental(\"laplace\", n)",
+  "template": "green_fundamental(▢, n)",
+  "summary": "каталог фундаментальных решений: \"laplace\" (n ≥ 2), \"helmholtz\" (n = 2, 3, параметр k), \"heat\" (n…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_fundamental_check",
+  "signature": "green_fundamental_check(\"laplace\", n, ядро)",
+  "template": "green_fundamental_check(▢, n, ядро)",
+  "summary": "каталог фундаментальных решений: \"laplace\" (n ≥ 2), \"helmholtz\" (n = 2, 3, параметр k), \"heat\" (n…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_reflection",
+  "signature": "green_reflection(\"half-line\", …)",
+  "template": "green_reflection(▢, …)",
+  "summary": "отражения: green_reflection(\"heat\", \"half-line\", dirichlet), (\"laplace\", \"half-plane\", neumann)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_reflection_check",
+  "signature": "green_reflection_check(…)",
+  "template": "green_reflection_check(▢)",
+  "summary": "отражения: green_reflection(\"heat\", \"half-line\", dirichlet), (\"laplace\", \"half-plane\", neumann)…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_sl",
+  "signature": "green_sl(p, q, [x, a, b], левое, правое)",
+  "template": "green_sl(▢, q, [x, a, b], левое, правое)",
+  "summary": "функция Грина оператора −(p u′)′ + q u на отрезке (краевые условия dirichlet, neumann, robin(α…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_sl_check",
+  "signature": "green_sl_check(ядро, p, q, [x, a, b], левое, правое)",
+  "template": "green_sl_check(▢, p, q, [x, a, b], левое, правое)",
+  "summary": "функция Грина оператора −(p u′)′ + q u на отрезке (краевые условия dirichlet, neumann, robin(α…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_solve_sl",
+  "signature": "green_solve_sl(p, q, f, [x, a, b], левое, правое)",
+  "template": "green_solve_sl(▢, q, f, [x, a, b], левое, правое)",
+  "summary": "функция Грина оператора −(p u′)′ + q u на отрезке (краевые условия dirichlet, neumann, robin(α…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_series",
+  "signature": "green_series(\"interval\", L, левое, правое)",
+  "template": "green_series(▢, L, левое, правое)",
+  "summary": "билинейный ряд по собственным функциям и его проверка против замкнутой формы в пяти точках",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_series_check",
+  "signature": "green_series_check(…)",
+  "template": "green_series_check(▢)",
+  "summary": "билинейный ряд по собственным функциям и его проверка против замкнутой формы в пяти точках",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_kernel",
+  "signature": "green_kernel(g)",
+  "template": "green_kernel(▢)",
+  "summary": "части объекта Грина: ядро, статус, сертификат, поле по имени",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_status",
+  "signature": "green_status(g)",
+  "template": "green_status(▢)",
+  "summary": "части объекта Грина: ядро, статус, сертификат, поле по имени",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_certificate",
+  "signature": "green_certificate(g)",
+  "template": "green_certificate(▢)",
+  "summary": "части объекта Грина: ядро, статус, сертификат, поле по имени",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "green_field",
+  "signature": "green_field(g, \"left\")",
+  "template": "green_field(▢, \"left\")",
+  "summary": "части объекта Грина: ядро, статус, сертификат, поле по имени",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "bessel_eigen",
+  "signature": "bessel_eigen(ν, n, r, R)",
+  "template": "bessel_eigen(▢, n, r, R)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "bessel_eigen_check",
+  "signature": "bessel_eigen_check(ν, n, r, R, λ, φ)",
+  "template": "bessel_eigen_check(▢, n, r, R, λ, φ)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "legendre_eigen",
+  "signature": "legendre_eigen(n, θ)",
+  "template": "legendre_eigen(▢, θ)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "legendre_eigen_check",
+  "signature": "legendre_eigen_check(n, θ, λ, φ)",
+  "template": "legendre_eigen_check(▢, θ, λ, φ)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "bessel_zero_num",
+  "signature": "bessel_zero_num(ν, k)",
+  "template": "bessel_zero_num(▢, k)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "eigen_root_eval",
+  "signature": "eigen_root_eval(e)",
+  "template": "eigen_root_eval(▢)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
+  "example": null
+ },
+ {
+  "name": "sturm_liouville_orthogonality",
+  "signature": "sturm_liouville_orthogonality(решение)",
+  "template": "sturm_liouville_orthogonality(▢)",
+  "summary": "собственные функции Бесселя на [0, R] и Лежандра по θ с проверкой (уравнение, условие на конце…",
+  "topic": "Уравнения в частных производных",
   "example": null
  },
  {
@@ -2104,6 +2352,14 @@
   "example": "psi(2.0)"
  },
  {
+  "name": "zeta",
+  "signature": "zeta(s, a)",
+  "template": "zeta(▢, a)",
+  "summary": "дзета Гурвица Σ (k + a)^(−s); ζ(s, 1) = ζ(s), от float — число, d/da = −s·ζ(s+1, a)",
+  "topic": "Спецфункции",
+  "example": "zeta(2, 1)"
+ },
+ {
   "name": "EllipticF",
   "signature": "EllipticF(φ, k)",
   "template": "EllipticF(▢, k)",
@@ -2158,6 +2414,70 @@
   "summary": "главная ветвь W₀ функции Ламберта (W·e^W = x); W(0) = 0, W(e) = 1; от float — число (x ≥ −1/e)",
   "topic": "Спецфункции",
   "example": "lambert_w(1.0)"
+ },
+ {
+  "name": "hermite_h",
+  "signature": "hermite_h(n, x)",
+  "template": "hermite_h(▢, x)",
+  "summary": "физический многочлен Эрмита H_n(x), вес e^(−x²); целое n ≤ 60 — многочлен, иначе голова (DLMF 18.3)",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "laguerre_l",
+  "signature": "laguerre_l(n, alpha, x)",
+  "template": "laguerre_l(▢, alpha, x)",
+  "summary": "обобщённый многочлен Лагерра L_n^(α)(x), вес x^α·e^(−x); laguerre_l(n, x) — α = 0 (DLMF 18.3)",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "legendre_p",
+  "signature": "legendre_p(l, m, x)",
+  "template": "legendre_p(▢, m, x)",
+  "summary": "присоединённая функция Лежандра P_l^m(x) (Феррерс, с фазой Кондона — Шортли, DLMF 14.7.10)…",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "spherical_y",
+  "signature": "spherical_y(l, m, theta, phi)",
+  "template": "spherical_y(▢, m, theta, phi)",
+  "summary": "сферическая функция Y_l^m(θ, φ), нормирована на сфере (DLMF 14.30.1)",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "kummer_m",
+  "signature": "kummer_m(a, b, z)",
+  "template": "kummer_m(▢, b, z)",
+  "summary": "вырожденная гипергеометрическая M(a, b, z) = ₁F₁(a; b; z), DLMF 13.2.2 (не нормированная)",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "kummer_u",
+  "signature": "kummer_u(a, b, z)",
+  "template": "kummer_u(▢, b, z)",
+  "summary": "вырожденная гипергеометрическая U(a, b, z) Трикоми, DLMF 13.2.6; U(−n, b, z) — многочлен",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "whittaker_m",
+  "signature": "whittaker_m(k, mu, z)",
+  "template": "whittaker_m(▢, mu, z)",
+  "summary": "функция Уиттекера M_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·M(1/2+μ−κ, 1+2μ, z), DLMF 13.14.2",
+  "topic": "Спецфункции",
+  "example": null
+ },
+ {
+  "name": "whittaker_w",
+  "signature": "whittaker_w(k, mu, z)",
+  "template": "whittaker_w(▢, mu, z)",
+  "summary": "функция Уиттекера W_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·U(1/2+μ−κ, 1+2μ, z), DLMF 13.14.3",
+  "topic": "Спецфункции",
+  "example": null
  },
  {
   "name": "BesselJ",
@@ -2240,70 +2560,6 @@
   "example": null
  },
  {
-  "name": "hermite_h",
-  "signature": "hermite_h(n, x)",
-  "template": "hermite_h(▢, x)",
-  "summary": "физический многочлен Эрмита H_n(x), вес e^(−x²); целое n ≤ 60 — многочлен, иначе голова (DLMF 18.3)",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "laguerre_l",
-  "signature": "laguerre_l(n, alpha, x)",
-  "template": "laguerre_l(▢, alpha, x)",
-  "summary": "обобщённый многочлен Лагерра L_n^(α)(x), вес x^α·e^(−x); laguerre_l(n, x) — α = 0 (DLMF 18.3)",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "legendre_p",
-  "signature": "legendre_p(l, m, x)",
-  "template": "legendre_p(▢, m, x)",
-  "summary": "присоединённая функция Лежандра P_l^m(x) (Феррерс, с фазой Кондона — Шортли, DLMF 14.7.10)",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "spherical_y",
-  "signature": "spherical_y(l, m, theta, phi)",
-  "template": "spherical_y(▢, m, theta, phi)",
-  "summary": "сферическая функция Y_l^m(θ, φ), нормирована на сфере (DLMF 14.30.1)",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "kummer_m",
-  "signature": "kummer_m(a, b, z)",
-  "template": "kummer_m(▢, b, z)",
-  "summary": "вырожденная гипергеометрическая M(a, b, z) = ₁F₁(a; b; z), DLMF 13.2.2 (не нормированная)",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "kummer_u",
-  "signature": "kummer_u(a, b, z)",
-  "template": "kummer_u(▢, b, z)",
-  "summary": "вырожденная гипергеометрическая U(a, b, z) Трикоми, DLMF 13.2.6; U(−n, b, z) — многочлен",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "whittaker_m",
-  "signature": "whittaker_m(k, mu, z)",
-  "template": "whittaker_m(▢, mu, z)",
-  "summary": "функция Уиттекера M_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·M(1/2+μ−κ, 1+2μ, z), DLMF 13.14.2",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
-  "name": "whittaker_w",
-  "signature": "whittaker_w(k, mu, z)",
-  "template": "whittaker_w(▢, mu, z)",
-  "summary": "функция Уиттекера W_{κ,μ}(z) = e^(−z/2)·z^(μ+1/2)·U(1/2+μ−κ, 1+2μ, z), DLMF 13.14.3",
-  "topic": "Спецфункции",
-  "example": null
- },
- {
   "name": "Hypergeometric2F1",
   "signature": "Hypergeometric2F1(a, b, c, z)",
   "template": "Hypergeometric2F1(▢, b, c, z)",
@@ -2366,14 +2622,6 @@
   "summary": "дополнительная функция ошибок erfc(u)",
   "topic": "Спецфункции",
   "example": null
- },
- {
-  "name": "zeta",
-  "signature": "zeta(s, a)",
-  "template": "zeta(▢, a)",
-  "summary": "дзета Гурвица Σ (k + a)^(−s); ζ(s, 1) = ζ(s), от float — число, d/da = −s·ζ(s+1, a)",
-  "topic": "Спецфункции",
-  "example": "zeta(2, 2.5)"
  },
  {
   "name": "union",

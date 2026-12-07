@@ -480,6 +480,8 @@
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)
 (load (string-append lib-dir "specfun.lisp"))
+; Шаг DIFF.N: n-я производная при символьном n (diff-n, diff-n-check) — после specfun (Эрмит)
+(load (string-append lib-dir "diffn.lisp"))
 ; Шаг LL.5a: угловой момент — Клебш — Гордан, 3j/6j/9j, D-функции Вигнера, сертификаты (после specfun: legendre-p)
 (load (string-append lib-dir "angmom.lisp"))
 ; Шаг PDE.1: задача Штурма–Лиувилля, нули Бесселя, собственные функции (после fourier и specfun)

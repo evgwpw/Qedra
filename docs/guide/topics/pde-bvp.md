@@ -2,6 +2,8 @@
 
 Examples are Lisp forms in `lisp` blocks, run top to bottom in one fresh session; a line `;=>` after a form is the printed result it must give. Boundary value problems with data (step PDE.6b.1); same `pdsolve` and certificates `#t` / `numeric` / `partial` / `#f` as topic `pde`. Covered: **Neumann and Robin with data** (`u_x(0,t) = a`, `u_x(L,t) + h u(L,t) = b`, also functions `g(t)`) for heat and wave on a segment; sources (Duhamel); Laplace and Poisson in a rectangle, disc and ball; Neumann in a rectangle, disc, ball; heat in a disc with an insulated boundary (part 1); sphere data, `phi`-dependence with `J_m`, heat in a ball, half-line with general `g(t)`, `f(x)` (step PDE.6b.2). A data-free single mode folds into a closed answer.
 
+In the `math` tool: `pdsolve(u_t = k*u_xx, u(x,t), u_x(0,t) = 1, u_x(1,t) = 3, u(x,0) = 0, [x, 0, 1], [t, 0, inf])`, `pdsolve(u_rr + u_r/r + u_phiphi/r^2 = 0, u(r,phi), u_r(R,phi) = cos(2*phi), [r, 0, R])`; read `pde_status(r)`, `pde_field(r, "constants")`.
+
 ## Functions
 
 * `(pdsolve eq (u x t) cond ... [:domain ((x 0 L) (t 0 inf))] [:terms N])`: dispatcher; boundary data go to `separation` (rectangle, segment) or `separation-curvilinear` (disc, ball).

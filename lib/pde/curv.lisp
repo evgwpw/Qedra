@@ -42,7 +42,7 @@
 (define (pdc-match eq uv g)
   (let* ((vars (cdr uv)) (n (length vars)) (kind (car g))
          (tn (ch-table eq uv))
-         (tl (ch-table (list '= (laplace-beltrami uv (nth g 1) (nth g 2)) 0) uv))
+         (tl (ch-table (list '= (pde-quiet (lambda () (laplace-beltrami uv (nth g 1) (nth g 2)))) 0) uv))
          (N (car tn)) (L (car tl))
          (lrr (pde-c2 (nth tl 4) n 0 0)) (nrr (pde-c2 (nth tn 4) n 0 0)))
     (if (or (pde-zero? lrr) (pde-zero? nrr))
@@ -96,7 +96,7 @@
           (else (simplify (list '* -1 g))))))
 
 (define (pdc-harmonic? F g)
-  (pde-zero? (laplace-beltrami F (nth g 1) (nth g 2))))
+  (pde-zero? (pde-quiet (lambda () (laplace-beltrami F (nth g 1) (nth g 2))))))
 
 ; ---------- общий итог: проверка и выдача ----------
 

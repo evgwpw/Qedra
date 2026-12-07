@@ -1,0 +1,20 @@
+// УрЧП (PDE.0–PDE.8): pdsolve выбирает метод сам, ответ выдаётся только с пройденным сертификатом; pde_check проверяет чужой ответ.
+// Нет метода — status unknown (а не «решения нет»); нелинейное уравнение вне Бюргерса и Баренблатта — честный отказ.
+// Перенос: характеристики
+pde_solutions(pdsolve(u_t + 2*u_x = 0, u(x,t), u(x,0) = sin(x)))
+// Волна на прямой: Даламбер
+pde_solutions(pdsolve(u_tt = c^2*u_xx, u(x,t), u(x,0) = sin(x), u_t(x,0) = 0))
+// Тепло на отрезке: разделение переменных, одна мода
+pde_solutions(pdsolve(u_t = k*u_xx, u(x,t), u(0,t) = 0, u(pi,t) = 0, u(x,0) = sin(x), [x, 0, pi], [t, 0, inf]))
+// Тепло на полупрямой: преобразование Лапласа
+pde_solutions(pdsolve(u_t = k*u_xx, u(x,t), u(0,t) = 1, u(x,0) = 0, [x, 0, inf], [t, 0, inf]))
+// Лаплас в круге: u(R, φ) = cos 2φ
+pde_solutions(pdsolve(u_rr + u_r/r + u_phiphi/r^2 = 0, u(r,phi), u(R,phi) = cos(2*phi), [r, 0, R]))
+// Точечный источник: функция Грина в пространстве
+pde_solutions(pdsolve(u_xx + u_yy + u_zz = -dirac(x)*dirac(y)*dirac(z), u(x,y,z)))
+// Проверка чужого ответа: верный, неверный показатель, неверная нормировка источника
+pdsolve_check(u_t = u_xx, u(x,t) = exp(-t)*sin(x), u(x,t))
+pdsolve_check(u_t = u_xx, u(x,t) = exp(-3*t)*sin(2*x), u(x,t))
+pdsolve_check(u_xx + u_yy + u_zz = -dirac(x)*dirac(y)*dirac(z), u(x,y,z) = 1/(2*pi*sqrt(x^2 + y^2 + z^2)), u(x,y,z))
+// Честный отказ
+pde_status(pdsolve(u_t = sin(u_x)*u_xx, u(x,t)))

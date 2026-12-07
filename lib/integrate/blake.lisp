@@ -13,6 +13,8 @@
 ;   s — монический делитель степени N/2 многочлена D (перебор по factor-list), a₂ = старший коэффициент r, a₀ — остаток;
 ;   k = N/2 — тот же поиск для обращённого многочлена. Рациональная часть: R̃ = a(u)/b(u) — линейная система по значениям в
 ;   рациональных точках (nullspace над ℚ); степень R̃ известна заранее: deg g / deg u.
+;   BLAKE.3: после шаблонов lin/quad кандидаты `moeb` (инволюция ветвных точек σ, u = x + σ(x)) и `shift` (u = r/(x − x₀)ᴷ, x₀ — корень r,
+;   K кратно m, K ≤ 2N) — см. раздел «BLAKE.3» ниже; общий решатель R̃ и проверка int-check те же.
 ; Внутренние имена: bk-.
 (module integrate
   (export int-blake int-blake-stats without-blake))
@@ -343,6 +345,267 @@
              (set! bk-depth (- bk-depth 1)))))
     r))
 
+; ---------- BLAKE.3: вычисляемые инволюции ветвных точек ----------
+; Источник: S. Blake, arXiv:2604.27806 (обобщение алгоритма Гурса), Гурса 1887. Дробно-линейная инволюция σ(x) = (ax + b)/(cx − a)
+; переставляет ветвные точки (корни r и ∞ при N не кратном m) парами; её инвариант u = x + σ(x) = (cx² + b)/(cx − a)
+; (при c = 0 — u = x(ax + b)) понижает степень: r = κ·w(x)^m·ρ(u(x)), w — рациональная функция, ρ — рациональная функция u.
+; Тогда ∫ R(x)·r^(j/m) dx = ∫ R̃(u)·ρ̂(u)^(j/m) du, ρ̂ = κρ, а R̃(u(x)) = R(x)·w^j/u′ ищется тем же решателем bk-solve-rational
+; (отказ degree-mismatch/no-rational — дифференциал не инвариантен относительно σ). Шаблон u = s/xᵏ — частный случай σ = c/x.
+; σ ищется БЕЗ корней: каждая орбита ветвных точек даёт линейное условие a·S + b − c·P = 0 на (a, b, c) (S, P — сумма и произведение
+; пары: два рациональных корня, корни неприводимого квадратного множителя; ∞ ↔ X: a = cX; неподвижная точка φ: 2φ·a + b − φ²·c = 0);
+; два условия на непересекающихся орбитах определяют σ (векторное произведение); неподвижные точки — квадратный множитель, пропорциональный
+; c·x² − 2a·x − b. Разложение r = κ·w^m·ρ(u) строится по классам неприводимых множителей (стабильный f = V^k·P(u), пара f·σf, фиксированный
+; f² = V^k·P(u), множитель (x − a/c) ↔ ∞), показатели при множителях — в таблице net: все должны делиться на m. Ответ проверяет int-check.
+(define (bk-ppow p n) (if (= n 0) '(1) (bk-pmul p (bk-ppow p (- n 1)))))
+(define (bk-monic p)
+  (let ((t (bk-trim p)))
+    (if (null? t) '() (bk-pscale (bk-n (/ 1 (bk-lc t))) t))))
+(define (bk-peq? a b) (null? (bk-trim (bk-padd a (bk-pscale -1 b)))))
+(define (bk-coef p i) (if (< i (length p)) (nth p i) 0))
+; остаток от деления многочленов
+(define (bk-prem a0 b0)
+  (let ((b (bk-trim b0)))
+    (let loop ((a (bk-trim a0)))
+      (if (< (bk-deg a) (bk-deg b)) a
+          (let* ((sh (- (bk-deg a) (bk-deg b)))
+                 (q (bk-n (/ (bk-lc a) (bk-lc b))))
+                 (sub (append (map (lambda (i) 0) (range sh)) (bk-pscale q b))))
+            (loop (bk-trim (bk-padd a (bk-pscale -1 sub)))))))))
+; f^σ(x) = D(x)^d·f(σ(x)) = Σ fᵢ·(ax + b)ⁱ·(cx − a)^(d−i)
+(define (bk-sigma-poly f a b c)
+  (let* ((d (bk-deg f)) (al (bk-trim (list b a))) (dl (bk-trim (list (bk-n (- a)) c))))
+    (foldl (lambda (acc i)
+             (bk-padd acc (bk-pscale (nth f i) (bk-pmul (bk-ppow al i) (bk-ppow dl (- d i))))))
+           '() (range (+ d 1)))))
+; f = Σ pⱼ·Uʲ·V^(k−j) — коэффициенты P (степень k) или #f
+(define (bk-pencil f k ul vl)
+  (let* ((basis (map (lambda (j) (bk-pmul (bk-ppow ul j) (bk-ppow vl (- k j)))) (range (+ k 1))))
+         (rows (map (lambda (i) (append (map (lambda (bj) (bk-coef bj i)) basis) (list (bk-n (* -1 (bk-coef f i))))))
+                    (range (+ (* 2 k) 1))))
+         (ns (nullspace rows)))
+    (and (= (length ns) 1)
+         (let* ((v (car ns)) (tt (nth v (+ k 1))))
+           (and (not (bk-zero? tt))
+                (map (lambda (j) (bk-n (/ (nth v j) tt))) (range (+ k 1))))))))
+
+(define (bk-cross3 u v)
+  (let ((x1 (nth u 0)) (y1 (nth u 1)) (z1 (nth u 2)) (x2 (nth v 0)) (y2 (nth v 1)) (z2 (nth v 2)))
+    (map bk-n (list (- (* y1 z2) (* z1 y2)) (- (* z1 x2) (* x1 z2)) (- (* x1 y2) (* y1 x2))))))
+(define (bk-sig-norm s)
+  (let* ((a (nth s 0)) (b (nth s 1)) (c (nth s 2))
+         (d (cond ((not (bk-zero? c)) c) ((not (bk-zero? a)) a) (else b))))
+    (map (lambda (v) (bk-n (/ v d))) s)))
+(define (bk-pairvec x y)
+  (cond ((equal? x 'inf) (list 1 0 (bk-n (- y))))
+        ((equal? y 'inf) (list 1 0 (bk-n (- x))))
+        (else (list (bk-n (+ x y)) 1 (bk-n (- (* x y)))))))
+(define (bk-fixvec x)
+  (if (equal? x 'inf) (list 0 0 1) (list (bk-n (* 2 x)) 1 (bk-n (- (* x x))))))
+
+; кандидаты σ = (a b c) по множителям fl = ((монический многочлен . кратность) …), N = nn
+(define (bk-moeb-sigmas fl m nn)
+  (let* ((einf (modulo (- nn) m))
+         (pts (append
+               (filter (lambda (p) p)
+                       (map (lambda (fe) (and (= (bk-deg (car fe)) 1) (cons (bk-n (- (car (car fe)))) (cdr fe)))) fl))
+               (if (= einf 0) '() (list (cons 'inf einf)))))
+         (np (length pts))
+         (quads (filter (lambda (fe) (= (bk-deg (car fe)) 2)) fl))
+         (pc (let loop1 ((i 0) (acc '()))
+               (if (>= i np) acc
+                   (loop1 (+ i 1)
+                          (let loop2 ((j (+ i 1)) (acc acc))
+                            (if (>= j np) acc
+                                (loop2 (+ j 1)
+                                       (if (= (modulo (cdr (nth pts i)) m) (modulo (cdr (nth pts j)) m))
+                                           (cons (cons (bk-pairvec (car (nth pts i)) (car (nth pts j))) (list i j)) acc)
+                                           acc))))))))
+         (fc (map (lambda (i) (cons (bk-fixvec (car (nth pts i))) (list i))) (range np)))
+         (qc (map (lambda (q)
+                    (let ((f (car (nth quads q))))
+                      (cons (list (bk-n (- (nth f 1))) 1 (bk-n (- (car f)))) (list (+ 100 q)))))
+                  (range (length quads))))
+         (conds (append pc fc qc))
+         (nc (length conds))
+         (raw (append
+               (map (lambda (fe) (let ((f (car fe))) (list (bk-n (/ (- (nth f 1)) 2)) (bk-n (- (car f))) 1))) quads)
+               (let loop1 ((i 0) (acc '()))
+                 (if (>= i nc) acc
+                     (loop1 (+ i 1)
+                            (let loop2 ((j (+ i 1)) (acc acc))
+                              (if (>= j nc) acc
+                                  (loop2 (+ j 1)
+                                         (if (any? (lambda (u) (member? u (cdr (nth conds j)))) (cdr (nth conds i)))
+                                             acc
+                                             (cons (bk-cross3 (car (nth conds i)) (car (nth conds j))) acc))))))))))
+         (good (filter (lambda (s)
+                         (and (not (every? bk-zero? s))
+                              (not (bk-zero? (+ (* (nth s 0) (nth s 0)) (* (nth s 1) (nth s 2)))))))
+                       raw)))
+    (let loop ((l good) (acc '()))
+      (if (null? l) (reverse acc)
+          (let ((s (bk-sig-norm (car l))))
+            (loop (cdr l) (if (member? s acc) acc (cons s acc))))))))
+
+(define (bk-find-fac l p) (cond ((null? l) #f) ((bk-peq? (car (car l)) p) (car l)) (else (bk-find-fac (cdr l) p))))
+(define (bk-net-add tb f d)
+  (cond ((null? tb) (list (cons f d)))
+        ((bk-peq? (car (car tb)) f) (cons (cons (car (car tb)) (+ (cdr (car tb)) d)) (cdr tb)))
+        (else (cons (car tb) (bk-net-add (cdr tb) f d)))))
+
+; разложение r = κ·w^m·ρ(u) для σ: (w ρ̂ U V) — выражения w(x), ρ̂(us), многочлены U, V (списки), или #f
+(define (bk-moeb-build rc fl m sg x us)
+  (let* ((a (nth sg 0)) (b (nth sg 1)) (c (nth sg 2))
+         (c0 (bk-zero? c))
+         (dl (bk-trim (list (bk-n (- a)) c)))
+         (ul (if c0 (bk-pmul '(0 1) (bk-trim (list b a))) (bk-trim (list b 0 c))))
+         (vl (if c0 '(1) dl))
+         (dm (and (not c0) (bk-monic dl)))
+         (fx (bk-trim (list (bk-n (- b)) (bk-n (* -2 a)) c))))
+    (let loop ((todo fl) (parts '()))
+      (if (null? todo)
+          (bk-moeb-finish rc fl m parts vl dm x us ul)
+          (let* ((f (car (car todo))) (e (cdr (car todo))) (d (bk-deg f)) (rest (cdr todo)))
+            (cond
+              ((and dm (= d 1) (bk-peq? f dm)) (loop rest parts))
+              ((null? (bk-prem fx f))
+               (if (and (even? m) (odd? e)) #f
+                   (let* ((s (if (odd? e) 1 0)) (n (/ (- e (* m s)) 2))
+                          (pn (bk-pmul f f)) (pp (bk-pencil pn d ul vl)))
+                     (and pp (loop rest (cons (list pp n d (list (cons f 2))) parts))))))
+              (else
+               (let ((fs (bk-monic (bk-sigma-poly f a b c))))
+                 (cond
+                   ((bk-peq? fs f)
+                    (and (even? d)
+                         (let ((pp (bk-pencil f (quotient d 2) ul vl)))
+                           (and pp (loop rest (cons (list pp e (quotient d 2) (list (cons f 1))) parts))))))
+                   (else
+                    (let ((g (bk-find-fac rest fs)))
+                      (and g
+                           (= (modulo e m) (modulo (cdr g) m))
+                           (let* ((pn (bk-pmul f (car g))) (pp (bk-pencil pn d ul vl)))
+                             (and pp (loop (filter (lambda (h) (not (bk-peq? (car h) (car g)))) rest)
+                                           (cons (list pp e d (list (cons f 1) (cons (car g) 1))) parts))))))))))))))))
+
+(define (bk-moeb-finish rc fl m parts vl dm x us ul)
+  (let* ((kk (foldl (lambda (acc p) (+ acc (* (nth p 1) (nth p 2)))) 0 parts))
+         (net1 (foldl (lambda (tb p)
+                        (foldl (lambda (tb2 fm) (bk-net-add tb2 (car fm) (* -1 (nth p 1) (cdr fm)))) tb (nth p 3)))
+                      (map (lambda (fe) (cons (car fe) (cdr fe))) fl) parts))
+         (net (if dm (bk-net-add net1 dm kk) net1)))
+    (and (every? (lambda (fe) (= (modulo (cdr fe) m) 0)) net)
+         (let* ((kap (bk-n (* (bk-lc rc) (^ (bk-lc vl) kk))))
+                (wx (cons '* (map (lambda (fe) (list '^ (bk-poly-expr (car fe) x) (quotient (cdr fe) m)))
+                                  (filter (lambda (fe) (not (= (cdr fe) 0))) net))))
+                (rho (together (cons '* (cons kap (map (lambda (p) (list '^ (bk-poly-expr (car p) us) (nth p 1))) parts)))))
+                ; контроль тождества r = w^m·ρ̂(u) в точке x₀ (точная арифметика)
+                (x0 17/5)
+                (u0 (bk-n (/ (bk-peval ul x0) (bk-peval vl x0))))
+                (lhs (bk-peval rc x0))
+                (rhs (bk-n (* (^ (subst (list (list x x0)) wx) m) (subst (list (list us u0)) rho)))))
+           (and (bk-zero? (- lhs rhs))
+                (list wx rho ul vl))))))
+
+(define (bk-back-g e us ux rho r m wx)
+  (cond ((equal? e us) ux)
+        ((not (pair? e)) e)
+        ((and (equal? (car e) '^) (= (length e) 3) (bk-rat? (nth e 2)) (not (integer? (nth e 2)))
+              (integer? (* m (nth e 2))) (contains-sym? (nth e 1) us)
+              (bk-zero? (list '+ (nth e 1) (list '* -1 rho))))
+         (list '* (list '^ r (nth e 2)) (list '^ wx (- (* m (nth e 2))))))
+        ((and (equal? (car e) 'sqrt) (= (length e) 2) (even? m) (contains-sym? (nth e 1) us)
+              (bk-zero? (list '+ (nth e 1) (list '* -1 rho))))
+         (list '* (list '^ r 1/2) (list '^ wx (- (/ m 2)))))
+        (else (cons (car e) (map (lambda (v) (bk-back-g v us ux rho r m wx)) (cdr e))))))
+
+; степень R̃ (число неизвестных линейной системы 2(ρ+1)) ограничена: у больших систем рациональная арифметика не укладывается в бюджет
+(define bk-moeb-max-rho 6)
+; с параметрами символьный nullspace растёт быстро (ρ = 5: минуты, прервать нельзя) — у найденных ответов ρ ≤ 3
+(define bk-moeb-max-rho-par 3)
+; бюджет всех кандидатов BLAKE.3 (σ и сдвиги) — 3/4 бюджета метода (6 с из 8; растёт вместе с int-blake-time-limit в тестах);
+; проверяется между кандидатами
+(define bk-moeb-t0 0)
+(define (bk-moeb-over?) (> (- (clock-us) bk-moeb-t0) (* 750000 int-blake-time-limit)))
+
+(define bk-moeb-rho 0)
+(define (bk-moeb-solve uf gf)
+  (let ((eu (max (bk-deg (car uf)) (bk-deg (cdr uf))))
+        (dg (max (bk-deg (car gf)) (bk-deg (cdr gf)))))
+    (cond ((<= eu 0) #f)
+          ((= (bk-deg (car gf)) -1) #f)
+          ((not (= (modulo dg eu) 0)) (bk-fail! 'degree-mismatch))
+          ((> (quotient dg eu)
+              (if (any? (lambda (c) (not (number? c))) (append (car uf) (cdr uf) (car gf) (cdr gf)))
+                  bk-moeb-max-rho-par bk-moeb-max-rho))
+           (bk-fail! 'degree-mismatch))
+          (else (set! bk-moeb-rho (quotient dg eu)) (bk-solve-rational uf gf)))))
+
+(define (bk-try-moeb f x rat r m j us ux wx rho info)
+  (let* ((up (diff x ux))
+         (g (together (list '* rat (list '^ wx j) (list '^ up -1))))
+         (uf (bk-ratf ux x))
+         (gf (bk-ratf g x))
+         (sol (begin (bk-log 'try info) (bk-log 'w-rho-u (list wx rho ux)) (bk-log 'g g)
+                     (bk-moeb-solve uf gf))))
+    (bk-log 'solved sol)
+    (and sol
+         (let* ((a (car sol)) (b (cadr sol))
+                (ru (together (list '/ (bk-poly-expr a us) (bk-poly-expr b us))))
+                (integrand (list '* ru (list '^ rho (/ j m))))
+                (iu (try (int-blake-recurse integrand us) (lambda (e) #f))))
+           (bk-log 'u-integral iu)
+           (cond ((not iu) (bk-fail! 'u-integral-fails))
+                 (else
+                  (let* ((F0 (bk-back-g iu us ux rho r m wx))
+                         (F (try (simplify F0) (lambda (e) F0))))
+                    (bk-log 'back F)
+                    (set! bk-info (append info (list 'rho bk-moeb-rho)))
+                    (cond ((int-check F f x) (bk-note-conds! F x) F)
+                          ; чётное m: √(w^m·ρ̂) = |w|^(m/2)·√ρ̂ — вариант с |w| и знаком (w/|w|)^j
+                          ((even? m)
+                           (let* ((G0 (list '* (list '^ (list '* wx (list '^ (list 'abs wx) -1)) j)
+                                            (bk-back-g iu us ux rho r m (list 'abs wx))))
+                                  (G (try (simplify G0) (lambda (e) G0))))
+                             (bk-log 'signed G)
+                             (if (bk-numeric-ok? G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))
+                          (else (bk-fail! 'check-fails))))))))))
+
+(define (bk-moeb-run f x rat r m j nn us)
+  (let* ((rc (bk-coefs r x))
+         (fl (map (lambda (fk) (cons (bk-monic (bk-coefs (car fk) x)) (cadr fk)))
+                  (filter (lambda (fk) (> (bk-deg (bk-coefs (car fk) x)) 0)) (cdr (factor-list r)))))
+         (ss (begin (set! bk-moeb-t0 (clock-us)) (bk-moeb-sigmas fl m nn))))
+    (bk-log 'sigmas ss)
+    (or (let sloop ((l ss))
+          (and (pair? l)
+               (not (bk-moeb-over?))
+               (or (let ((bd (bk-moeb-build rc fl m (car l) x us)))
+                     (and bd
+                          (let ((ux (together (list '/ (bk-poly-expr (nth bd 2) x) (bk-poly-expr (nth bd 3) x)))))
+                            (bk-try-moeb f x rat r m j us ux (car bd) (cadr bd) (list 'moeb (car l))))))
+                   (sloop (cdr l)))))
+        (bk-shift-run f x rat r m j nn us fl))))
+
+; u = r/(x − x₀)^K с x₀ — рациональный корень r и K кратным m, K ≤ 2N (шаблон Блейка u = r/xᴷ сдвинут в ветвную точку и не ограничен
+; K ≤ N: эталон 568 — z = y/(x − a)², K = 4 при N = 3); r = w^m·u, w = (x − x₀)^(K/m)
+(define (bk-shift-run f x rat r m j nn us fl)
+  (let ((roots (filter (lambda (p) p)
+                       (map (lambda (fe) (and (= (bk-deg (car fe)) 1) (bk-n (- (car (car fe)))))) fl))))
+    (let rloop ((rs roots))
+      (and (pair? rs)
+           (or (let ((x0 (car rs)))
+                 (let kloop ((kk m))
+                   (and (<= kk (* 2 nn))
+                        (not (bk-moeb-over?))
+                        (or (and (not (and (bk-zero? x0) (<= kk nn)))
+                                 (let* ((base (if (bk-zero? x0) x (list '+ x (list '* -1 x0))))
+                                        (ux (together (list '* r (list '^ base (- kk)))))
+                                        (wx (list '^ base (/ kk m))))
+                                   (bk-try-moeb f x rat r m j us ux wx us (list 'shift x0 kk))))
+                            (kloop (+ kk m))))))
+               (rloop (cdr rs)))))))
+
 ; ---------- главная функция ----------
 (define (bk-candidates r m nn x)
   ; список (вид параметры …)
@@ -356,7 +619,9 @@
           (let loop ((k 0) (acc '()))
             (if (>= k h) (reverse acc) (loop (+ k 1) (cons (list 'quad k) acc))))
           (list (list 'quad-rev)))
-         '()))))
+         '())
+     ; BLAKE.3: инволюции ветвных точек (после прежних дешёвых кандидатов)
+     (list (list 'moeb)))))
 
 (define (bk-run-reduced f x g)
   (set! bk-why 'reduced-fails)
@@ -392,6 +657,7 @@
                                                 (rad (expand (list '+ (list '* a2 (list '^ us 2)) a0))))
                                            (bk-try-sub f x rat r m j us ux rad (* 2 k) (list 'quad k)))
                                          (sloop (cdr sets)))))))
+                           ((equal? (car c) 'moeb) (bk-moeb-run f x rat r m j nn us))
                            (else
                             ; k = N/2: обращённый многочлен
                             (let* ((rev (reverse rc)) (sets (bk-sq-sets rev 0)))

@@ -5,6 +5,7 @@ Derivatives, limits, series. Examples are Lisp forms in `lisp` blocks, run top t
 ## Functions
 
 * `(diff x e)`: derivative of `e` by `x`; THE VARIABLE COMES FIRST (`(diff e x)` is an error). Unknown functions stay: `(diff 'x '(f x))` is `(diff (f x) x)`.
+* `(diff-n e x n)`: n-th derivative with a non-negative integer or symbolic `n` (math language `diff(e, x, n)`). Symbolic `n` gives a closed form for exponentials, sin/cos, sinh/cosh, powers, log, rational functions (including `1/(x^2-1)`), a polynomial times a function (Leibniz), `e^(a*x^2)` (Hermite), sums and constants. The answer is issued only after `(diff-n-check e x n F)` verifies `F(0)` equals the input and `d/dx F(n) = F(n+1)` (`#t`, `numeric`, `#f`); for a formula valid from `n = 1` (log) it checks `F(1) = f'`. Conditions go to the condition channel (`n >= 1` for log, `n <= alpha` for an integer power). No closed form (`tan`, `sin(x^2)`) returns the VALUE `unknown` with a reason, not an exception. Integer `n` keeps the old path.
 * `(limit e x a [side])`: `a` is a number, `inf` or `-inf`; `side` is `'plus` or `'minus`. Results: a value, `inf`, `-inf`, `undefined` (sides differ), or the unevaluated `(limit ...)` when not decided. Uses series, L'Hopital and, for exp/log towers, Gruntz.
 * `(series e x a n)`: Laurent series in `(x - a)` up to `O((x - a)^n)`, a `series` object (prints `1 + x + ... + O(x^n)`).
 * `(taylor e x a n)`: the polynomial part only (terms of degree < n), a plain expression.

@@ -195,3 +195,17 @@
     (assert-true (string-contains? se "Separation of variables"))
     (assert-true (string-contains? se "Fourier coefficients"))
     (assert-true (string-contains? se "boundary conditions"))))
+
+; PDE.8: данные u и u_t с разными особыми n не сворачиваются в замкнутую форму (раньше терялась мода n = 3)
+(deftest "PDE.8: волна u(x,0) = sin 3x, u_t(x,0) = sin x — обе моды в ответе (ряд с piecewise-коэффициентами), частичная сумма и проверка"
+  (let* ((eq '(= u_tt (* 4 u_xx)))
+         (args (list '(= (u 0 t) 0) '(= (u pi t) 0) '(= (u x 0) (sin (* 3 x))) '(= (u_t x 0) (sin x)) '(x 0 pi) '(t 0 inf)))
+         (r (apply pdsolve (append (list eq spt-uv) args)))
+         (r4 (apply pdsolve (append (list eq spt-uv) args (list :terms 4))))
+         (good '(+ (* (cos (* 6 t)) (sin (* 3 x))) (* 1/2 (sin (* 2 t)) (sin x)))))
+    (assert-equal (pde-status r) 'ok)
+    (assert-true (spt-has? (spt-rhs r) 'sum))
+    (assert-equal (pde-field r :check) 'partial)
+    (assert-true (spt-close? (subst '((x 0.7) (t 0.4)) (spt-rhs r4)) (subst '((x 0.7) (t 0.4)) good)))
+    ; потерянная мода n = 3 — прежний ответ — теперь отвергается
+    (assert-equal (apply pdsolve-check (append (list eq (list '= spt-uv '(* 1/2 (sin (* 2 t)) (sin x))) spt-uv) args)) #f)))
