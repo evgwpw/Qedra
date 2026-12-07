@@ -1036,6 +1036,23 @@
                (let ((v (int-subst-integrals (car l) x f)))
                  (and v (loop (cdr l) (cons v acc)))))))))
 
+; SF.1 (замер r179): полный каскад для остатка дорог — он идёт после Rubi по целой f, а не до него
+; (иначе t_3_2_2, где Rubi берёт задачу целиком, тратил на остатки весь бюджет). Порядок в integrate:
+; анзац по остаткам без полного каскада → Rubi по f → если ответ ещё частичный — остатки полным каскадом.
+(define int-rubi-complete-tried #f)
+
+(define (int-ansatz-complete-cheap F f x)
+  (let ((old int-resid-full-on))
+    (set! int-resid-full-on #t)                                   ; блокирует int-resid-full (как во вложенном вызове)
+    (unwind-protect (int-ansatz-complete F f x) (set! int-resid-full-on old))))
+
+(define (int-resid-complete G f x)
+  (if (and G (int-partial-open? G))
+      (let ((old int-rubi-complete-tried))
+        (set! int-rubi-complete-tried #t)                         ; Rubi по f уже пробовали — не повторять
+        (unwind-protect (int-ansatz-complete G f x) (set! int-rubi-complete-tried old)))
+      G))
+
 (define (int-ansatz-complete F f x)
   (if (and int-ansatz-enabled F (int-guard-raw (lambda () (int-has-integrate? F))))
       (let ((G (int-guard-raw (lambda () (int-subst-integrals F x f)))))
@@ -1043,7 +1060,7 @@
                  (int-guard-raw (lambda () (int-check (simplify G) f x))))
             ; SF.1: если остаток дал спецфункции, сначала пробуем полный ответ Rubi по исходной f —
             ; он даёт каноническую форму (Shi/Chi, Ei) и не подменяет уже найденный элементарный ответ
-            (let ((R (and (int-has-special? G) (int-rubi-complete F f x))))
+            (let ((R (and (int-has-special? G) (not int-rubi-complete-tried) (int-rubi-complete F f x))))
               (if (and R (not (equal? R F)) (not (int-has-integrate? R)))
                   R
                   (simplify G)))
@@ -1298,7 +1315,9 @@
                           (int-sf-real-final
                          (or (let ((P (int-param-integrate f x))) (and P (int-refine-by-rubi P f x)))
                              (let* ((F (int-antiderivative f x))
-                                    (G (and F (int-rubi-complete (int-ansatz-complete (int-refine-by-rubi F f x) f x) f x))))
+                                    (G (and F (int-resid-complete
+                                               (int-rubi-complete (int-ansatz-complete-cheap (int-refine-by-rubi F f x) f x) f x)
+                                               f x))))
                                (or (and G (not (int-partial-open? G)) G)
                                    ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
                                    ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,
