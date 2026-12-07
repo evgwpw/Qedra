@@ -128,3 +128,9 @@ elliptic-e-num
 elliptic-k-num
 elliptic-ec-num
 elliptic-rf-num
+
+# Первообразная D-конечной функции в модуле её производных (INT.DFIN): прототип вне каскада integrate, для замеров и тестов.
+int-dfin
+int-dfin-in-module?
+int-dfin-order
+int-dfin-stats

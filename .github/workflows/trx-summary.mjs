@@ -12,13 +12,18 @@ const attr = (s, name) => (s.match(new RegExp(`${name}="([^"]*)"`)) ?? [])[1];
 const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const escData = s => s.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A');
 const escProp = s => escData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
-const rows = [], fails = [];
+const rows = [], fails = [], times = [];
 for (const f of files) {
   const x = readFileSync(join(dir, f), 'utf8');
   const c = x.match(/<Counters [^>]*>/)?.[0] ?? '';
   const storage = attr(x, 'storage') ?? f;
   const asm = storage.split(/[\\/]/).pop();
-  rows.push(`| ${asm} | ${attr(c, 'total')} | ${attr(c, 'passed')} | ${attr(c, 'failed')} |`);
+  // время сборки (осколка): Times start … finish в .trx — по нему видно перекос раздачи тестов по осколкам
+  const tm = x.match(/<Times [^>]*>/)?.[0] ?? '';
+  const min = (Date.parse(attr(tm, 'finish')) - Date.parse(attr(tm, 'start'))) / 60000;
+  const mins = Number.isFinite(min) ? min.toFixed(1) : '?';
+  times.push(`${asm.replace(/\.dll$/, '')} ${mins}`);
+  rows.push(`| ${asm} | ${attr(c, 'total')} | ${attr(c, 'passed')} | ${attr(c, 'failed')} | ${mins} |`);
   // TEST.DET.2: порядок выполнения в процессе (тесты осколка идут в одном процессе, статика F# общая): для каждого падения —
   // файлы, пройденные до него, и последние тесты; так нестабильное падение (rubi/S7) связывается с тем, что шло раньше
   const all = [...x.matchAll(/<UnitTestResult [^>]*>/g)].map(m => ({ name: unxml(attr(m[0], 'testName') ?? '?'), start: attr(m[0], 'startTime') ?? '' }))
