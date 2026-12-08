@@ -189,11 +189,41 @@
                (set! match::ac-id-skip old)
                hit))))))
 
+; INT.LI.36: только аргументы вызовов функций с одним аргументом и только слагаемые-произведения с ≥ 2 x-свободными
+; множителями, один из которых мнимый ((* 2 %i x) → (* (* 2 %i) x)); суммы и остальной узел не трогаются — иначе меняется
+; сопоставление в тригонометрических главах (замер: 4.5.x у края бюджета). Проверка дешёвая и ничего не копирует, если
+; группировать нечего.
+(define (rubi-inert-flat-term? t x)
+  (and (pair? t) (equal? (car t) '*)
+       (let ((free (filter (lambda (f) (not (contains-sym? f x))) (cdr t))))
+         (and (pair? free) (pair? (cdr free))
+              (any? (lambda (f) (contains-sym? f x)) (cdr t))
+              ; только мнимый коэффициент (форма после DeactivateTrig гиперболических): для вещественных коэффициентов
+              ; поведение тригонометрических глав не меняется (замер slice-4: sec/tan у края бюджета теряли 3 задачи)
+              (any? (lambda (f) (contains-sym? f '%i)) free)))))
+(define (rubi-inert-flat-arg? a x)
+  (if (and (pair? a) (equal? (car a) '+))
+      (any? (lambda (t) (rubi-inert-flat-term? t x)) (cdr a))
+      (rubi-inert-flat-term? a x)))
+(define (rubi-inert-group-args u x)
+  (cond ((not (pair? u)) u)
+        ((and (symbol? (car u)) (not (member? (car u) '(+ * ^))) (pair? (cdr u)) (null? (cddr u))
+              (rubi-inert-flat-arg? (cadr u) x))
+         (list (car u)
+               (if (equal? (car (cadr u)) '+)
+                   (cons '+ (map (lambda (t) (rubi-group-term t x)) (cdr (cadr u))))
+                   (rubi-group-term (cadr u) x))))
+        (else (cons (car u) (map (lambda (a) (rubi-inert-group-args a x)) (cdr u))))))
+
 ; Применяет первую подходящую клаузу таблицы (порядок — как в IUF.m). Это переписывание ОДНОГО узла:
 ; рекурсию по подвыражениям делают сами правые части (они зовут rubi-fix-inert-trig-function).
 (define (rubi-inert-apply table u x)
   (let ((entries (hash-ref *rubi-inert-tables* table))
-        (nu #f))   ; RUBI.SPEED.TREE: rubi-inert-norm u — один раз на вызов, а не на каждую клаузу (u не меняется)
+        ; RUBI.SPEED.TREE: rubi-inert-norm u — один раз на вызов, а не на каждую клаузу (u не меняется).
+        ; INT.LI.36: x-свободные множители в аргументах вызовов группируются (rubi-inert-group-args): `sec[e_.+f_.*x_]`
+        ; источника берёт f = 2·i / i·d (Times — Flat; IUF.m:6549-7294, клаузы Unify), а ac-match связывает ?f. с одним
+        ; множителем — sech(c + d·x) после DeactivateTrig не переходил в csc(π/2 + …) (кроме коэффициента 1).
+        (nu #f))
     (if (or (null? entries) (> rubi-inert-depth rubi-inert-depth-max))
         u
         (let loop ((es entries))
@@ -202,7 +232,7 @@
                 (else
                  (let* ((e (car es))
                         (binds (rubi-inert-first-binds (rubi-inert-prepared (nth e 1))
-                                                       (or nu (begin (set! nu (rubi-inert-norm u)) nu)) x (nth e 2))))
+                                                       (or nu (begin (set! nu (rubi-inert-group-args (rubi-inert-norm u) x)) nu)) x (nth e 2))))
                    (if binds
                        (let ((r (try (car (capture-conditions
                                            (lambda ()

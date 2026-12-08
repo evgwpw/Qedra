@@ -988,10 +988,19 @@
 
 (deftest "риш/21k.6: предпроверка — доказанно неэлементарное с параметрами не гоняется по каскаду (log x/(a x² + b x³ + c x⁴)), условие записано"
   (conditions-clear)
+  ; INT.LI.36: Rubi теперь берёт этот интеграл (ExpandIntegrand: x^-k/(a+b·x^n) — Apart, IUF.m:3897): ответ в полилогах;
+  ; предпроверка Риша — как прежде, без Rubi (`without-rubi`)
   (let ((e '(/ (log x) (+ (* a (^ x 2)) (* b (^ x 3)) (* c (^ x 4))))) (t0 (clock-us)))
-    (assert-equal (car (integrate e 'x)) 'integrate)
+    (assert-equal (car (without-rubi (lambda () (integrate e 'x)))) 'integrate)
     (assert-true (< (- (clock-us) t0) 10000000))
     (assert-true (any? (lambda (c) (equal? (car (car c)) 'risch-nonelementary)) (conditions)))))
+
+(deftest "риш/21k.6 + INT.LI.36: log x/(a x² + b x³ + c x⁴) — Rubi даёт полный ответ (полилоги), int-check принимает"
+  (let* ((e '(/ (log x) (+ (* a (^ x 2)) (* b (^ x 3)) (* c (^ x 4)))))
+         (r (integrate e 'x)))
+    (assert-true (not (equal? (car r) 'integrate)))
+    (assert-true (contains-sym? r 'polylog))
+    (assert-equal (int-check r e 'x) #t)))
 
 (deftest "риш/21k.6: башня высоты 3 — e^{x + eˣ + e^{eˣ}} = e^{e^{eˣ}}·eˣe^{eˣ}: ∫ = e^{e^{eˣ}} (граница RDE через моном нижней башни)"
   (let ((F (ra-ok? '(exp (+ x (exp x) (exp (exp x)))))))
