@@ -400,6 +400,85 @@ let private carlsonRdC (x0: Complex) (y0: Complex) (z0: Complex) : Complex =
     cN 3.0 * sum + fac * (Complex.One + ed * (cN (-3.0 / 14.0) + cN (9.0 / 88.0) * ed - cN (9.0 / 52.0) * delz * ee)
                           + delz * (ee / cN 6.0 + delz * (cN (-9.0 / 22.0) * ec + delz * cN (3.0 / 26.0) * ea))) / (ave * Complex.Sqrt ave)
 
+// INT.ELL.PI-C: комплексные R_C и R_J Карлсона (дублирование, как carlsonRfC/RdC; ряд остатка — Карлсон 1995) — для Π с комплексным
+// модулем/параметром: ответы порта через elliptic-pi(…, %i) раньше не вычислялись численно (int-check и оракул стенда → «не проверено»).
+let private carlsonRcC (x0: Complex) (y0: Complex) : Complex =
+    let mutable x = x0
+    let mutable y = y0
+    let mutable s = Complex.One
+    let mutable ave = Complex.One
+    let mutable it = 0
+    let mutable go = true
+    while go && it < 200 do
+        ave <- (x + y + y) / cN 3.0
+        s <- (y - ave) / ave
+        if Complex.Abs s < 1e-4 then go <- false
+        else
+            let lam = cN 2.0 * Complex.Sqrt x * Complex.Sqrt y + y
+            x <- (x + lam) / cN 4.0
+            y <- (y + lam) / cN 4.0
+            it <- it + 1
+    (Complex.One + s * s * (cN 0.3 + s * (cN (1.0 / 7.0) + s * (cN 0.375 + s * cN (9.0 / 22.0))))) / Complex.Sqrt ave
+
+let private carlsonRjC (x0: Complex) (y0: Complex) (z0: Complex) (p0: Complex) : Complex =
+    let mutable x = x0
+    let mutable y = y0
+    let mutable z = z0
+    let mutable p = p0
+    let mutable sum = Complex.Zero
+    let mutable fac = Complex.One
+    let mutable ave = Complex.One
+    let mutable dx = Complex.Zero
+    let mutable dy = Complex.Zero
+    let mutable dz = Complex.Zero
+    let mutable dp = Complex.Zero
+    let mutable it = 0
+    let mutable go = true
+    while go && it < 200 do
+        ave <- (x + y + z + p + p) / cN 5.0
+        dx <- (ave - x) / ave
+        dy <- (ave - y) / ave
+        dz <- (ave - z) / ave
+        dp <- (ave - p) / ave
+        if max (max (Complex.Abs dx) (Complex.Abs dy)) (max (Complex.Abs dz) (Complex.Abs dp)) < 1e-4 then go <- false
+        else
+            let sx = Complex.Sqrt x
+            let sy = Complex.Sqrt y
+            let sz = Complex.Sqrt z
+            let lam = sx * (sy + sz) + sy * sz
+            let alpha = p * (sx + sy + sz) + sx * sy * sz
+            let beta = p * (p + lam) * (p + lam)
+            sum <- sum + fac * carlsonRcC (alpha * alpha) beta
+            fac <- fac / cN 4.0
+            x <- (x + lam) / cN 4.0
+            y <- (y + lam) / cN 4.0
+            z <- (z + lam) / cN 4.0
+            p <- (p + lam) / cN 4.0
+            it <- it + 1
+    let ea = dx * (dy + dz) + dy * dz
+    let eb = dx * dy * dz
+    let ec = dp * dp
+    let ed = ea - cN 3.0 * ec
+    let ee = eb + cN 2.0 * dp * (ea - ec)
+    let c1, c2, c3, c4 = 3.0 / 14.0, 1.0 / 3.0, 3.0 / 22.0, 3.0 / 26.0
+    let c5, c6, c7, c8 = 0.75 * c3, 1.5 * c4, 0.5 * c2, c3 + c3
+    cN 3.0 * sum
+    + fac * (Complex.One + ed * (cN -c1 + cN c5 * ed - cN c6 * ee) + eb * (cN c7 + dp * (cN -c8 + dp * cN c4))
+             + dp * ea * (cN c2 - dp * cN c3) - cN c2 * dp * ec) / (ave * Complex.Sqrt ave)
+
+// Π(n; φ, k) = s·R_F(c², 1−k²s², 1) + (n s³/3)·R_J(c², 1−k²s², 1, 1−n s²); φ = φ₀ + m·π: + 2m·Π(n; π/2, k)
+let private ellipticPiC (n: Complex) (phi: Complex) (k: Complex) : Complex =
+    let m = Math.Round (phi.Real / Math.PI)
+    let phi0 = phi - cN (m * Math.PI)
+    let s = Complex.Sin phi0
+    let c = Complex.Cos phi0
+    let y = Complex.One - k * k * s * s
+    let v = s * carlsonRfC (c * c) y Complex.One + n * s * s * s / cN 3.0 * carlsonRjC (c * c) y Complex.One (Complex.One - n * s * s)
+    if m = 0.0 then v
+    else
+        let yk = Complex.One - k * k
+        v + cN (2.0 * m) * (carlsonRfC Complex.Zero yk Complex.One + n / cN 3.0 * carlsonRjC Complex.Zero yk Complex.One (Complex.One - n))
+
 // BR.ASIN: asin/acos по Кахану — на разрезах (вещественный |x| > 1) значение согласовано с производной
 // 1/(√(1−z)·√(1+z)) из Differentiate.fs: asin z = −i·log(i·z + √(1−z)·√(1+z)), acos z = π/2 − asin z.
 // Вне разрезов совпадает с главным значением Complex.Asin (его и используем — точнее у нуля)
@@ -1076,7 +1155,10 @@ and numEvalEnvRaw (env: Map<string, Complex>) (v: LispValue) : Complex option =
             | "elliptic-pi", [n; phi; k] ->
                 if n.Imaginary = 0.0 && phi.Imaginary = 0.0 && k.Imaginary = 0.0 then
                     Some (Complex(ellipticPiNum n.Real phi.Real k.Real, 0.0))
-                else None
+                else
+                    // INT.ELL.PI-C: комплексные аргументы — Карлсон (раньше None: ответ «не вычисляется»)
+                    let v = ellipticPiC n phi k
+                    if Double.IsNaN v.Real || Double.IsNaN v.Imaginary || Double.IsInfinity v.Real || Double.IsInfinity v.Imaginary then None else Some v
             | "elliptic-k", [k] ->
                 Some (carlsonRfC Complex.Zero (Complex.One - k * k) Complex.One)
             | "elliptic-ec", [k] ->
