@@ -51,3 +51,8 @@
   (let ((r (integrate '(/ 1 (log x)) 'x)))
     (assert-equal '(li x) r)
     (assert-equal '() (conditions))))
+
+(deftest "rubi-ch3/8: ExpandIntegrand IUF.m:3505 — (f+g x)·(a+b log(c (d+e x)^n))^p по (d+e x), p нецелое (3.3 #13 -> #2)"
+  (let ((r (rubi-integrate (math-read "sqrt(a + b*log(c*(d + e1*x)^n))*(f + g*x)") 'x)))
+    (assert-true (not (equal? r 'unknown)))
+    (assert-true (not (contains-sym? r 'integrate)))))

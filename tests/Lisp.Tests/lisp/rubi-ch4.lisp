@@ -284,8 +284,9 @@
   ; гиперболическая голова: аргумент как I*v (4384)
   (assert-equal '(* %i (* 2 x)) (rubi::rubi-function-of-trig '(+ 1 (sinh (* 2 x))) 'x))
   (assert-equal 'x (rubi::rubi-function-of-trig '(+ (sin x) (cos x)) 'x))
-  ; аргументы не пропорциональны — False (4377-4380)
-  (assert-true (not (rubi::rubi-function-of-trig '(+ (sin x) (cos (* 2 x))) 'x)))
+  ; RationalQ[b/d] — Numerator[b/d] (4377-4380): sin(x), cos(2x) -> x; нерациональное отношение — False
+  (assert-equal 'x (rubi::rubi-function-of-trig '(+ (sin x) (cos (* 2 x))) 'x))
+  (assert-true (not (rubi::rubi-function-of-trig '(+ (sin x) (cos (* pi x))) 'x)))
   (assert-true (not (rubi::rubi-function-of-trig '(^ x 2) 'x))))
 ; RUBI.GW.ORDER: шлюз DeactivateTrig (правило 4.1.0.1 #1) — в порядке Rubi, ДО перебора правил.
 ; В Rubi cos сводится к sin(u+pi/2) этим правилом, и оно первое в главе 4; у нас перебор успевал

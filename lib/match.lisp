@@ -216,6 +216,11 @@
                                   (pair? (caddr f)) (equal? (car (caddr f)) 'A)
                                   (equal? (cadr (caddr f)) '+)))
                  items)
+           ; Конвейер h31: образец u_.*E^(n*ArcCoth[a*x]) (7.3.6 #45) — u берёт ВСЕ остальные множители
+           ; (Times плоский): x*Sqrt[c-a^2 c x^2]*E^(-2 ArcCoth[a x]) иначе не совпадает.
+           (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
+                                  (equal? (caddr f) '(K E))))
+                 items)
            ; RUBI.CASE.3.1: образец Times[c_, (d_+e_.*x_)] — в исходнике Rubi Times плоский, и c_ берёт
            ; ВСЕ оставшиеся множители. Без этого Log[d*(...)^(-1)*(a+b*x)] не совпадал с
            ; Log[c_.*(d_+e_.*x_)]: правила 3.3 #5/#6 не срабатывали, и t_3_3/289 крутился в #6.
