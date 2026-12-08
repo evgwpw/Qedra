@@ -335,6 +335,8 @@
 (load (string-append lib-dir "integrate/ansatz-cert.lisp"))
 ; Шаг INT.SF.2: кирпичики Ei(c·(x − ρ)) по полюсам знаменателя (Ei/Si/Ci/Shi/Chi для Σ R(x)·e^(cx+d), в том числе с параметрами)
 (load (string-append lib-dir "integrate/sf-poles.lisp"))
+; Шаг INT.DFIN: первообразная D-конечной функции в ℚ(x)-модуле её производных (прототип; в каскад не включён)
+(load (string-append lib-dir "integrate/dfin.lisp"))
 ; Шаг INT.OWN.B9: определённые интегралы с параметрами через размерности + квадратура + PSLQ (эксперимент, до api)
 (load (string-append lib-dir "integrate/dimensional.lisp"))
 ; Шаг INT.FLOOR: определённые интегралы с floor/ceiling — разбиение по точкам скачков (до api: int-definite зовёт ifl-definite)

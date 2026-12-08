@@ -920,13 +920,6 @@
         (let ((i (hash-ref *rubi-sig-heads* (car l) #f)))
           (loop (cdr l) (if (and i (not (member? i acc))) (cons i acc) acc))))))
 
-; образец правила — «чистая переменная» (u_): шлюз 4.1.0.1 #1 и подобные ловят любой вход;
-; в источнике такие правила срабатывают последними (порядок DownValues), поэтому в списке кандидатов они идут в конце.
-(define (rubi-pattern-bare-var? p)
-  (and (symbol? p)
-       (let ((s (to-string p)))
-         (and (> (string-length s) 0) (equal? (substring s 0 1) "?")))))
-
 (define (rubi-merged-cands heads)
   (let* ((k (rubi-sig-head-key heads))
          (hit (hash-ref *rubi-merged-cache* k #f)))
@@ -935,10 +928,7 @@
         (let* ((hs (rubi-unique heads '()))
                (ls (cons (rubi-bucket 'none) (map rubi-bucket hs)))
                (ls (filter (lambda (l) (not (null? l))) ls))
-               (v (reverse (rubi-merge-lists ls)))
-               ; R175.K4.1.10-ORD: конкретные образцы раньше, «u_» — в конце (относительный порядок сохранён)
-               (v (append (filter (lambda (r) (not (rubi-pattern-bare-var? (nth r 2)))) v)
-                          (filter (lambda (r) (rubi-pattern-bare-var? (nth r 2))) v))))
+               (v (reverse (rubi-merge-lists ls))))
           (hash-set! *rubi-merged-cache* k (list v))
           v))))
 

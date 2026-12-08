@@ -4079,8 +4079,63 @@
                          (map (lambda (t) (list '* u t)) dep))))
       (list '* u v)))
 
+; INT.LI.36: IUF.m:3730-3733 — (d + e·(f + g·u^n))/(a + b·u^n + c·u^(2n)) по корням трёхчлена, q = Sqrt[b²−4ac],
+; r = TogetherSimplify[(2c(d+ef) − b·e·g)/q]:  (e·g + r)/(b − q + 2c·u^n) + (e·g − r)/(b + q + 2c·u^n).
+; В порте: u = N·(трёхчлен)^-1, N = α + β·x^n (rubi-ei-monomial-num), α = d+ef, β = e·g. Без этой ветви x/(a+b·x+c·x²) при
+; символьных a, b, c оставалась дробью, и правила 3.1.5 #28 / 3.3 #28 / 3.3 #30 (Log·RFx) возвращали тот же интеграл.
+(define (rubi-ei-quad-num u x)
+  (and (pair? u) (equal? (car u) '*) (= (length (cdr u)) 2)
+       (let* ((fs (cdr u))
+              (den (let find ((l fs))
+                     (cond ((null? l) #f)
+                           ((and (pair? (car l)) (equal? (car (car l)) '^) (= (length (car l)) 3)
+                                 (equal? (caddr (car l)) -1)
+                                 (rubi-trinomial-parts (cadr (car l)) x))
+                            (car l))
+                           (else (find (cdr l)))))))
+         (and den
+              (let* ((tp (rubi-trinomial-parts (cadr den) x))
+                     (a (car tp)) (b (cadr tp)) (c (caddr tp)) (n (cadddr tp))
+                     (num (rubi-other-factor fs den))
+                     (cdm (rubi-ei-monomial-num num x)))
+                (and cdm (integer? n) (> n 0) (equal? (caddr cdm) n)
+                     (not (contains-sym? a x)) (not (contains-sym? b x)) (not (contains-sym? c x))
+                     (rubi-neq (list '- (list '^ b 2) (list '* 4 a c)) 0)
+                     (let* ((al (car cdm)) (be (cadr cdm))
+                            (q (rubi-rt (list '- (list '^ b 2) (list '* 4 a c)) 2))
+                            (r (rubi-together-simplify (list '/ (list '- (list '* 2 c al) (list '* b be)) q)))
+                            (un (if (equal? n 1) x (list '^ x n))))
+                       (simplify (list '+ (list '/ (list '+ be r) (list '+ b (list '* -1 q) (list '* 2 c un)))
+                                       (list '/ (list '+ be (list '* -1 r)) (list '+ b q (list '* 2 c un))))))))))))
+
+; INT.LI.36: IUF.m:3677-3680 — (a + c·u^n)^p, EvenQ[n], ILtQ[p,0]: a + c·z² = (c·z − q)(c·z + q)/c, q = Sqrt[−a·c];
+; ExpandIntegrand[1/c^p, (−q+c·x)^p·(q+c·x)^p, x] с заменой q → Rt[−a c, 2], x → u^(n/2). Случай p = −1 ведёт
+; ветвь IUF.m:3604, здесь p ≤ −2 (ветвь 3604 стоит выше).
+(define (rubi-ei-binom-neg-even-parts u x)
+  (and (pair? u) (equal? (car u) '^) (= (length u) 3) (integer? (caddr u)) (< (caddr u) -1)
+       (let ((abn (rubi-binomial-parts (cadr u) x)))
+         (and abn (not (equal? (car abn) 0))
+              (not (contains-sym? (car abn) x)) (not (contains-sym? (cadr abn) x))
+              (integer? (caddr abn)) (> (caddr abn) 0) (integer? (/ (caddr abn) 2))
+              abn))))
+(define (rubi-ei-binom-neg-even u x)
+  (let* ((abn (rubi-ei-binom-neg-even-parts u x))
+         (a (car abn)) (c (cadr abn)) (n (caddr abn)) (p (caddr u))
+         (qs 'rubi-qq)
+         (w (rubi-expand-integrand-2
+             (list '* (list '^ (list '+ (list '* -1 qs) (list '* c x)) p) (list '^ (list '+ qs (list '* c x)) p)) x)))
+    (if (rubi-sumq w)
+        (let* ((qv (rubi-rt (list '* -1 a c) 2))
+               (xv (if (equal? (/ n 2) 1) x (list '^ x (/ n 2))))
+               (terms (map (lambda (tm)
+                             (subst (list (list qs qv) (list x xv)) (simplify (list '* (list '^ c (- p)) tm))))
+                           (cdr w))))
+          (simplify (cons '+ terms)))
+        u)))
+
 (define (rubi-expand-integrand-2 u x)
   (cond ((not (contains-sym? u x)) u)
+        ((rubi-ei-binom-neg-even-parts u x) (rubi-ei-binom-neg-even u x))
         ; IUF.m:3604-3607: 1/(a+b*u^n) по корням двучлена: при r/s=Sqrt[-a/b]
         ;   1/(a+b*z^n) = r/(2*a*(r-s*z^(n/2))) + r/(2*a*(r+s*z^(n/2))), FreeQ[{a,b},x] && IGtQ[n/2,0].
         ; Без этой ветви ExpandIntegrand не раскладывал 1/(a+c*x^2): /365 (e+f*x)^n/(x*(a+c*x^2))
@@ -4217,6 +4272,7 @@
              (let ((p (rubi-ei-prod u x))) (if (equal? p u) #f p))
              (rubi-ei-poly-divide u x)
              (rubi-ei-apart u x)
+             (rubi-ei-quad-num u x)
              ; IUF.m:3762-3765: общий fallback ExpandIntegrand[u,x] = ExpandExpression[u,x], если сумма.
              ; Без него произведение x^m*(a+b*x^n)^3 не раскрывалось (правило 1.1.3.2 #12 возвращало
              ; тот же интеграл, и задача уходила в no-rule).
@@ -4245,6 +4301,18 @@
       '()
       (cons (f (car a) (car b)) (rubi-zip2 f (cdr a) (cdr b)))))
 
+; INT.LI.36: допустимый блок знаменателя Apart: линейный (d = 1); при quad — квадратный и неприводимый двучлен a + b·x^n,
+; n ≥ 3 (x^k/(a+b x^3) и т. п.). Любой неприводимый множитель степени ≥ 3 Apart источника раскладывает, но общий случай
+; меняет путь поиска в подзадачах тригонометрических глав (замер slice-4: 4.5.2.1/47, /61 теряли ответ), поэтому — только двучлен.
+(define (rubi-apart-deg-ok? f d quad x)
+  (or (equal? d 1)
+      (and quad (number? d)
+           (or (equal? d 2)
+               (and (>= d 3)
+                    (let ((abn (rubi-binomial-parts f x)))
+                      (and abn (not (equal? (car abn) 0))
+                           (not (contains-sym? (car abn) x)) (not (contains-sym? (cadr abn) x)))))))))
+
 ; знаменатель -> список (множитель . кратность); при quad допускаются и неприводимые квадратные
 ; множители: Apart исходника Rubi раскладывает и их (1/(x*(a+c x^2)) -> 1/(a x) - c x/(a(a+c x^2))).
 ; Третий аргумент skip: множители без x (d³ в d³·x²·(1+c x)³) идут в коэффициенты, как в Apart источника;
@@ -4260,12 +4328,12 @@
                (let ((b (cadr (car fs))) (m (caddr (car fs)))
                      (d (rubi-safe-degree (cadr (car fs)) x)))
                  (if (and (integer? m) (> m 0)
-                          (or (equal? d 1) (and quad (equal? d 2))))
+                          (rubi-apart-deg-ok? b d quad x))
                      (loop (cdr fs) (cons (cons b m) acc))
                      #f)))
               (else
                (let ((d (rubi-safe-degree (car fs) x)))
-                 (if (or (equal? d 1) (and quad (equal? d 2)))
+                 (if (rubi-apart-deg-ok? (car fs) d quad x)
                      (loop (cdr fs) (cons (cons (car fs) 1) acc))
                      #f))))))))
 
@@ -4280,6 +4348,8 @@
             (if (> k m) (loop (cdr fs) a)
                 (inner (+ k 1) (cons (list f k d) a))))))))
 
+(define (rubi-first-n l n) (if (or (null? l) (<= n 0)) '() (cons (car l) (rubi-first-n (cdr l) (- n 1)))))
+(define (rubi-drop-n l n) (if (or (null? l) (<= n 0)) l (rubi-drop-n (cdr l) (- n 1))))
 (define (rubi-nth-or-0 l i)
   (if (or (< i 0) (>= i (length l))) 0 (nth l i)))
 
@@ -4304,7 +4374,7 @@
           ((and (pair? (car fs)) (equal? (car (car fs)) '^) (equal? (length (car fs)) 3)
                 (integer? (caddr (car fs))) (< (caddr (car fs)) 0))
            (let ((d (rubi-safe-degree (cadr (car fs)) x)))
-             (and (or (equal? d 1) (and quad (equal? d 2)))
+             (and (rubi-apart-deg-ok? (cadr (car fs)) d quad x)
                   (loop (cdr fs) (cons (cons (cadr (car fs)) (- (caddr (car fs)))) acc)))))
           (else (loop (cdr fs) acc)))))
 
@@ -4380,11 +4450,13 @@
                             (try (poly-quotient den (list '^ (car bk) (cadr bk)) x)
                                  (lambda (err) #f)))
                           basis))
+               ; INT.LI.36: неприводимый множитель степени dg (dg ≥ 2) — числитель степени dg−1 с dg неизвестными
+               ; (Apart источника раскладывает любые знаменатели; прежний код — только dg ≤ 2, а x^k/(a+b·x^3) и
+               ; x^k/(a+b·x^4) оставались неразложенными, правило 3.3 #28/#30 не продвигалось)
                (slots (let loop ((bs basis) (vs vars) (acc '()))
                         (if (null? bs) (reverse acc)
-                            (if (equal? (caddr (car bs)) 1)
-                                (loop (cdr bs) (cdr vs) (cons (list (car vs)) acc))
-                                (loop (cdr bs) (cdr (cdr vs)) (cons (list (car vs) (cadr vs)) acc))))))
+                            (let ((dg (caddr (car bs))))
+                              (loop (cdr bs) (rubi-drop-n vs dg) (cons (rubi-first-n vs dg) acc))))))
                (entries (let loop ((bs basis) (ds dens) (ss slots) (acc '()))
                           (if (null? bs) (reverse acc)
                               (loop (cdr bs) (cdr ds) (cdr ss)
@@ -4400,8 +4472,10 @@
                                                        (let ((d (car en)) (sl (cadr en)) (dg (caddr en)))
                                                          (if (equal? dg 1)
                                                              (simplify (list '* (car sl) (rubi-coeff-at d x j)))
-                                                             (simplify (list '+ (list '* (car sl) (rubi-coeff-at d x j))
-                                                                             (list '* (cadr sl) (rubi-coeff-at d x (- j 1))))))))
+                                                             (simplify (cons '+ (let tl ((tt 0) (s sl) (a '()))
+                                                                                  (if (null? s) (reverse a)
+                                                                                      (tl (+ tt 1) (cdr s)
+                                                                                          (cons (list '* (car s) (rubi-coeff-at d x (- j tt))) a)))))))))
                                                      entries))))
                               (loop (+ j 1)
                                     (cons (list '= lhs (rubi-nth-or-0 rc j)) acc))))))
@@ -4419,8 +4493,12 @@
                                               (let ((denom (list '^ (car bk) (cadr bk))))
                                                 (if (equal? (caddr bk) 1)
                                                     (simplify (list '/ (val (car sl)) denom))
-                                                    (simplify (list '/ (list '+ (val (car sl))
-                                                                              (list '* (val (cadr sl)) x))
+                                                    (simplify (list '/ (cons '+ (let nl ((tt 0) (s sl) (a '()))
+                                                                                  (if (null? s) (reverse a)
+                                                                                      (nl (+ tt 1) (cdr s)
+                                                                                          (cons (if (equal? tt 0) (val (car s))
+                                                                                                    (list '* (val (car s)) (if (equal? tt 1) x (list '^ x tt))))
+                                                                                                a)))))
                                                                     denom)))))
                                             basis slots)))
                             (simplify (cons '+ (cons q terms)))))))))))))

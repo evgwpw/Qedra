@@ -30,6 +30,8 @@
 
 (define rs-max-restarts 6)                                           ; перегруппировок экспонент (integer_powers) на вызов
 (define rs-max-levels 8)                                             ; бюджет высоты башни
+(define rs-cur-input #f)                                             ; форма после rs-prep (перевод atanh/acoth в log)
+(define rs-prep-log-used #f)                                         ; в текущем построении был перевод atanh/acoth
 
 (define (rs-fail why detail) (raise (list 'rs-unknown why detail)))
 
@@ -48,6 +50,16 @@
 (define rs-trig-heads '(sin cos tan cot sec csc asin acos atan acot asec acsc asinh acosh atanh acoth asech acsch coth sech csch))
 
 (define (rs-exp u) (list 'exp u))
+
+; INT.UNINT.2b: atanh u = ½·log((1+u)/(1−u)), acoth u = ½·log((u+1)/(u−1)) (DLMF 4.37).
+; Один log-уровень вместо двух: подынтегральная становится рациональной функцией от θ = log(…).
+(define (rs-prep-log-atanh u)
+  (set! rs-prep-log-used #t)
+  (list '* 1/2 (list 'log (list '/ (list '+ 1 u) (list '- 1 u)))))
+(define (rs-prep-log-acoth u)
+  (set! rs-prep-log-used #t)
+  (list '* 1/2 (list 'log (list '/ (list '+ u 1) (list '- u 1)))))
+
 (define (rs-prep e x)
   (if (or (not (pair? e)) (not (contains-sym? e x)))
       e
@@ -66,6 +78,15 @@
                     ((equal? h 'cosh) (list '* 1/2 (list '+ (rs-exp (car args)) (rs-exp (list '* -1 (car args))))))
                     ((equal? h 'tanh) (let ((t2 (rs-exp (list '* 2 (car args)))))
                                         (list '* (list '+ t2 -1) (list '^ (list '+ t2 1) -1))))
+                    ; INT.UNINT.2b: обратные гиперболические — точно через логарифм (DLMF 4.37):
+                    ; atanh u = ½·log((1+u)/(1−u)), acoth u = ½·log((u+1)/(u−1)). Башня видит обычный
+                    ; log-уровень. Отличие от исходной функции на разрезах — локально постоянная ветвь,
+                    ; поэтому производная log-формы равна производной atanh/acoth тождественно, и ответ
+                    ; (в log-форме) проверяется int-check по ИСХОДНОЙ подынтегральной.
+                    ((and (equal? h 'atanh) (= (length args) 1))
+                     (rs-prep-log-atanh (car args)))
+                    ((and (equal? h 'acoth) (= (length args) 1))
+                     (rs-prep-log-acoth (car args)))
                     ((equal? h 'sqrt) (rs-fail "алгебраическое расширение (корень) — не в первой версии" e))
                     ((rs-member h rs-trig-heads) (rs-fail "тригонометрические и обратные функции — не в первой версии" e))
                     (else (rs-fail "функция вне башни exp-log" e))))))))
@@ -427,6 +448,7 @@
         (else (rs-tan-placement-ok? (cdr lvs)))))
 
 (define (rs-build-once e x gens)
+  (set! rs-prep-log-used #f)
   (let* ((p (rs-prep (rs-trig-rewrite e x) x))
          (gk (map (lambda (g) (rs-prep g x)) gens))
          (ks (rs-unique (apply append (map (lambda (z) (rs-kernels z x)) (cons p gk)))))
@@ -438,9 +460,13 @@
     ; логарифмическое расширение (D log u = Du/u ∈ K), и log-случай драйвера его берёт. exp/atan над tan — нет.
     (if (not (rs-tan-placement-ok? lvs))
         (rs-fail "tan не на верхнем уровне башни (exp/log от тригонометрии) — не знаю" e))
-    (list (cons x lvs)
-          f
-          (filter (lambda (en) (rs-member (car en) keep)) (reverse (caddr st))))))
+    ; INT.UNINT.2b: форма, на которой считался Риш (после rs-prep: atanh/acoth → log), обратно
+    ; подставленная в x. По ней драйвер проверяет ответ и остаток: сравнивать F с исходной формой при
+    ; частичном ответе нельзя — у перевода различие на разрезах локально постоянно, и int-check(F, e − R)
+    ; отверг бы верный ответ (сравниваются значения выражений, а не производные).
+    (let ((tb (filter (lambda (en) (rs-member (car en) keep)) (reverse (caddr st)))))
+      (set! rs-cur-input (and rs-prep-log-used (simplify (rs-back-subst f tb))))
+      (list (cons x lvs) f tb))))
 
 ; уровни, нужные выражению: θ входит в выражение или в аргумент нужного уровня выше (обход сверху вниз).
 ; Ненужные остаются от ядер, исчезнувших при переписи (log x в exp(x + log x) = x·eˣ).
