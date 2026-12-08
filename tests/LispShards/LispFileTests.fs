@@ -19,53 +19,53 @@ let private lispDir = Path.Combine(System.AppContext.BaseDirectory, "lisp")
 // Пересчёт весов: прогнать осколки с --logger trx, затем `node tools/tests/profile.mjs <каталог trx>` (топ тестов и файлов).
 let private shardCount = 4
 
-// Тяжёлые тесты (≥ 9 с, замер 2026-11-16, Debug): отдельные единицы раздачи и категория Slow (см. slowCases).
+// Тяжёлые тесты (отобраны по замеру 2026-11-16, Debug; веса — замер CI 2026-12-08, Release): отдельные единицы раздачи и категория Slow (см. slowCases).
 // Вес файла в fileWeights — без них.
 let private heavyCases : (string * string * float) list =
-    [ "dg-np.lisp", "np: Керр (Киннерсли, x = cos θ) — Ψ0 = Ψ1 = Ψ3 = Ψ4 = 0, Ψ2 = −m/(r − i a x)³, ρ = −1/(r − i a x), тип D, I³ = 27J²", 45.0
-      "dg-np.lisp", "np: Керр — все уравнения NP по спиновым коэффициентам (Ψ из NP = свёртка Вейля, остатки 0), нормировка", 22.0
-      "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 39.0
-      "ode-specfun.lisp", "ODE.9: покрытие — 6 построенных (ν, α, m) класса (Б) и 6 класса (Э)", 38.0
-      "risch.lisp", "INT.FIX2.b/риш: производные log(рациональная от exp(c·x)) — не «неэлементарны»", 36.0
-      "intalg.lisp", "intalg: √(x³+1) и 1/√(x³+x+1) — без неверных ответов", 35.0
-      "integrate-steps.lisp", "шаги Риша: ST.1c —сертификат закона сложения на E в шаге главности (порядок 7, порядок 1, не кручение)", 35.0
-      "definite-jumps.lisp", "1/(sin⁴+cos⁴) на [0,2π] = 2√2π (регрессия: был 0)", 30.0
-      "definite.lisp", "Ньютон — Лейбниц: расходящиеся ∫₁⁴ dx/sin²x и ∫₀² tan x остаются невычисленными", 28.0
-      "definite-jumps.lisp", "1/(sin⁶+cos⁶) на [0,2π], [0,π], [0,π/2]: верно или отказ", 27.0
-      "intdiv.lisp", "intdiv: R5.2 — таблицы Жюши и орбиты Фробениуса: Σ(1+χ(P(a))) = dv-count-generic, x примитивен", 26.0
-      "integrate-steps.lisp", "шаги Риша: проверяемость — R(t) разложен, m, точки над F_p, n | B, L(−n·δ), результат не изменился", 25.0
-      "curves.lisp", "curve-genus: астроид (x²+y²−1)³ + 27x²y² — g = 0", 23.0
-      "ansatz.lisp", "ansatz/8: условие risch-nonelementary от сертификата — в integrate; у элементарных его нет", 22.0
-      "curves.lisp", "singular-points: астроид — 4 вещественные каспиды δ=1", 22.0
-      "complex-analysis.lisp", "ca.c: запасной путь integrate — период тригонометрии", 21.0
-      "rubi-ell1.lisp", "rubi-ell1/3: (A + B x^2)/(b x^2 + c x^4)^(3/2) (1.1.4.3/156) — без 0^(-1), верно при x < 0 и x > 0", 20.0
+    [ "dg-np.lisp", "np: Керр (Киннерсли, x = cos θ) — Ψ0 = Ψ1 = Ψ3 = Ψ4 = 0, Ψ2 = −m/(r − i a x)³, ρ = −1/(r − i a x), тип D, I³ = 27J²", 26.0
+      "dg-np.lisp", "np: Керр — все уравнения NP по спиновым коэффициентам (Ψ из NP = свёртка Вейля, остатки 0), нормировка", 15.0
+      "curves.lisp", "parametrize-curve: астроида (x²+y²−1)³ + 27x²y² = 0 — каспы r=2, адъюнкты", 8.0
+      "ode-specfun.lisp", "ODE.9: покрытие — 6 построенных (ν, α, m) класса (Б) и 6 класса (Э)", 6.0
+      "risch.lisp", "INT.FIX2.b/риш: производные log(рациональная от exp(c·x)) — не «неэлементарны»", 5.0
+      "intalg.lisp", "intalg: √(x³+1) и 1/√(x³+x+1) — без неверных ответов", 2.0
+      "integrate-steps.lisp", "шаги Риша: ST.1c —сертификат закона сложения на E в шаге главности (порядок 7, порядок 1, не кручение)", 117.0
+      "definite-jumps.lisp", "1/(sin⁴+cos⁴) на [0,2π] = 2√2π (регрессия: был 0)", 18.0
+      "definite.lisp", "Ньютон — Лейбниц: расходящиеся ∫₁⁴ dx/sin²x и ∫₀² tan x остаются невычисленными", 30.0
+      "definite-jumps.lisp", "1/(sin⁶+cos⁶) на [0,2π], [0,π], [0,π/2]: верно или отказ", 18.0
+      "intdiv.lisp", "intdiv: R5.2 — таблицы Жюши и орбиты Фробениуса: Σ(1+χ(P(a))) = dv-count-generic, x примитивен", 7.0
+      "integrate-steps.lisp", "шаги Риша: проверяемость — R(t) разложен, m, точки над F_p, n | B, L(−n·δ), результат не изменился", 76.0
+      "curves.lisp", "curve-genus: астроид (x²+y²−1)³ + 27x²y² — g = 0", 4.0
+      "ansatz.lisp", "ansatz/8: условие risch-nonelementary от сертификата — в integrate; у элементарных его нет", 24.0
+      "curves.lisp", "singular-points: астроид — 4 вещественные каспиды δ=1", 4.0
+      "complex-analysis.lisp", "ca.c: запасной путь integrate — период тригонометрии", 19.0
+      "rubi-ell1.lisp", "rubi-ell1/3: (A + B x^2)/(b x^2 + c x^4)^(3/2) (1.1.4.3/156) — без 0^(-1), верно при x < 0 и x > 0", 1.0
       "risch.lisp", "INT.FIX2.b/риш: hebisch/6763 — «не знаю» или ответ, но не «неэлементарен»", 20.0
-      "complex-analysis.lisp", "ca.b: integrate не отдаёт главное значение как обычный ответ", 19.0
-      "multiint.lisp", "multiint: кратный integrate-multi — порядок диапазонов и переменные пределы", 18.0
-      "prob.lisp", "prob: среднее и дисперсия — таблица = общий движок (sum/integrate), точно", 18.0
-      "prob.lisp", "prob: нормировка — сумма/интеграл плотности = 1 (два набора параметров на распределение)", 17.0
+      "complex-analysis.lisp", "ca.b: integrate не отдаёт главное значение как обычный ответ", 16.0
+      "multiint.lisp", "multiint: кратный integrate-multi — порядок диапазонов и переменные пределы", 1.0
+      "prob.lisp", "prob: среднее и дисперсия — таблица = общий движок (sum/integrate), точно", 4.0
+      "prob.lisp", "prob: нормировка — сумма/интеграл плотности = 1 (два набора параметров на распределение)", 3.0
       "definite-jumps.lisp", "полюс подынтегральной внутри отрезка: 1/(sin x + cos x) на [0,3] — не значение", 15.0
       "definite.lisp", "integrate: ∫₀² tan x расходится (полюс π/2), а не −log cos 2; ∫₀¹ tan x = −log cos 1", 15.0
-      "definite.lisp", "integrate: ветви — log(x−1) на [0, 3] и (x−1)^{−1/3} на [0, 2] не дают комплексного «значения»", 14.0
-      "cantor.lisp", "cantor R5.3b: шаги — Кантор в brief (порядок, q, над ℚ, таблица), английский без русских букв, ответ не меняется", 14.0
-      "polylog-parts.lisp", "polylog-parts/12: ∫(a + b·atanh(c/x²))² (Google №1) — Li₂ от комплексных аргументов, x² > c", 14.0
-      "intbasis.lisp", "intbasis: (y²−x³)² − x⁷ — базис, сертификат и подделка", 14.0
-      "int-branch-sqrt.lisp", "int-branch: x^n*sqrt(a-b*x^2) и sqrt(a-b*x^2)/x^n, x^n/sqrt(a-b*x^2) - обе стороны нуля", 13.0
-      "integrate-rubi.lisp", "integrate/rubi: интегралы, которые каскад не брал, берутся запасной ступенью", 12.0
-      "ratint.lisp", "INT.RS: rootsum раскрыт в радикалах — без root-sum и %i, производная = подынтегральная, ответ вещественный", 12.0
-      "integrate-steps.lisp", "шаги Риша: кручение 7 — R(t) = c·t^6·(t^2 − 49), результат тот же", 12.0
-      "multiint.lisp", "multiint: Фубини — классические области, точное значение и численный оракул", 12.0
+      "definite.lisp", "integrate: ветви — log(x−1) на [0, 3] и (x−1)^{−1/3} на [0, 2] не дают комплексного «значения»", 15.0
+      "cantor.lisp", "cantor R5.3b: шаги — Кантор в brief (порядок, q, над ℚ, таблица), английский без русских букв, ответ не меняется", 10.0
+      "polylog-parts.lisp", "polylog-parts/12: ∫(a + b·atanh(c/x²))² (Google №1) — Li₂ от комплексных аргументов, x² > c", 7.0
+      "intbasis.lisp", "intbasis: (y²−x³)² − x⁷ — базис, сертификат и подделка", 3.0
+      "int-branch-sqrt.lisp", "int-branch: x^n*sqrt(a-b*x^2) и sqrt(a-b*x^2)/x^n, x^n/sqrt(a-b*x^2) - обе стороны нуля", 2.0
+      "integrate-rubi.lisp", "integrate/rubi: интегралы, которые каскад не брал, берутся запасной ступенью", 5.0
+      "ratint.lisp", "INT.RS: rootsum раскрыт в радикалах — без root-sum и %i, производная = подынтегральная, ответ вещественный", 2.0
+      "integrate-steps.lisp", "шаги Риша: кручение 7 — R(t) = c·t^6·(t^2 − 49), результат тот же", 53.0
+      "multiint.lisp", "multiint: Фубини — классические области, точное значение и численный оракул", 5.0
       "ratint.lisp", "случайные: Π f^k и случайные числители — производная первообразной", 12.0
-      "rubi-det.lisp", "rubi-det: Rubi 9.3 #24 берётся в свежем состоянии, ответ равен ответу после прогрева", 11.0
-      "polylog.lisp", "integrate: честные отказы сохранены", 11.0
-      "risch.lisp", "INT.FIX3.c/риш: степени sinh и cosh от логарифма снова интегрируются", 11.0
-      "ratint.lisp", "x^n + c с числителями 1 и x^k (дефектные PRS), x^n + x + 1", 10.0
-      "multiint.lisp", "multiint: площадь поверхности и поверхностный интеграл", 10.0
+      "rubi-det.lisp", "rubi-det: Rubi 9.3 #24 берётся в свежем состоянии, ответ равен ответу после прогрева", 3.0
+      "polylog.lisp", "integrate: честные отказы сохранены", 2.0
+      "risch.lisp", "INT.FIX3.c/риш: степени sinh и cosh от логарифма снова интегрируются", 2.0
+      "ratint.lisp", "x^n + c с числителями 1 и x^k (дефектные PRS), x^n + x + 1", 2.0
+      "multiint.lisp", "multiint: площадь поверхности и поверхностный интеграл", 2.0
       "dimensional.lisp", "dimensional: ζ(3) и Γ(1/4) опознаются — ∫₀^∞ x²/(e^(ax)−1) и ∫₀^∞ e^(−a x⁴)", 10.0
-      "genus0.lisp", "genus0: шесть примеров задания", 10.0
+      "genus0.lisp", "genus0: шесть примеров задания", 2.0
       "definite.lisp", "integrate: 1/sin x на [0, π] и 1/x на [−1, 1] расходятся (главное значение — не ответ)", 9.0
-      "polylog-parts.lisp", "polylog-parts/11: ∫atan(a+bx)²/(c+dx)² (Google №5) — по частям и разложение на простые дроби", 9.0
-      "pde-bvp.lisp", "PDE.6b.1: волна, u(0,t) = sin t, u(1,t) = 0, u_t(x,0) = 1 — сдвиг и Дюамель для волны, partial", 13.0 ]
+      "polylog-parts.lisp", "polylog-parts/11: ∫atan(a+bx)²/(c+dx)² (Google №5) — по частям и разложение на простые дроби", 4.0
+      "pde-bvp.lisp", "PDE.6b.1: волна, u(0,t) = sin t, u(1,t) = 0, u_t(x,0) = 1 — сдвиг и Дюамель для волны, partial", 15.0 ]
 
 // Шаг 21h': медленные Lisp-тесты вынесены во вторую теорию с признаком Category=Slow
 // (xUnit не умеет помечать отдельные строки MemberData): быстрый набор — --filter "Category!=Slow".
@@ -136,24 +136,31 @@ let private slowCases : Set<string * string> =
           "pde-bvp2.lisp", "PDE.6b.2: полупрямая, u(0,t) = t, u(x,0) = 0 — интеграл Дюамеля с ядром x/(2√(πk)(t−τ)^{3/2})e^{−x²/(4k(t−τ))}, partial" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
-// Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер 2026-11-16, Debug, с); не перечисленные — 1.
+// Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер CI 2026-12-08, Release, с; пересчёт — tools/tests/shard-weights.mjs); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
-    Map [ "pde-sep.lisp", 55.0; "pde-bvp.lisp", 30.0; "pde-bvp2.lisp", 4.0; "pde-green.lisp", 12.0; "pde-selfsim.lisp", 6.0; "pde-char.lisp", 6.0; "integrate.lisp", 88.0; "risch.lisp", 77.0; "ratint.lisp", 47.0; "intdiv.lisp", 36.0; "intalg.lisp", 34.0
-          "cantor.lisp", 34.0; "integrate-steps.lisp", 34.0; "dimensional.lisp", 31.0; "chebyshev.lisp", 26.0
-          "complex-analysis.lisp", 26.0; "mixed.lisp", 24.0; "galois.lisp", 23.0; "integrate-rubi.lisp", 22.0
-          "curves.lisp", 21.0; "ansatz.lisp", 20.0; "polylog-parts.lisp", 19.0; "placesnf.lisp", 18.0
-          "summation.lisp", 17.0; "two-rad.lisp", 15.0; "multiint.lisp", 14.0; "ode-reduction.lisp", 14.0
-          "sf2.lisp", 12.0; "elliptic.lisp", 11.0; "fourier.lisp", 11.0; "subst.lisp", 11.0; "intsq.lisp", 11.0
-          "rubi-ch4.lisp", 10.0; "ode-specfun.lisp", 9.0; "plot.lisp", 9.0; "definite-jumps.lisp", 9.0
-          "steps-comments.lisp", 9.0; "laplace.lisp", 9.0; "blake.lisp", 8.0; "interval.lisp", 8.0
-          "diff-branch-asin.lisp", 7.0; "repr.lisp", 7.0; "algebra-steps.lisp", 7.0; "definite.lisp", 7.0
-          "rubi-flat.lisp", 7.0; "limit.lisp", 7.0; "puiseux.lisp", 6.0; "homology.lisp", 6.0; "diffgeom.lisp", 6.0
-          "sf-real.lisp", 6.0; "rubi-c.lisp", 5.0; "stats.lisp", 5.0; "ode-kovacic.lisp", 5.0; "rubi.lisp", 5.0
-          "integrate-refusal-steps.lisp", 5.0; "rubi-ch2.lisp", 4.0; "rubi-det.lisp", 4.0; "solve.lisp", 4.0
-          "rubi-backtrack.lisp", 4.0; "attempts.lisp", 4.0; "genus0.lisp", 4.0; "group.lisp", 4.0
-          "variational.lisp", 4.0; "ode-names.lisp", 6.0; "forms.lisp", 4.0; "hypergeometric.lisp", 3.0; "ode-steps.lisp", 3.0
-          "curvature.lisp", 3.0; "sos.lisp", 3.0; "groebner.lisp", 3.0; "ode-exact.lisp", 3.0
-          "dg-cartan.lisp", 4.0; "dg-np.lisp", 3.0; "dg-killing.lisp", 12.0; "ode-numeric.lisp", 3.0; "ode-series.lisp", 3.0; "constzero.lisp", 3.0; "algnum.lisp", 2.0 ]
+    Map [ "integrate-steps.lisp", 114.1; "mixed.lisp", 65.2; "dimensional.lisp", 44.5; "blake.lisp", 24.9; "integrate.lisp", 24.6; "pde-bvp.lisp", 24.3
+          "intdiv.lisp", 23.2; "risch.lisp", 21.2; "definite.lisp", 19.1; "ratint.lisp", 18.5; "heur.lisp", 18.2; "int-guard.lisp", 17.9
+          "pde-selfsim.lisp", 15.8; "ansatz.lisp", 13.8; "algebra-steps.lisp", 12.2; "pde-transform.lisp", 11.4; "pde-green.lisp", 11.3; "complex-analysis.lisp", 10.8
+          "dg-killing.lisp", 10.0; "intalg.lisp", 9.7; "pde-sep.lisp", 9.5; "multiint.lisp", 8.5; "integrate-rubi.lisp", 8.3; "chebyshev.lisp", 8.0
+          "prob-func.lisp", 7.8; "int-subst-nested.lisp", 7.8; "cantor.lisp", 7.1; "two-rad.lisp", 6.9; "dg-cartan.lisp", 6.8; "curves.lisp", 6.6
+          "pde-bvp2.lisp", 6.4; "10-explain.lisp", 6.3; "dg-np.lisp", 6.1; "integrate-float.lisp", 5.9; "tensor-canon.lisp", 5.8; "algnum.lisp", 5.2
+          "galois.lisp", 5.1; "rubi-ch4.lisp", 5.1; "rubi-r175.lisp", 5.0; "rubi-audit.lisp", 4.8; "wrong1.lisp", 4.8; "ode-specfun.lisp", 4.7
+          "interval.lisp", 4.5; "placesnf.lisp", 4.4; "diffgeom.lisp", 4.3; "plot.lisp", 4.1; "polylog-parts.lisp", 3.9; "13-dynamic-programming.lisp", 3.9
+          "08-linear-algebra.lisp", 3.5; "summation.lisp", 3.5; "diff-branch-asin.lisp", 3.4; "02-risch.lisp", 3.3; "laplace.lisp", 3.0; "rubi-2f1.lisp", 2.9
+          "subst.lisp", 2.9; "fourier.lisp", 2.8; "sf2.lisp", 2.7; "definite-jumps.lisp", 2.7; "pde-char.lisp", 2.6; "elliptic.lisp", 2.5
+          "angmom.lisp", 2.5; "evalnum-zero.lisp", 2.4; "rubi-ch8.lisp", 2.4; "rubi-det.lisp", 2.4; "intsq.lisp", 2.3; "rubi-flat.lisp", 2.3
+          "floor-int.lisp", 2.3; "limit.lisp", 2.3; "assumptions.lisp", 2.2; "ode-reduction.lisp", 2.2; "constzero.lisp", 2.2; "rubi-ch567.lisp", 2.1
+          "variational.lisp", 2.0; "pde-curv.lisp", 2.0; "solve.lisp", 1.9; "int-sf-poles.lisp", 1.9; "forms.lisp", 1.9; "steps-comments.lisp", 1.9
+          "ode-kovacic.lisp", 1.8; "rubi-backtrack.lisp", 1.8; "rubi-nf.lisp", 1.8; "rubi-fuzz.lisp", 1.8; "int-names-ei.lisp", 1.8; "conics.lisp", 1.8
+          "pde-sl.lisp", 1.7; "sf-real.lisp", 1.7; "rubi-ch2.lisp", 1.6; "rubi-hyp.lisp", 1.6; "meta-moves.lisp", 1.6; "rubi.lisp", 1.5
+          "attempts.lisp", 1.5; "hurwitz.lisp", 1.5; "repr.lisp", 1.5; "ode-steps.lisp", 1.4; "ode-names.lisp", 1.4; "checkzero.lisp", 1.4
+          "rubi-c.lisp", 1.3; "purity.lisp", 1.3; "ode-first.lisp", 1.3; "pde.lisp", 1.3; "int-sf-resid.lisp", 1.1; "integrate-refusal-steps.lisp", 1.1
+          "puiseux.lisp", 1.1; "homology.lisp", 1.1; "rubi-ch3.lisp", 1.1; "ode-exact.lisp", 1.1; "rubi-stubs.lisp", 1.1; "stats.lisp", 1.1
+          "group.lisp", 1.0; "intbasis.lisp", 1.0; "rubi-rule.lisp", 1.0; "mathlang.lisp", 1.0; "specfun-kummer.lisp", 0.9; "pde-steps.lisp", 0.9
+          "rubi-ell1.lisp", 0.9; "trigsimp.lisp", 0.9; "groebner.lisp", 0.9; "test-det.lisp", 0.8; "definite-steps.lisp", 0.8; "ode-cauchy.lisp", 0.8
+          "int-branch-sqrt.lisp", 0.8; "genus0.lisp", 0.7; "curvature.lisp", 0.7; "ode-numeric.lisp", 0.7; "int-dfin.lisp", 0.7; "sos.lisp", 0.7
+          "ode-series.lisp", 0.6; "zerotest.lisp", 0.6; "gf.lisp", 0.6; "transforms.lisp", 0.5; "hypergeometric.lisp", 0.5; "tensor-abstract.lisp", 0.5
+          "specfun-orth.lisp", 0.5 ]
 
 // Номер осколка (0-based) — по имени сборки «Lisp.Tests.LispK»; без номера (-1) — выполнять всё
 let private shardIndex : int =
