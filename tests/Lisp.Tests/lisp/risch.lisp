@@ -1870,3 +1870,49 @@
     (assert-true (not (contains-sym? R 'integrate)))
     (assert-true (int-check R E 'x))
     (assert-true (not (iu-ne-cond? cs)))))
+
+; ---------- INT.UNINT.2b: обратные гиперболические через логарифм (DLMF 4.37) ----------
+; atanh u = ½·log((1+u)/(1−u)), acoth u = ½·log((u+1)/(u−1)) — на входе башни (rs-prep), плюс atanh/acoth
+; в rs-has-kernel? (без этого каскад до Риша не доходил). Доказательства ниже — без параметрических допущений.
+
+(deftest "риш/INT.UNINT.2b: ∫atanh(x) — элементарный ответ, risch-nonelementary не пишется"
+  (let* ((E '(atanh x))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-true (not (contains-sym? R 'integrate)))
+    (assert-true (int-check R E 'x))
+    (assert-true (not (iu-ne-cond? cs)))))
+
+(deftest "риш/INT.UNINT.2b: ∫1/((1−x²)·atanh(x)) — элементарный ответ (log от atanh)"
+  (let* ((E '(* (^ (+ 1 (* -1 (^ x 2))) -1) (^ (atanh x) -1)))
+         (R (integrate E 'x)))
+    (assert-true (not (contains-sym? R 'integrate)))
+    (assert-true (int-check R E 'x))))
+
+(deftest "риш/INT.UNINT.2b: x/((a·c·x + c)·atanh(a·x)) — доказано, integrate несёт risch-nonelementary"
+  (let* ((E '(* x (^ (+ (* a c x) c) -1) (^ (atanh (* a x)) -1)))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-equal (car R) 'integrate)
+    (assert-true (iu-ne-cond? cs))))
+
+(deftest "риш/INT.UNINT.2b: 1/((a·c·x + c)·atanh(a·x)) — доказано (логарифмическая часть)"
+  (let* ((E '(* (^ (+ (* a c x) c) -1) (^ (atanh (* a x)) -1)))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-equal (car R) 'integrate)
+    (assert-true (iu-ne-cond? cs))))
+
+(deftest "риш/INT.UNINT.2b: (a + b·atanh(c·x²))²/(d + e1·x) — доказано (многочленная часть)"
+  (let* ((E '(* (^ (+ a (* b (atanh (* c (^ x 2))))) 2) (^ (+ d (* e1 x)) -1)))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-equal (car R) 'integrate)
+    (assert-true (iu-ne-cond? cs))))
+
+(deftest "риш/INT.UNINT.2b: acoth(d·tanh(a + b·x) + d + 1)/x — доказано через логарифм"
+  (let* ((E '(* (^ x -1) (acoth (+ d (* d (tanh (+ a (* b x)))) 1))))
+         (cr (capture-conditions (lambda () (integrate E 'x))))
+         (R (car cr)) (cs (cadr cr)))
+    (assert-equal (car R) 'integrate)
+    (assert-true (iu-ne-cond? cs))))

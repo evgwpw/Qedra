@@ -12,7 +12,7 @@ const attr = (s, name) => (s.match(new RegExp(`${name}="([^"]*)"`)) ?? [])[1];
 const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const escData = s => s.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A');
 const escProp = s => escData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
-const rows = [], fails = [], times = [];
+const rows = [], fails = [], times = [], heavy = [], fileSec = new Map();
 for (const f of files) {
   const x = readFileSync(join(dir, f), 'utf8');
   const c = x.match(/<Counters [^>]*>/)?.[0] ?? '';
@@ -29,6 +29,14 @@ for (const f of files) {
   const all = [...x.matchAll(/<UnitTestResult [^>]*>/g)].map(m => ({ name: unxml(attr(m[0], 'testName') ?? '?'), start: attr(m[0], 'startTime') ?? '' }))
     .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   const fileOf = n => (n.match(/file: "([^"]*)"/) ?? [])[1];
+  // веса раздачи (tests/LispShards/LispFileTests.fs): секунды по файлам и тяжёлые тесты (≥ 9 с) — из duration каждого теста
+  for (const m of x.matchAll(/<UnitTestResult [^>]*>/g)) {
+    const name = unxml(attr(m[0], 'testName') ?? ''), fl = fileOf(name);
+    const d = (attr(m[0], 'duration') ?? '0:0:0').split(':').reduce((acc, v) => acc * 60 + Number(v), 0);
+    if (!fl) continue;
+    if (d >= 9) heavy.push(`${fl} | ${(name.match(/name: "(.*)"\)$/) ?? [])[1] ?? name} | ${d.toFixed(0)}`);
+    else fileSec.set(fl, (fileSec.get(fl) ?? 0) + d);
+  }
   for (const m of x.matchAll(/<UnitTestResult [^>]*outcome="Failed"[^>]*>([\s\S]*?)<\/UnitTestResult>/g)) {
     const name = unxml(attr(m[0], 'testName') ?? '?');
     const msg = unxml((m[1].match(/<Message>([\s\S]*?)<\/Message>/) ?? [])[1] ?? '').slice(0, 1500);
@@ -41,7 +49,10 @@ for (const f of files) {
 }
 if (annotate) {
   // время осколков — заметкой (её видно через API check-runs, как и падения)
-  if (times.length) console.log(`::notice title=время осколков, мин::${escData(times.join('; '))}`);
+  if (times.length) console.log(`::notice title=время осколков (мин)::${escData(times.join('; '))}`);
+  const fw = [...fileSec].sort((p, q) => q[1] - p[1]).slice(0, 120).map(([f, v]) => `${f} ${v.toFixed(1)}`);
+  if (fw.length) console.log(`::notice title=веса файлов (с)::${escData(fw.join('; '))}`);
+  if (heavy.length) console.log(`::notice title=тяжёлые тесты (с)::${escData(heavy.join(' ;; '))}`);
   for (const f of fails.slice(0, 50)) console.log(`::error title=${escProp(`${f.asm}: ${f.name}`.slice(0, 200))}::${escData(`${f.msg}\n[порядок: тест ${f.index + 1} из ${f.total}; файлы до него: ${f.files.join(', ')}; последние: ${f.last.join(' | ')}]`.slice(0, 3500))}`);
   process.exit(0);
 }

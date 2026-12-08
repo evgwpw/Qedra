@@ -33,15 +33,17 @@
 (define rs-ne-proved #f)                                             ; форма, для которой доказано F = 0 (в текущем запуске)
 
 ; ---------- кандидаты ----------
+; INT.UNINT.2b: atanh/acoth — кандидаты Риша: rs-prep переводит их в log-уровень (DLMF 4.37),
+; без этого каскад такие подынтегральные (1/(a + b·atanh(c x²))) до Риша не доходил.
 (define (rs-has-kernel? e x)
   (and (pair? e) (contains-sym? e x)
-       (or (member? (car e) '(exp log ln sinh cosh tanh atan sin cos tan cot sec csc))
+       (or (member? (car e) '(exp log ln sinh cosh tanh atanh acoth atan sin cos tan cot sec csc))
            (and (equal? (car e) '^) (= (length e) 3) (contains-sym? (caddr e) x))
            (any? (lambda (a) (rs-has-kernel? a x)) (cdr e)))))
 
 (define (rs-has-nontrig-kernel? e x)
   (and (pair? e) (contains-sym? e x)
-       (or (member? (car e) '(exp log ln sinh cosh tanh atan))
+       (or (member? (car e) '(exp log ln sinh cosh tanh atanh acoth atan))
            (and (equal? (car e) '^) (= (length e) 3) (contains-sym? (caddr e) x))
            (any? (lambda (a) (rs-has-nontrig-kernel? a x)) (cdr e)))))
 
@@ -675,9 +677,12 @@
     (if (cadr cl) (set! rs-zero-unknown #t))
     (rs-conclude-1 e x F R)))
 (define (rs-conclude-1 e x F R)
+  ; INT.UNINT.2b: проверка — по форме башни (rs-cur-input; atanh/acoth переведены в log): сравнение F
+  ; с остатком от исходной формы при частичном ответе проходило бы через разные ветви одной производной
+  (let ((ec (or rs-cur-input e)))
   (cond (rs-zero-unknown #f)                                            ; нуль константы не решён — ни ответа, ни «неэлементарно»
         ((equal? R 0)
-         (let ((ok (or rs-field-cert (int-check F e x))))
+         (let ((ok (or rs-field-cert (int-check F ec x))))
            (and ok
                 (begin
                   (if rs-log?
@@ -697,7 +702,7 @@
          #f)
         (else
          (let* ((Rs (simplify R)) (cs (rs-const-split Rs x)) (c (car cs)) (Rr (cadr cs)))
-           (and (int-check F (simplify (list '+ e (list '* -1 Rs))) x)
+           (and (int-check F (simplify (list '+ ec (list '* -1 Rs))) x)
                 (begin
                   (rs-ne-add! Rs x)
                   (rs-ne-add! Rr x)
@@ -708,11 +713,11 @@
                       (begin
                         (rs-note 'risch-check "Алгоритм Риша: проверка первообразной"
                                  "D(F) = f − R — проверено дифференцированием и упрощением"
-                                 F (simplify (list '- e Rs)))
+                                 F (simplify (list '- ec Rs)))
                         (rs-note 'risch-nonelementary "Алгоритм Риша: остаток неэлементарен" rs-ne-reason
                                  (integrate::int-form Rs x) 'неэлементарно))
                       #f)
-                  (simplify (list '+ F (list '* c (list 'integrate Rr x))))))))))
+                  (simplify (list '+ F (list '* c (list 'integrate Rr x)))))))))))
 
 ; построение башни и весь расчёт — под capture-conditions: отказ ничего не оставляет в условиях; при результате условия переносятся
 ; R4: скрытые нули констант (log 6 − log 2 − log 3, √(3+2√2) − 1 − √2) убираются из входа const-clean; решение, в котором
@@ -720,7 +725,10 @@
 (define (rs-run e x)
   (let* ((saved rs-zero-unknown)
          (saved-ne rs-ne-proved)
-         (cl (begin (set! rs-zero-unknown #f) (set! rs-ne-proved #f) (const-clean e x)))
+         (saved-in rs-cur-input)
+         (saved-pl rs-prep-log-used)
+         (cl (begin (set! rs-zero-unknown #f) (set! rs-ne-proved #f) (set! rs-cur-input #f)
+                    (set! rs-prep-log-used #f) (const-clean e x)))
          (e1 (car cl)))
     (if (cadr cl) (set! rs-zero-unknown #t))
     (let ((r (cond ((equal? e1 0) 0)
@@ -732,7 +740,8 @@
         (set! rs-ne-proved saved-ne)
         ; доказано F = 0 для e1 — это же верно и для исходной формы e (const-clean убирает только скрытые нули)
         (if (and (not r) ne) (rs-ne-add! e x))
-        (and r (not unk) r)))))
+        (and r (not unk)
+             (begin (set! rs-cur-input saved-in) (set! rs-prep-log-used saved-pl) r))))))
 
 (define (rs-run-core e x)
   (let* ((cc (capture-conditions (lambda () (rs-solve e x)))) (r (car cc)))
