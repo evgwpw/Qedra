@@ -323,10 +323,18 @@
               (>= (nth e 2) 0)
               (rubi-poly-q-struct (cadr e) x)))
         (else #f)))
+; Список (ListQ) в первом аргументе LinearQ/QuadraticQ (IUF.m:1373-1376, 1380-1383): каждый элемент проверяется отдельно.
+; Список от выражения отличает голова: у выражения она символ-оператор, у списка (list v w) первый элемент - выражение
+; (пара) или сама переменная; список, начинающийся с числа или свободного символа, ложен и так, и так.
+; Раньше LinearQ[{v, w}, x] было всегда ложным (45 правил с условием на список, в том числе 2.3 #97, #98, #99).
+(define (rubi-list-arg? u x)
+  (and (pair? u) (or (pair? (car u)) (equal? (car u) x))))
 (define (rubi-linearq u x)
-  (and (rubi-polynomialq u x)
-       (equal? (rubi-expon u x) 1)
-       (not (rubi-zero? (rubi-coefficient u x 1)))))
+  (if (rubi-list-arg? u x)
+      (not (any? (lambda (v) (not (rubi-linearq v x))) u))
+      (and (rubi-polynomialq u x)
+           (equal? (rubi-expon u x) 1)
+           (not (rubi-zero? (rubi-coefficient u x 1))))))
 ; MatchQ[e, pat] (RUBI.S12): образец и условие /; в правилах (rubi-matchq e (condition шаблон тест)) раньше
 ; вычислялись как вызов с несвязанными ?m, ?u (ошибка - условие правила ложно, ~60 правил, в том числе
 ; Not[MatchQ[Pq, x^m_. u_.]] в 1.1.2.x, 1.2.2.5, 1.2.3.5). Теперь макрос цитирует образец:
@@ -340,7 +348,7 @@
   (let* ((cp (and (pair? pat) (equal? (car pat) 'condition) (pair? (cdr pat)) (pair? (cddr pat))))
          (p (rubi-unquote-x (if cp (cadr pat) pat)))
          (w (and cp (caddr pat))))
-    (try (if (if w (ac-match p e :identities #t :where w) (ac-match p e :identities #t)) #t #f)
+    (try (if (if w (ac-match p e :where w) (ac-match p e)) #t #f)
          (lambda (err) #f))))
 (defmacro (rubi-matchq e pat) (list 'rubi::rubi-matchq-fn e (list 'quote pat)))
 
@@ -577,8 +585,20 @@
 ; ExpandToSum[u,x] и ExpandToSum[u,v,x] (IUF.m:3329-3355): второй аргумент v раскладывается в сумму
 ; одночленов и u распределяется по ней — это expand(u*v); форма в две аргумента — expand(u).
 ; Раньше арность 3 была ошибкой (1.3.3-2 #15: «Функция ожидает 2 аргументов»).
+; Форма из двух аргументов, ветка PolyQ (IUF.m:3344-3345): Simp[Сумма Coeff[u,x,k] x^k, x] - коэффициенты при одной
+; степени x собираются (x Log[a] + x Log[b] -> x (Log[a]+Log[b])); остальные ветви (двучлен и т. д.) - expand.
 (define (rubi-expand-to-sum u x &rest more)
-  (if (null? more) (expand u) (expand (list '* u x))))
+  (cond ((pair? more) (expand (list '* u x)))
+        ((and (symbol? x) (rubi-sumq u) (rubi-poly-q u x))
+         (let ((cl (rubi-coefficient-list u x)))
+           (rubi-simp
+            (cons '+ (let loop ((l cl) (k 0) (acc '()))
+                       (cond ((null? l) (reverse acc))
+                             ((rubi-eqq (car l) 0) (loop (cdr l) (+ k 1) acc))
+                             (else (loop (cdr l) (+ k 1)
+                                         (cons (if (equal? k 0) (car l) (list '* (car l) (if (equal? k 1) x (list '^ x k)))) acc))))))
+            x)))
+        (else (expand u))))
 ; IntPart/FracPart (IntegrationUtilityFunctions.m, RUBI.S12): число — целая/дробная часть с усечением к нулю
 ; (IntPart[-3/2] = -1, FracPart[-3/2] = -1/2); сумма — по слагаемым; иначе IntPart = 0, FracPart = u.
 ; Раньше был floor (IntPart[-3/2] = -2), символьные выражения давали FracPart = 0.
@@ -1794,8 +1814,10 @@
 ; RUBI.S16: QuadraticQ = PolyQ[u,x,2] && Not[Coefficient[u,x,0]===0 && Coefficient[u,x,1]===0] (IUF.m:1380-1383):
 ; одночлен a x^2 - не квадратный трёхчлен. Раньше - только степень 2.
 (define (rubi-quadratic-q u x)
-  (and (rubi-poly-q u x 2)
-       (not (and (equal? (rubi-coefficient u x 0) 0) (equal? (rubi-coefficient u x 1) 0)))))
+  (if (rubi-list-arg? u x)
+      (not (any? (lambda (v) (not (rubi-quadratic-q v x))) u))
+      (and (rubi-poly-q u x 2)
+           (not (and (equal? (rubi-coefficient u x 0) 0) (equal? (rubi-coefficient u x 1) 0))))))
 ; RUBI.S16: TrinomialQ (IUF.m:568-571) - ещё Not[QuadraticQ[u,x]] и Not[MatchQ[u, w^2 /; BinomialQ[w,x]]]
 (define (rubi-trinomial-q u x)
   (and (rubi-trinomial-parts u x)
@@ -2014,14 +2036,14 @@
                 (cond ((null? ts) w)
                       (else (let ((r (rubi-function-of-trig-v (car ts) w x)))
                               (and r (loop (cdr ts) r)))))))))
-; 4377-4380: v = a+b*x, arg = c+d*x, a*d-b*c=0 и b/d целое -> a/(b/d)+b*x/(b/d); иначе #f
-; (Numerator[b/d] в диалекте нечем взять — нецелое отношение не поддерживается).
+; IUF.m:4377-4380: v = a+b*x, arg = c+d*x, EqQ[a*d-b*c,0] и RationalQ[b/d] -> a/Numerator[b/d]+b*x/Numerator[b/d]; иначе #f.
 (define (rubi-linear-arg-match v arg x)
   (try (let* ((a (coeff v x 0)) (b (coeff v x 1))
               (c (coeff arg x 0)) (d (coeff arg x 1))
               (r (and (not (equal? d 0)) (simplify (/ b d)))))
-         (and r (rubi-integerq r) (equal? 0 (simplify (- (* a d) (* b c))))
-              (simplify (list '+ (list '/ a r) (list '/ (list '* b x) r)))))
+         (and r (rubi-rationalq r) (equal? 0 (simplify (- (* a d) (* b c))))
+              (let ((nu (rubi-numer r)))
+                (simplify (list '+ (list '/ a nu) (list '/ (list '* b x) nu))))))
        (lambda (err) #f)))
 ; FunctionOfLog[u,x] — IUF.m:4944-4968: u эквивалентно f(Log[a*x^n]) -> список {f(x), a*x^n, n}, иначе #f.
 ; Раньше была заглушка «голова u — log» (и возвращала #t, а не список).
@@ -3968,6 +3990,43 @@
                          (rubi-expand-integrand (list '* (cdr qr) (list '^ v n) occ) x)))))))
       (else #f))))
 
+; IUF.m:3505-3507: ExpandIntegrand[u*(a+b*Log[c*(d*(e+f*x)^p)^q])^n, x] = ExpandLinearProduct[(a+b*Log[..])^n, u, e, f, x],
+; FreeQ[{a,b,c,d,e,f,n,p,q},x] && PolynomialQ[u,x]. (e f) — линейное основание в аргументе логарифма (не более двух
+; уровней степеней: c*(d*(e+f*x)^p)^q); #f, если аргумент другой формы.
+(define (rubi-ei-log-base w x depth)
+  (let* ((fs (if (and (pair? w) (equal? (car w) '*)) (cdr w) (list w)))
+         (non (filter (lambda (f) (contains-sym? f x)) fs)))
+    (and (equal? (length non) 1)
+         (let ((g (car non)))
+           (or (rubi-binom-parts g x)
+               (and (> depth 0) (pair? g) (equal? (car g) '^) (equal? (length g) 3)
+                    (not (contains-sym? (caddr g) x))
+                    (rubi-ei-log-base (cadr g) x (- depth 1))))))))
+(define (rubi-ei-log-linear u x)
+  (let loop ((i 0))
+    (and (< i (length (cdr u)))
+         (let* ((f (nth (cdr u) i))
+                (hit
+                 (and (pair? f) (equal? (car f) '^) (equal? (length f) 3)
+                      (not (contains-sym? (caddr f) x))
+                      (let* ((w (cadr f))
+                             (ts (if (and (pair? w) (equal? (car w) '+)) (cdr w) (list w)))
+                             (lg (filter (lambda (t) (contains-sym? t x)) ts))
+                             (lg1 (and (equal? (length lg) 1)
+                                       (let ((t (car lg)))
+                                         (if (and (pair? t) (equal? (car t) '*))
+                                             (let ((l2 (filter (lambda (y) (contains-sym? y x)) (cdr t))))
+                                               (and (equal? (length l2) 1) (car l2)))
+                                             t)))))
+                        (and lg1 (pair? lg1) (equal? (car lg1) 'log) (equal? (length lg1) 2)
+                             (rubi-ei-log-base (cadr lg1) x 2))))))
+           (if hit
+               (let ((rest (rubi-ei-prod-of (rubi-remove-nth (cdr u) i))))
+                 (if (and (contains-sym? rest x) (rubi-polynomialq rest x))
+                     (rubi-expand-linear-product f rest (car hit) (cadr hit) x)
+                     (loop (+ i 1))))
+               (loop (+ i 1)))))))
+
 (define (rubi-ei-prod u x)
   (let ((fs (cdr u)))
     (let loop ((i 0))
@@ -4314,7 +4373,8 @@
                   (list '^ (list '+ b (list '* a (list '^ x (- n)))) p))
             x)))
         ((and (pair? u) (equal? (car u) (quote *)))
-         (or (rubi-ei-neg-base u x)
+         (or (rubi-ei-log-linear u x)
+             (rubi-ei-neg-base u x)
              (let ((p (rubi-ei-prod u x))) (if (equal? p u) #f p))
              (rubi-ei-poly-divide u x)
              (rubi-ei-apart u x)
@@ -4469,7 +4529,23 @@
          (and (integer? (caddr e)) (rubi-rational-in? (cadr e) x)))
         (else (every? (lambda (a) (rubi-rational-in? a x)) (cdr e)))))
 
+; Apart источника (IUF.m:3897-3901) раскладывает любые знаменатели над рациональными числами. Свой метод (rubi-apart-1)
+; ограничен линейными/квадратными/двучленными блоками (см. rubi-apart-deg-ok?); для рациональной функции с числовыми
+; коэффициентами, которую он не разложил, берётся встроенный apart (1/((2x^2-1)(16x^4-16x^2+1)), t_4_7_7/108).
+(define (rubi-numeric-rational-in? u x)
+  (cond ((equal? u x) #t)
+        ((number? u) #t)
+        ((and (pair? u) (member? (car u) '(+ * ^)))
+         (and (every? (lambda (e) (rubi-numeric-rational-in? e x)) (cdr u))
+              (or (not (equal? (car u) '^)) (integer? (caddr u)))))
+        (else #f)))
 (define (rubi-apart u x &rest more)
+  (let ((r (apply rubi-apart-1 (cons u (cons x more)))))
+    (if (and (equal? r u) (rubi-numeric-rational-in? u x) (contains-sym? (try (denom u) (lambda (err) 1)) x))
+        (let ((a (try (apart u x) (lambda (err) u))))
+          (if (rubi-sumq a) a r))
+        r)))
+(define (rubi-apart-1 u x &rest more)
   (let* ((quad (and (pair? more) (car more)))
          (num (expand (numer u)))
          (den (expand (denom u)))

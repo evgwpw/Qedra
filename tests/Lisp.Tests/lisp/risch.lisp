@@ -1499,9 +1499,11 @@
 (deftest "risch: R2.1 — tan над exp не виснет (guard бюджета RDE)"
   ; RDE над башней разрешён только для одного уровня и малых a,b;
   ; вне бюджета — быстрый отказ, а не многоминутный rs-rde
+  ; конвейер h10.12: Rubi (2.3, LinearQ от списка) берёт задачу — ответ через ₂F₁, как у Рича; он должен проходить int-check
   (let ((A (integrate '(* (exp x) (tan x)) 'x)))
     (assert-true (or (equal? A 'unknown)
-                     (and (pair? A) (equal? (car A) 'integrate))))))
+                     (and (pair? A) (equal? (car A) 'integrate))
+                     (int-check A '(* (exp x) (tan x)) 'x)))))
 
 ; ---------- R2.2: logextint — параметрическая лог-производная общего вида ----------
 
