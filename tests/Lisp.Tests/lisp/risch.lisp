@@ -1489,10 +1489,12 @@
   (assert-equal (integrate '(* x (sin x)) 'x 0 'pi) 'pi)
   (assert-equal (integrate '(^ (sin x) 2) 'x 0 'pi) '(* 1/2 pi)))
 
-(deftest "риш/tan: eˣ·tan x — предпроверка доказывает неэлементарность за доли секунды, каскад (≈ 4 мин) не гоняется"
-  (let ((t0 (clock-us)))
-    (assert-equal (integrate '(* (exp x) (tan x)) 'x) '(integrate (* (^ (cos x) -1) (exp x) (sin x)) x))
-    (assert-true (< (- (clock-us) t0) 5000000))))
+(deftest "риш/tan: eˣ·tan x — быстро (неэлементарен; с h10.12 Rubi даёт ответ через ₂F₁, проверенный int-check), каскад (≈ 4 мин) не гоняется"
+  (let* ((t0 (clock-us))
+         (A (integrate '(* (exp x) (tan x)) 'x)))
+    (assert-true (< (- (clock-us) t0) 5000000))
+    (assert-true (or (equal? A '(integrate (* (^ (cos x) -1) (exp x) (sin x)) x))
+                     (int-check A '(* (exp x) (tan x)) 'x)))))
 
 ; ---------- R2.1: tan над башней exp/log: guard бюджета ----------
 
