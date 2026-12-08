@@ -439,13 +439,19 @@
           ((equal? (car k) 'log) (rs-log-kernel st k a))
           (else (rs-exp-kernel st k a)))))
 
-; tan допустим ниже log-уровней (лог от рациональной функции θ), но не ниже exp/atan/tan:
-; log u с u ∈ K(tan) — законное логарифмическое расширение, D log u = Du/u ∈ K(tan)
+; INT.UNINT.2c (C1): tan-уровень разрешён не только верхним: над exp/log/atan он трансцендентен
+; (критерий — «exp(2ib) трансцендентен над K(i)» при b ∈ K без atan-уровней; второй tan/atan рядом с tan
+; отсекает rs-tan-kernel). Уровни ВЫШЕ tan допустимы, если их аргумент не содержит θtan: log — всегда
+; (лог от рациональной θ — законное логарифмическое расширение, D log u = Du/u ∈ K(θ)), exp/atan — только
+; с независимым аргументом (иначе exp(tan x) ложно объявлялся бы независимым).
+(define (rs-drop-while pred l)                                       ; (первый-подходящий . хвост) или #f
+  (cond ((null? l) #f) ((pred (car l)) (cons (car l) (cdr l))) (else (rs-drop-while pred (cdr l)))))
 (define (rs-tan-placement-ok? lvs)
-  (cond ((null? lvs) #t)
-        ((equal? (rs-level-kind (car lvs)) 'tan)
-         (every? (lambda (lv) (equal? (rs-level-kind lv) 'log)) (cdr lvs)))
-        (else (rs-tan-placement-ok? (cdr lvs)))))
+  (let ((tl (rs-drop-while (lambda (lv) (equal? (rs-level-kind lv) 'tan)) lvs)))
+    (or (not tl)
+        (every? (lambda (lv) (or (equal? (rs-level-kind lv) 'log)
+                                 (not (contains-sym? (rs-level-arg lv) (car (car tl))))))
+                (cdr tl)))))
 
 (define (rs-build-once e x gens)
   (set! rs-prep-log-used #f)
