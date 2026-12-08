@@ -58,6 +58,7 @@ let private heavyCases : (string * string * float) list =
       "ratint.lisp", "случайные: Π f^k и случайные числители — производная первообразной", 12.0
       "rubi-det.lisp", "rubi-det: Rubi 9.3 #24 берётся в свежем состоянии, ответ равен ответу после прогрева", 3.0
       "polylog.lisp", "integrate: честные отказы сохранены", 2.0
+      "int-unint-2c.lisp", "int.unint.2c/П2: (e1·x)^m/(a + b·sin(c + d·x²))² — вердикт вместо отказа башни", 14.0
       "risch.lisp", "INT.FIX3.c/риш: степени sinh и cosh от логарифма снова интегрируются", 2.0
       "ratint.lisp", "x^n + c с числителями 1 и x^k (дефектные PRS), x^n + x + 1", 2.0
       "multiint.lisp", "multiint: площадь поверхности и поверхностный интеграл", 2.0
