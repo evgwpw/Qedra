@@ -33,8 +33,10 @@
     (assert-equal rs '(integration simplify-integrand alg-integration alg-curve alg-hermite alg-residues alg-torsion-bound
                        alg-principal alg-certificate))))
 
+; INT.ELL.PI-C: после доказательства Rubi даёт ответ через Π с комплексными параметрами (теперь вычисляется, int-check проходит) —
+; шаги доказательства проверяются без Rubi
 (deftest "шаги Риша: неэлементарный dx/(x√P) — причина отказа, B = 7 и n = 7 в шагах brief"
-  (let ((s (stp-text (lambda () (integrate stp-nonel 'x)) 'brief)))
+  (let ((s (stp-text (lambda () (without-rubi (lambda () (integrate stp-nonel 'x)))) 'brief)))
     (assert-true (stp-has? s "Неэлементарность доказана"))
     (assert-true (stp-has? s "B = НОД = 7"))
     (assert-true (stp-has? s "n·δ главный при n = 7"))
@@ -44,15 +46,15 @@
     (assert-true (not (stp-has? s "Дифференцирование")))))
 
 (deftest "шаги Риша: проверяемость — R(t) разложен, m, точки над F_p, n | B, L(−n·δ), результат не изменился"
-  (let ((s (stp-text (lambda () (integrate stp-nonel 'x)) 'brief))
-        (off (integrate stp-nonel 'x)))
+  (let ((s (stp-text (lambda () (without-rubi (lambda () (integrate stp-nonel 'x)))) 'brief))
+        (off (without-rubi (lambda () (integrate stp-nonel 'x)))))
     (assert-true (stp-has? s "R(t) = 743269860376576·t^6·(t^2 − 1/16)"))
     (assert-true (stp-has? s "m = 4 (наименьшее натуральное, при котором все m·res целые)"))
     (assert-true (stp-has? s "p = 3: #E(F_p) = 7 (аффинных 6: (0, 1), (0, 2), (1, 1), (1, 2), (2, 1), (2, 2); на ∞: 1)"))
     (assert-true (stp-has? s "n | B = 7"))
     (assert-true (stp-has? s "L(−n·δ) = {u : div u ≥ n·δ}"))
     (assert-true (<= (stp-lines s) 16))
-    (assert-equal off (car (capture-step-log (lambda () (integrate stp-nonel 'x)))))))
+    (assert-equal off (car (capture-step-log (lambda () (without-rubi (lambda () (integrate stp-nonel 'x)))))))))
 
 (deftest "шаги Риша: кручение 7 — R(t) = c·t^6·(t^2 − 49), результат тот же"
   (let ((s (stp-text (lambda () (integrate stp-tors7 'x)) 'brief)))

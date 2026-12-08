@@ -232,3 +232,14 @@
    '((1/2 7/10 3/10) (1/3 1/2 1/2) (9/10 1 1/2) (1/2 -2 1/2) (1/2 3.5 0.4)
      (1/2 (2.0 . 0.5) 0.3) (1/2 7/10 (1.4 . 0.0)))))
 
+; INT.ELL.PI-C: eval-num считает Π с комплексными аргументами (Карлсон, R_J) — проверка по определению:
+; (Π(φ+h) − Π(φ−h))/2h = 1/((1 − n·sin²φ)·√(1 − k²·sin²φ)); раньше значение «не число» (ответы порта через Π(…, %i) не проверялись)
+(deftest "elliptic: eval-num Π с комплексными n, φ, k — производная по φ равна подынтегральной"
+  (for-each
+   (lambda (c)
+     (let* ((n (car c)) (phi (cadr c)) (k (caddr c)) (h 1e-5)
+            (d (eval-num (list '/ (list '- (list 'elliptic-pi n (list '+ phi h) k) (list 'elliptic-pi n (list '- phi h) k)) (* 2 h))))
+            (f (eval-num (list '/ 1 (list '* (list '- 1 (list '* n (list '^ (list 'sin phi) 2)))
+                                             (list 'sqrt (list '- 1 (list '* (list '^ k 2) (list '^ (list 'sin phi) 2)))))))))
+       (assert-true (< (eval-num (list 'abs (list '- d f))) 1e-6))))
+   '(((* 1/5 %i) 0.9 0.4) (1/2 0.4 (+ 0.6 (* 0.3 %i))) (-1 4.0 %i) ((+ 0.3 (* 0.4 %i)) 2.0 (* 1.5 %i)))))
