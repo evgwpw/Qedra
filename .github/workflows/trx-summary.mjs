@@ -40,10 +40,12 @@ for (const f of files) {
   }
 }
 if (annotate) {
+  // время осколков — заметкой (её видно через API check-runs, как и падения)
+  if (times.length) console.log(`::notice title=время осколков, мин::${escData(times.join('; '))}`);
   for (const f of fails.slice(0, 50)) console.log(`::error title=${escProp(`${f.asm}: ${f.name}`.slice(0, 200))}::${escData(`${f.msg}\n[порядок: тест ${f.index + 1} из ${f.total}; файлы до него: ${f.files.join(', ')}; последние: ${f.last.join(' | ')}]`.slice(0, 3500))}`);
   process.exit(0);
 }
-console.log('| сборка | всего | прошло | упало |\n|---|---|---|---|');
+console.log('| сборка | всего | прошло | упало | мин |\n|---|---|---|---|---|');
 console.log(rows.join('\n') || '| (нет .trx) | | | |');
 console.log(fails.length
   ? `\n## Падения (${fails.length})\n\n` + fails.map(f => `### ${f.asm}: ${f.name}\n\n\`\`\`\n${f.msg}\n\`\`\`\n\n`
