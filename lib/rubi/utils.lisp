@@ -585,20 +585,12 @@
 ; ExpandToSum[u,x] и ExpandToSum[u,v,x] (IUF.m:3329-3355): второй аргумент v раскладывается в сумму
 ; одночленов и u распределяется по ней — это expand(u*v); форма в две аргумента — expand(u).
 ; Раньше арность 3 была ошибкой (1.3.3-2 #15: «Функция ожидает 2 аргументов»).
-; Форма из двух аргументов, ветка PolyQ (IUF.m:3344-3345): Simp[Сумма Coeff[u,x,k] x^k, x] - коэффициенты при одной
-; степени x собираются (x Log[a] + x Log[b] -> x (Log[a]+Log[b])); остальные ветви (двучлен и т. д.) - expand.
+; У источника ветка PolyQ (IUF.m:3344-3345): Simp[Сумма Coeff[u,x,k] x^k, x] - коэффициенты при одной степени x собираются
+; (x Log[a] + x Log[b] -> x (Log[a]+Log[b])). ОТКАТ (пилот r185, −449 в 4.5.1.2/4.5.7/4.5.3.1/6.5.7): ветка PolyQ со сбором коэффициентов верна по источнику, но вскрыла
+; два дефекта порта — 4.7.5 #58 пробуется раньше 4.5.7 #27, а ветка 9.3 #63 → 1.2.3.1 #4 → 1.1.2.1 #9/#12 с собранными
+; коэффициентами исчерпывает бюджет (прежде обрывалась быстро). Реестр — docs/rubi-deviations.md; вернуть после их починки.
 (define (rubi-expand-to-sum u x &rest more)
-  (cond ((pair? more) (expand (list '* u x)))
-        ((and (symbol? x) (rubi-sumq u) (rubi-poly-q u x))
-         (let ((cl (rubi-coefficient-list u x)))
-           (rubi-simp
-            (cons '+ (let loop ((l cl) (k 0) (acc '()))
-                       (cond ((null? l) (reverse acc))
-                             ((rubi-eqq (car l) 0) (loop (cdr l) (+ k 1) acc))
-                             (else (loop (cdr l) (+ k 1)
-                                         (cons (if (equal? k 0) (car l) (list '* (car l) (if (equal? k 1) x (list '^ x k)))) acc))))))
-            x)))
-        (else (expand u))))
+  (if (null? more) (expand u) (expand (list '* u x))))
 ; IntPart/FracPart (IntegrationUtilityFunctions.m, RUBI.S12): число — целая/дробная часть с усечением к нулю
 ; (IntPart[-3/2] = -1, FracPart[-3/2] = -1/2); сумма — по слагаемым; иначе IntPart = 0, FracPart = u.
 ; Раньше был floor (IntPart[-3/2] = -2), символьные выражения давали FracPart = 0.
