@@ -731,8 +731,21 @@
 ; simplify под охраной «не больше исходного» (Together там нечего сокращать и он дорог).
 ; Без этого дробь вида (1-i a x)^2/(1-i a x)^2 не сокращалась, и правила 5.3.4 не узнавали форму
 ; (R175.K2, 5.3.4/260: узел после 1.1.2.1 #10).
+; Simplify источника (IUF.m:2150) возвращает из кандидатов (в их числе Expand подвыражения-суммы) форму с
+; наименьшей сложностью (LeafCount): сумма a + b (1-x^2)^2 x^-4 (16 листьев) раскрывается в
+; a + b - 2 b x^-2 + b x^-4 (14) — берётся только строго меньшая форма. Без этого подстановка 4.7.5
+; (SubstFor для cot·f(cot^4), IUF.m:5977) оставляла нераскрытую форму, которую правила 1.2.3 не узнают
+; (4.4.7/59-63).
+(define (rubi-simp-expand-sums u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) '+)
+         (let* ((v (cons '+ (map rubi-simp-expand-sums (cdr u))))
+                (e (try (expand v) (lambda (err) v))))
+           (if (< (rubi-leaf-count e) (rubi-leaf-count v)) e v)))
+        (else (cons (car u) (map rubi-simp-expand-sums (cdr u))))))
 (define (rubi-simplify-integrand u x)
-  (let* ((s (if (rubi-has-division? u) (rubi-together-simplify u) (rubi-simp-guard u (simplify u))))
+  (let* ((s0 (if (rubi-has-division? u) (rubi-together-simplify u) (rubi-simp-guard u (simplify u))))
+         (s (rubi-simp-expand-sums s0))
          (v (rubi-normalize-lead-term-signs
              (rubi-simp-guard u (rubi-normalize-integrand-aux s x)))))
     (cond ((< (* 5 (rubi-form-size v)) (* 4 (rubi-form-size u))) v)
@@ -1057,7 +1070,9 @@
             (let ((h1 (rubi-head-down (car (cadr u)))) (h2 (rubi-head-down (car (caddr u)))))
               (or (and (equal? h1 'cos) (equal? h2 'sin)) (and (equal? h1 'sin) (equal? h2 'cos))))
             (rubi-eqq (cadr (cadr u)) (list '/ v 2)) (rubi-eqq (cadr (caddr u)) (list '/ v 2)))
-       (let ((rest (cond ((null? (cddr u)) 1) ((null? (cdddr u)) (caddr u)) (else (cons '* (cddr u))))))
+       ; Drop[u,2] (IUF.m:6034): остаток — множители после двух множителей полуугла (раньше отбрасывался один)
+       (let* ((tail (cdr (cdr (cdr u))))
+              (rest (cond ((null? tail) 1) ((null? (cdr tail)) (car tail)) (else (cons '* tail)))))
          (simplify (list '* (list '/ sin 2) (rubi-subst-for-trig rest sin cos v x)))))
       (else (cons (car u) (map (lambda (e) (rubi-subst-for-trig e sin cos v x)) (cdr u)))))))
 
