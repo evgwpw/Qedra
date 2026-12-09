@@ -175,7 +175,23 @@ let private formalVar (x: string) (e: LispValue) : string =
 
 // Основная функция дифференцирования: d/dx(expr). Журнал выключен — прямое вычисление
 let rec private diffRaw (x: string) (expr: LispValue) : LispValue =
-    if StepLog.Journal.Enabled then diffTraced x expr else diffCore x expr
+    if StepLog.Journal.Enabled then diffTraced x expr
+    else
+        // RUBI.SPEED.3: общие поддеревья в пределах одного внешнего вызова (память — Simplify.withMemo)
+        let memo = MemoCtx.Current
+        match expr with
+        | LispList (_ :: _) when not (isNull memo) ->
+            let id = memo.Id expr
+            if id < 0 then diffCore x expr
+            else
+                let key = struct (x, id)
+                match memo.DiffMemo.TryGetValue key with
+                | true, r -> r
+                | _ ->
+                    let r = diffCore x expr
+                    memo.DiffMemo.[key] <- r
+                    r
+        | _ -> diffCore x expr
 
 // То же с записью шагов (журнал включён): рамка на узел-правило, листья — шаги detail
 and private diffTraced (x: string) (expr: LispValue) : LispValue =
@@ -525,7 +541,7 @@ and private diffOp (x: string) (op: string) (args: LispValue list) : LispValue =
 // Публичная функция: производная, приведённая к канонической форме (Шаг 13).
 // Внутри строится «сырое» выражение по правилам, затем один раз вызывается simplify
 let diff (x: string) (expr: LispValue) : LispValue =
-    if not StepLog.Journal.Enabled then simplify (diffRaw x expr)
+    if not StepLog.Journal.Enabled then withMemo (fun () -> simplify (diffRaw x expr))
     else
         // Шаг S.2: верхний шаг «Дифференцирование по x»; внутри — дерево правил и шаг упрощения результата (detail)
         StepLog.Journal.Within("differentiation", "Дифференцирование по " + x, dOf x expr, StepLog.Main,

@@ -36,7 +36,7 @@ let private polyToValue (p: MPoly.MPoly) : LispValue =
 // CAS-функция simplify
 let private doSimplify (args: LispValue list) : LispValue =
     match args with
-    | [e] -> Simplify.simplify e
+    | [e] -> Simplify.withMemo (fun () -> Simplify.simplify e)
     | _ -> failwith "simplify: требуется один аргумент"
 
 // Шаг S.2: упрощение с шагом «Упрощение» (simplification): внутри — сработавшие преобразования упрощателя (шаги 21d,
@@ -61,7 +61,7 @@ let private doDiff (args: LispValue list) : LispValue =
 // CAS-функция expand — раскрытие скобок
 let private doExpand (args: LispValue list) : LispValue =
     match args with
-    | [e] -> Expand.expand e
+    | [e] -> Simplify.withMemo (fun () -> Expand.expand e)
     | _ -> failwith "expand: требуется один аргумент"
 
 // CAS-функция factor — вынесение общего множителя
