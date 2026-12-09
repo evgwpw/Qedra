@@ -585,12 +585,23 @@
 ; ExpandToSum[u,x] и ExpandToSum[u,v,x] (IUF.m:3329-3355): второй аргумент v раскладывается в сумму
 ; одночленов и u распределяется по ней — это expand(u*v); форма в две аргумента — expand(u).
 ; Раньше арность 3 была ошибкой (1.3.3-2 #15: «Функция ожидает 2 аргументов»).
-; У источника ветка PolyQ (IUF.m:3344-3345): Simp[Сумма Coeff[u,x,k] x^k, x] - коэффициенты при одной степени x собираются
-; (x Log[a] + x Log[b] -> x (Log[a]+Log[b])). ОТКАТ (пилот r185, −449 в 4.5.1.2/4.5.7/4.5.3.1/6.5.7): ветка PolyQ со сбором коэффициентов верна по источнику, но вскрыла
-; два дефекта порта — 4.7.5 #58 пробуется раньше 4.5.7 #27, а ветка 9.3 #63 → 1.2.3.1 #4 → 1.1.2.1 #9/#12 с собранными
-; коэффициентами исчерпывает бюджет (прежде обрывалась быстро). Реестр — docs/rubi-deviations.md; вернуть после их починки.
+; Форма из двух аргументов, ветка PolyQ (IUF.m:3344-3345): Simp[Сумма Coeff[u,x,k] x^k, x] - коэффициенты при одной
+; степени x собираются (x Log[a] + x Log[b] -> x (Log[a]+Log[b])); остальные ветви (двучлен и т. д.) - expand.
 (define (rubi-expand-to-sum u x &rest more)
-  (if (null? more) (expand u) (expand (list '* u x))))
+  (cond ((pair? more) (expand (list '* u x)))
+        ((and (symbol? x) (rubi-sumq u) (rubi-poly-q u x))
+         (let ((cl (rubi-coefficient-list u x)))
+           (rubi-simp
+            (cons '+ (let loop ((l cl) (k 0) (acc '()))
+                       (cond ((null? l) (reverse acc))
+                             ((rubi-eqq (car l) 0) (loop (cdr l) (+ k 1) acc))
+                             ; Plus у источника плоский (Flat): свободный член-сумма a + b — слагаемые, а не вложенная сумма
+                             ((and (equal? k 0) (rubi-sumq (car l)))
+                              (loop (cdr l) (+ k 1) (append (reverse (cdr (car l))) acc)))
+                             (else (loop (cdr l) (+ k 1)
+                                         (cons (if (equal? k 0) (car l) (list '* (car l) (if (equal? k 1) x (list '^ x k)))) acc))))))
+            x)))
+        (else (expand u))))
 ; IntPart/FracPart (IntegrationUtilityFunctions.m, RUBI.S12): число — целая/дробная часть с усечением к нулю
 ; (IntPart[-3/2] = -1, FracPart[-3/2] = -1/2); сумма — по слагаемым; иначе IntPart = 0, FracPart = u.
 ; Раньше был floor (IntPart[-3/2] = -2), символьные выражения давали FracPart = 0.
@@ -2345,8 +2356,13 @@
     (if (equal? r u) (rubi-unify-inert-trig-manual u x) r)))
 
 ; Ручной порт клауз (форма старого входа: sec/csc/cot — степени cos/sin/tan)
+; RUBI.ORDER.CATCHALL: ветка «произведение голов» (rubi-inert-unify-product) отсюда убрана. Клаузы 6566-7361 уже в
+; таблице (inert-rules.lisp), и если таблица форму не изменила, то по источнику сработала последняя клауза 7294
+; (u_ -> u, общая — по специфичности последняя). Ручной порт сдвигал такую форму сам: sec^2/(a+b sec^2)^2 уходил в
+; csc[e+Pi/2+f x] (клаузы (d sec)^m (a+b (c sec)^n)^p в источнике нет; 7305-7361 — для csc-основания), и частное
+; правило 4.5.7 #27 не находилось — вместо него шла общая подстановка 4.7.5 #58.
 (define (rubi-unify-inert-trig-manual u x)
-  (let ((pr (and (pair? u) (equal? (car u) '*) (rubi-inert-unify-product u x))))
+  (let ((pr #f))
     (cond ((not (pair? u)) u)
           ((and (equal? (car u) '*) (pair? (cdr u)) (not (contains-sym? (cadr u) x)))
            (list '* (cadr u) (rubi-unify-inert-trig-function (rubi-inert-mul-of (cddr u)) x)))
@@ -4769,9 +4785,23 @@
         v)))
 
 ; SimplifyTerm[u,x] — IUF.m:2168-2171: NormalizeIntegrand[Together[Simplify[u]]].
+; Together[u] источника не раскрывает множители общего знаменателя: (a+b)^-1 (b+(a+b) x^2)^-2 остаётся произведением
+; (IUF.m:2168-2171). Наш together перемножает знаменатель в многочлен (квартика с «собранными» символьными
+; коэффициентами из одного квадрата — подзадача 9.3 #63 в 4.5.7/200 исчерпывала бюджет). Вид «уже над общим
+; знаменателем» (множители — атомы, суммы без отрицательных степеней и их степени) оставляем как есть.
+(define (rubi-has-neg-power? u)
+  (and (pair? u)
+       (or (and (equal? (car u) '^) (= (length u) 3) (number? (caddr u)) (< (caddr u) 0))
+           (any? rubi-has-neg-power? (cdr u)))))
+(define (rubi-together-form-q u)
+  (cond ((not (pair? u)) #t)
+        ((equal? (car u) '+) (not (rubi-has-neg-power? u)))
+        ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u))) (rubi-together-form-q (cadr u)))
+        ((equal? (car u) '*) (every? rubi-together-form-q (cdr u)))
+        (else #f)))
 (define (rubi-simplify-term u x)
   (let* ((v (try (simplify u) (lambda (err) u)))
-         (w (try (together v) (lambda (err) v))))
+         (w (if (rubi-together-form-q v) v (try (together v) (lambda (err) v)))))
     (try (rubi-normalize-integrand w x) (lambda (err) w))))
 
 ; CollectReciprocals — IUF.m:3824-3832: e/(a+b x)+f/(c+d x) при b c+a d=0

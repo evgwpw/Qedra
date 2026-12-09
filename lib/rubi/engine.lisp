@@ -920,6 +920,17 @@
         (let ((i (hash-ref *rubi-sig-heads* (car l) #f)))
           (loop (cdr l) (if (and i (not (member? i acc))) (cons i acc) acc))))))
 
+; RUBI.ORDER.CATCHALL: у источника определения Int упорядочены по специфичности образца, а образцы Int[u_, x_Symbol]
+; (голая переменная: шлюз 4.1.0.1 #1 — IUF/4.1.0.1 (a sin)^m (b trg)^n.m:4, 4.7.5 #58 и др.) — самые общие, то
+; есть последние; при равной специфичности — порядок загрузки. Здесь: правила с образцом-переменной уходят в конец
+; списка кандидатов, остальные идут как были (стабильное разбиение; порядок внутри групп — по номеру загрузки).
+(define (rubi-catchall-rule? r) (symbol? (nth r 2)))
+(define (rubi-catchall-last l)
+  (if (any? rubi-catchall-rule? l)
+      (append (filter (lambda (r) (not (rubi-catchall-rule? r))) l)
+              (filter rubi-catchall-rule? l))
+      l))
+
 (define (rubi-merged-cands heads)
   (let* ((k (rubi-sig-head-key heads))
          (hit (hash-ref *rubi-merged-cache* k #f)))
@@ -928,7 +939,7 @@
         (let* ((hs (rubi-unique heads '()))
                (ls (cons (rubi-bucket 'none) (map rubi-bucket hs)))
                (ls (filter (lambda (l) (not (null? l))) ls))
-               (v (reverse (rubi-merge-lists ls))))
+               (v (rubi-catchall-last (reverse (rubi-merge-lists ls)))))
           (hash-set! *rubi-merged-cache* k (list v))
           v))))
 
