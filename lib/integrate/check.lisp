@@ -15,19 +15,41 @@
 (define int-test-params '(17/10 23/10 19/10 31/10 13/10 29/10 11/10 27/10 37/10 41/10 43/10 47/10))
 
 ; символы-параметры выражения (не головы функций, не x, не константы pi и %i)
-(define (int-symbols e x)
-  (cond ((and (symbol? e) (not (equal? e x)) (not (member? e '(pi %i)))) (list e))
+; RUBI.SPEED.PROFILE: один обход с таблицей «уже было» вместо int-dedupe на каждом узле (≈ 12 мс на ответе в 10 000 узлов
+; дифференцированного остатка); порядок — первого вхождения слева направо, как у прежнего вложенного int-dedupe.
+(define *int-sym-acc* '())
+(define (int-sym-walk e x bound seen)
+  (cond ((symbol? e)
+         (if (and (not (equal? e x)) (not (equal? e 'pi)) (not (equal? e '%i))
+                  (not (hash-ref seen e #f)) (not (and (pair? bound) (member? e bound))))
+             (begin (hash-set! seen e #t) (set! *int-sym-acc* (cons e *int-sym-acc*)))))
         ; (root-sum t Q E): связанная переменная t — не параметр
         ((and (op-expr? e) (equal? (car e) 'root-sum) (= (length e) 4))
-         (filter (lambda (s) (not (equal? s (cadr e))))
-                 (int-dedupe (append (int-symbols (nth e 2) x) (int-symbols (nth e 3) x)))))
-        ((op-expr? e) (int-dedupe (append-map (lambda (a) (int-symbols a x)) (cdr e))))
-        (else '())))
+         (let ((b2 (cons (cadr e) bound)))
+           (int-sym-walk (nth e 2) x b2 seen)
+           (int-sym-walk (nth e 3) x b2 seen)))
+        ((op-expr? e) (for-each (lambda (a) (int-sym-walk a x bound seen)) (cdr e)))
+        (else #f)))
+(define (int-symbols e x)
+  (set! *int-sym-acc* '())
+  (int-sym-walk e x '() (make-hash))
+  (reverse *int-sym-acc*))
 
 ; гиперболические функции — через exp/log (eval-num их не вычисляет)
+; RUBI.SPEED.PROFILE: головы, которые int-hyp переписывает (#t), и polylog ('pl — его обрабатывает int-pl-subst);
+; таблица, а не member?: поиск в списке из 11 символов в 10 раз дороже. Остальные узлы int-hyp только пересобирает.
+(define int-hyp-heads (let ((h (make-hash)))
+                        (for-each (lambda (s) (hash-set! h s #t))
+                                  '(sinh cosh tanh sech csch coth Ei exp_integral_ei asinh atanh))
+                        (hash-set! h 'polylog 'pl)
+                        h))
 (define (int-hyp e)
   (if (op-expr? e)
       (let ((args (map int-hyp (cdr e))) (h (car e)))
+        (if (equal? (hash-ref int-hyp-heads h #f) #t) (int-hyp-head h args) (cons h args)))
+      e))
+; голова h с уже обработанными аргументами args
+(define (int-hyp-head h args)
         (let ((u (if (null? args) #f (car args))))
           (cond ((equal? h 'sinh) (list '* 1/2 (list '+ (list 'exp u) (list '* -1 (list 'exp (list '* -1 u))))))
                 ((equal? h 'cosh) (list '* 1/2 (list '+ (list 'exp u) (list 'exp (list '* -1 u)))))
@@ -47,7 +69,6 @@
                 ; тот же, что у eval-num atanh и у e^atanh u = √(1+u)/√(1−u) (правила интегрирования); у log дроби он другой
                 ((equal? h 'atanh) (list '* 1/2 (list '+ (list 'log (list '+ 1 u)) (list '* -1 (list 'log (list '+ 1 (list '* -1 u)))))))
                 (else (cons h args)))))
-      e))
 
 ; значения polylog при числовых аргументах: eval-num знает лишь Li₂ (комплексный), а ответы главы 3 —
 ; Li₂/Li₃ от отношений; без этого остаток не вычисляется ('skip), и верный ответ отвергается
@@ -59,10 +80,36 @@
            (or v e)))
         (else (cons (car e) (map int-pl-subst (cdr e))))))
 ; |значение| выражения в точке (x = p, параметры — фиксированные числа) или #f
+; RUBI.SPEED.PROFILE: подстановка x = p и параметров вместе с int-hyp ОДНИМ обходом дерева (прежде — по обходу на каждый
+; символ, затем int-hyp и int-pl-subst: у ответа в 1 000+ узлов и 8–12 параметров это ≈ 12 интерпретируемых обходов на точку).
+; Значения — числа, поэтому последовательная и одновременная подстановки дают одно дерево; int-hyp снизу вверх над уже
+; подставленными аргументами — то же, что int-hyp от подставленного дерева. int-pl-subst тождествен без головы polylog
+; (и списка с не-символьной головой) — флаг *int-pl-seen* выставляет сам обход.
+(define *int-pl-seen* #f)
+(define (int-subst-vals e x p vals)
+  (cond ((symbol? e) (if (equal? e x) p (let ((pr (assoc e vals))) (if pr (cadr pr) e))))
+        ((op-expr? e)
+         (let* ((h (car e))
+                (args (map (lambda (a) (int-subst-vals a x p vals)) (cdr e)))
+                (k (hash-ref int-hyp-heads h #f)))
+           (cond ((not k) (cons h args))
+                 ((equal? k #t) (int-hyp-head h args))
+                 (else (begin (set! *int-pl-seen* #t) (cons h args))))))
+        (else (begin (if (pair? e) (set! *int-pl-seen* #t)) e))))
+; подстановка + int-hyp: то, что стояло в int-cx-at / int-real-points-p / int-positive-base-points-ps
+; (int-hyp (foldl replace-expr … (replace-expr e x p) vals))
+(define (int-subst-hyp e x p vals)
+  (if (and (number? p) (every? (lambda (pr) (number? (cadr pr))) vals))
+      (int-subst-vals e x p vals)
+      (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr))) (replace-expr e x p) vals))))
 (define (int-val-at d x p vals)
-  (try (eval-num (int-pl-subst (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                               (replace-expr d x p) vals))))
-       (lambda (err) #f)))
+  (if (and (number? p) (every? (lambda (pr) (number? (cadr pr))) vals))
+      (let ((s (begin (set! *int-pl-seen* #f) (int-subst-vals d x p vals))))
+        (try (eval-num (if *int-pl-seen* (int-pl-subst s) s))
+             (lambda (err) #f)))
+      (try (eval-num (int-pl-subst (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
+                                                   (replace-expr d x p) vals))))
+           (lambda (err) #f))))
 (define (int-abs-at d x p vals)
   (let ((v (int-val-at d x p vals)))
     (and v (try (num-abs v) (lambda (err) #f)))))
@@ -178,8 +225,7 @@
          (vals (map2 list ps params)))
     (filter (lambda (p)
               (every? (lambda (e)
-                        (try (int-real-val? (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                                                     (replace-expr e x p) vals))))
+                        (try (int-real-val? (eval-num (int-subst-hyp e x p vals)))
                              (lambda (err) #f)))
                       es))
             pts)))
@@ -330,8 +376,7 @@
   (let* ((e2 (if (int-ell-num-needs? e) (int-ell-num-subst e x p vals) e))
          (v (cond ((equal? e2 '%i) (cons 0.0 1.0))   ; ELL.3: модуль Π у Rubi бывает ровно %i
                   ((int-ell-num-needs? e2) #f)
-                  (else (try (int-cx-parts (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                                                     (replace-expr e2 x p) vals))))
+                  (else (try (int-cx-parts (eval-num (int-subst-hyp e2 x p vals)))
                              (lambda (err) #f))))))
     v))
 
@@ -593,8 +638,7 @@
          (vals (map2 list ps params))
          (ok (filter (lambda (p)
                        (every? (lambda (b)
-                                 (try (let ((v (eval-num (int-hyp (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr)))
-                                                                         (replace-expr b x p) vals)))))
+                                 (try (let ((v (eval-num (int-subst-hyp b x p vals))))
                                         (and (real-numeric? v) (> v 0.000001)))
                                       (lambda (err) #f)))
                                bases))
@@ -946,9 +990,25 @@
         'bad
         how)))
 
+; RUBI.SPEED.PROFILE: производная ответа — самая дорогая часть проверки (≈ 50 % её времени, F# diff на ответе в сотни узлов),
+; а поиск Rubi проверяет один и тот же ответ F несколько раз (против разных записей подынтегрального: 29 % вызовов на
+; медленных задачах 4.2.4.2/4.5). Производная чистая функция (x, F), поэтому её значение запоминается; таблица ограничена
+; (при переполнении очищается), результат проверки не меняется.
+(define *int-diff-memo* (make-hash))
+(define *int-diff-memo-n* 0)
+(define (int-diff-memo x F)
+  (let* ((k (cons x F)) (v (hash-ref *int-diff-memo* k 'none)))
+    (if (equal? v 'none)
+        (let ((d (int-diff x F)))
+          (if (>= *int-diff-memo-n* 128)
+              (begin (set! *int-diff-memo* (make-hash)) (set! *int-diff-memo-n* 0)))
+          (hash-set! *int-diff-memo* k d)
+          (set! *int-diff-memo-n* (+ *int-diff-memo-n* 1))
+          d)
+        v)))
 (define (int-check-rubi-formal F e0 x)
   (int-ell-cache-reset)
-  (let ((diffed (int-diff x F)) (e (simplify e0)))
+  (let ((diffed (int-diff-memo x F)) (e (simplify e0)))
     (let ((dfe (list '- diffed e)))
       (cond ((equal? (simplify dfe) 0) 'simplify)
             (else (let* ((st (int-numeric-status-w dfe e x 0.0000001 int-test-points))

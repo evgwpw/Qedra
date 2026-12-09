@@ -30,10 +30,20 @@
   (and (pair? e) (rubi-const-expr? e) (not (contains-sym? e 'E))
        (let ((v (rubi-real-value e)) (s (rubi-term-scale e)))
          (and v (> s 0) (< (if (< v 0) (- v) v) (* 1e-12 s))))))
+; CONVEYOR.4.3.9: PossibleZeroQ источника (IUF.m:365) сворачивает (X^(1/2))^2 -> X и раскрывает вложенные суммы до нуля;
+; здесь один Expand оставляет произведения сумм после подстановки X^(1/2)^2 (g, h правила 1.2.1.6 с q = Rt[...]) — до трёх проходов
+(define (rubi-expand-zero? e)
+  (let loop ((u e) (k 3))
+    (let ((v (try (expand u) (lambda (err) #f))))
+      (cond ((not v) #f)
+            ((equal? v 0) #t)
+            ((or (= k 1) (equal? v u)) #f)
+            (else (loop v (- k 1)))))))
 (define (rubi-zero-slow? e)
   (or (equal? (simplify e) 0)
       (equal? (try (together e) (lambda (err) #f)) 0)
-      (rubi-const-zero? e)))
+      (rubi-const-zero? e)
+      (rubi-expand-zero? e)))
 (define (rubi-zero? e)
   (if (not (pair? e))
       (rubi-zero-slow? e)
@@ -1880,6 +1890,66 @@
 (define (rubi-power-of-linear-match-q u x)
   (and (pair? u) (equal? (car u) '^) (rubi-linear-match-q (cadr u) x)))
 (define (rubi-expand-expression u x) (simplify (expand u)))
+
+; --- Expand[u, x] — двухаргументный (источник: Expand[expr, patt]) --------------------------------
+; Места вызова в источнике: 4.1.1.1 (a+b sin)^n.m:4 — Expand[(1 - x^2)^((n - 1)/2), x];
+; 4.1.7 (d trig)^m (a+b (c sin)^n)^p.m:63; 4.3.1.3 (d sin)^m (a+b tan)^n.m:5;
+; 2.3 Miscellaneous exponentials.m:63 и :72. (Проверка сканером по всем .m: Expand[ с запятой верхнего
+; уровня — ровно эти 5; похожие RationalFunctionExpand/ExpandTrigExpand — другие функции.)
+; Семантика источника: раскрываются ТОЛЬКО те произведения и целые положительные степени, которые
+; содержат patt; множители и слагаемые, свободные от x, остаются свёрнутыми:
+;   Expand[(a + b)^2*(1 + x)^2, x] = (a + b)^2 + 2*(a + b)^2*x + (a + b)^2*x^2,
+; а не раскрытое (a+b)^2 (форма коэффициентов в порте решающая). Отрицательные и дробные степени
+; не раскрываются — знаменатели Expand не трогает; функции (sin, log, …) считаются атомами.
+(define (rubi-expand-in u x)
+  (cond ((not (contains-sym? u x)) u)                                  ; x-свободное — как есть
+        ; вычитание и деление приводим к канонической форме (+ и *): сумму с головой - сумма-предикат
+        ; не узнаёт, а Expand раскрывает и числитель дроби (знаменатель при этом не трогается)
+        ((and (pair? u) (member? (car u) '(- /)))
+         (let ((v (try (simplify u) (lambda (err) u))))
+           (if (equal? v u) u (rubi-expand-in v x))))
+        ((rubi-sumq u)                                                 ; сумма — по слагаемым
+         (simplify (cons '+ (map (lambda (t) (rubi-expand-in t x)) (cdr u)))))
+        ((rubi-productq u) (rubi-expand-in-product (cdr u) x))
+        ((and (pair? u) (equal? (car u) '^) (integer? (caddr u)) (> (caddr u) 0))
+         (rubi-expand-in-power (cadr u) (caddr u) x))
+        (else u)))
+
+; произведение: множители без x собираются в один свёрнутый множитель, произведение множителей с x
+; раскрывается по слагаемым (свёрнутые коэффициенты перемножаются как атомы), затем свёрнутый
+; множитель распределяется по слагаемым — как Expand
+(define (rubi-expand-in-product fs x)
+  (let loop ((l fs) (free 1) (acc 1))
+    (cond ((null? l) (rubi-expand-in-mul free acc))
+          ((contains-sym? (car l) x)
+           (loop (cdr l) free (rubi-expand-in-mul acc (rubi-expand-in (car l) x))))
+          (else (loop (cdr l) (simplify (list '* free (car l))) acc)))))
+
+; (сумма)^n при целом n > 0 — обычное раскрытие (как Expand); иначе степень остаётся
+(define (rubi-expand-in-power base n x)
+  (let ((b (rubi-expand-in base x)))
+    (if (rubi-sumq b)
+        (let loop ((k 1) (acc b))
+          (if (>= k n) acc (loop (+ k 1) (rubi-expand-in-mul acc b))))
+        (simplify (list '^ b n)))))
+
+; произведение двух уже раскрытых выражений: распределение по слагаемым + свёртка подобных
+(define (rubi-expand-in-mul a b)
+  (let ((as (if (rubi-sumq a) (cdr a) (list a)))
+        (bs (if (rubi-sumq b) (cdr b) (list b))))
+    (if (and (null? (cdr as)) (null? (cdr bs)))
+        (simplify (list '* a b))
+        (simplify (cons '+
+                        (let loop ((l as) (acc '()))
+                          (if (null? l)
+                              (reverse acc)
+                              (loop (cdr l)
+                                    (let inner ((m bs) (a2 acc))
+                                      (if (null? m)
+                                          a2
+                                          (inner (cdr m)
+                                                 (cons (simplify (list '* (car l) (car m))) a2))))))))))))
+
 
 ; Слагаемое -> (степень . коэффициент), если это c*x^k (c не содержит x); иначе #f
 (define (rubi-split-x-term t x)
