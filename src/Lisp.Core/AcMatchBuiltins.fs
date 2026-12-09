@@ -141,7 +141,7 @@ and private mtDegOne (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue) b
     if c.Ident && (match head with LispSym "^" -> true | _ -> false) && args.Length = 2
        && skippable c args.[1] "^"
        && (match e with
-           | LispList (LispSym "^" :: _) -> (match args.[0] with NN (LispSym "^", _) -> true | _ -> false)
+           | LispList (LispSym "^" :: _) -> (match args.[0] with NN (LispSym "^", _) | NA ("+", _, _, _) -> true | _ -> false)
            | _ -> true)
     then mtSeq c args 0 [ e; LispInteger 1I ] binds k
     else fls
