@@ -1199,7 +1199,8 @@
                (lin (cadr lst))
                (a (rubi-coefficient lin x 0))
                (b (rubi-coefficient lin x 1))
-               (w (simplify (list '+ (list '* -1 (list '/ a b)) (list '^ x n))))
+               ; IUF.m:6062: x заменяется на -a/b+x^n/b (раньше было -a/b+x^n — неверно при b != 1)
+               (w (simplify (list '+ (list '* -1 (list '/ a b)) (list '/ (list '^ x n) b))))
                (tmp (simplify (list '* (list '^ x (list '- n 1))
                                     (rubi-subst-for-fractional-power u lin n w x)))))
           (list (rubi-nonfree-factors tmp x) n lin
@@ -2216,7 +2217,8 @@
              (and (rubi-polynomialq u x)
                   (equal? (simplify (list '- (rubi-exponent u x) (rubi-exponent y x))) -1))
              (rubi-easy-dq y x))
-         (let ((dv (try (diff x y) (lambda (err) 0))))
+         ; D[E^x,x] в источнике — E^x (Log[E] = 1); здесь E — символ, и diff даёт E^x*Log[E]: сворачиваем
+         (let ((dv (try (rubi-fold-log-e (diff x y)) (lambda (err) 0))))
            (if (or (not dv) (equal? (simplify dv) 0))
                #f
                ; Simplify исходника для выражения с делением — Together[Simplify[Together[…]]] (как в K2/R175):
@@ -2262,6 +2264,12 @@
          ; Для одноаргументной функции (atan …) голова — символ, значит рекурсия идёт в аргумент.
          (cond ((rubi-freeq (car u) x) (rubi-easy-dq (cadr u) x))
                ((rubi-freeq (cadr u) x) (rubi-easy-dq (car u) x))
+               (else #f)))
+        ; IUF.m:7489-7494: Length[u]==2 (функция двух аргументов, в том числе степень): свободен первый —
+        ; проверяем второй, свободен второй — проверяем первый (x + E^x: E^x — E свободно, x — просто)
+        ((= (length u) 3)
+         (cond ((rubi-freeq (cadr u) x) (rubi-easy-dq (caddr u) x))
+               ((rubi-freeq (caddr u) x) (rubi-easy-dq (cadr u) x))
                (else #f)))
         (else #f)))
 
