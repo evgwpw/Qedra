@@ -3556,7 +3556,10 @@
               (cond ((equal? r 1) f) (else (list '* f r))))))))
 
 (define (rubi-piecewise-linear-pair-q f g)
-  (member? (list f g) '((atanh tanh) (atanh coth) (acot coth) (acot tanh)
+  ; Пары {F,G} — ровно таблица IUF.m:7436-7439: {ArcTanh,Tanh},{ArcTanh,Coth},{ArcCoth,Coth},
+  ; {ArcCoth,Tanh},{ArcTan,Tan},{ArcTan,Cot},{ArcCot,Cot},{ArcCot,Tan}. Пары с acot и coth/tanh
+  ; (смешение ArcCoth с ArcCot) в источнике нет — acot(coth u) кусочно-линейной не считается.
+  (member? (list f g) '((atanh tanh) (atanh coth) (acoth coth) (acoth tanh)
                         (atan tan) (atan cot) (acot cot) (acot tan))))
 
 ; Первая клауза исходника — LinearQ, а не LinearMatchQ: LinearQ[u,x] = PolyQ[u,x,1] (степень ровно 1),
