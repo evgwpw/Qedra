@@ -217,6 +217,11 @@
                                   (pair? (caddr f)) (equal? (car (caddr f)) 'A)
                                   (equal? (cadr (caddr f)) '+)))
                  items)
+           ; CONVEYOR.1.3.2+2.3: образец u_*x_^m_. (9.3 #36, источник 9.3:294) — u берёт ВСЕ остальные множители (Times плоский):
+           ; x*E^(x^2)/(1+E^(2*x^2)) иначе не совпадало, и подстановка x^2 не пробовалась.
+           (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
+                                  (equal? (caddr f) '(K x))))
+                 items)
            ; Конвейер h31: образец u_.*E^(n*ArcCoth[a*x]) (7.3.6 #45) — u берёт ВСЕ остальные множители
            ; (Times плоский): x*Sqrt[c-a^2 c x^2]*E^(-2 ArcCoth[a x]) иначе не совпадает.
            (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
@@ -298,7 +303,14 @@
                (if (and (pair? e) (equal? (car e) (cadr ip)))
                    (or (and (= (length (cddr ip)) (length (cdr e)))
                             (ac-mt-seq (cddr ip) (cdr e) binds ctx k))
-                       (and (not (vref ctx 2)) (ac-mt-recip-pow ip e binds ctx k)))
+                       (and (not (vref ctx 2)) (ac-mt-recip-pow ip e binds ctx k))
+                       ; Optional-показатель в источнике: (g_.+h_.*u_^n_)^p_. против степени B^n — кроме p = n, B
+                       ; ещё и p = 1 с основанием B^n целиком (IUF.m правила 1.4.3: (g+h*(d+e*x+f*Sqrt[v])^n)^p. при p = 1)
+                       (and (ac-identities? ctx) (equal? (cadr ip) '^) (= (length (cddr ip)) 2)
+                            (ac-skippable? ctx (nth (cddr ip) 1) '^)
+                            (pair? (nth (cddr ip) 0)) (equal? (car (nth (cddr ip) 0)) 'A)
+                            (equal? (cadr (nth (cddr ip) 0)) '+)
+                            (ac-mt-seq (cddr ip) (list e 1) binds ctx k)))
                    ; единица степени: (^ P ?n.) при ?n = 1 — это P^1, а P^1 в языке правил сворачивается в P,
                    ; поэтому P сравнивается с e целиком. Для e-степени путь нужен, когда P сам степень:
                    ; образец (F^(g(e+fx)))^n. правил 2.2/3.5 (и 2.1/8.8) против формы F^(c+dx) — там n = 1 и

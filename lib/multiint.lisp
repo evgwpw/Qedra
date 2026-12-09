@@ -195,13 +195,24 @@
 ; (integrate-multi f ((x a b) (y c d) …)) — первый диапазон внешний, последний внутренний.
 ; Двойной интеграл, у которого внутренний не взялся: если область «между графиками» обращается (шаг MINT.b) —
 ; пересчёт для другого порядка (Фубини, с записью условия fubini-swap); иначе — невычисленная запись как есть.
+; RUBI.MATCH.C132: у явной записи двух диапазонов с пределами внутреннего, зависящими от внешней переменной,
+; сначала пробуется другой порядок: он даёт элементарный внутренний интеграл там, где внешний интеграл в прежнем
+; порядке Rubi берёт в Γ-форме (exp(y^3) по [y, √x, 1]); не получилось — прежний порядок.
+(define (mi-two-ranges? ranges)
+  (and (= (length ranges) 2) (every? (lambda (r) (= (length r) 3)) ranges)))
+(define (mi-dependent-inner? ranges)
+  (contains-sym? (cdr (cadr ranges)) (car (car ranges))))
 (define (integrate-multi f ranges)
-  (let ((v (mi-multi-raw f ranges)))
-    (if (and (pair? v) (contains-sym? v 'integrate) (= (length ranges) 2)
-             (every? (lambda (r) (= (length r) 3)) ranges))
-        (let ((w (mr-try-swap f (car ranges) (cadr ranges))))
-          (if w w v))
-        v)))
+  (let ((w (if (and (mi-two-ranges? ranges) (mi-dependent-inner? ranges))
+               (mr-try-swap f (car ranges) (cadr ranges))
+               #f)))
+    (if w
+        w
+        (let ((v (mi-multi-raw f ranges)))
+          (if (and (pair? v) (contains-sym? v 'integrate) (mi-two-ranges? ranges))
+              (let ((w2 (mr-try-swap f (car ranges) (cadr ranges))))
+                (if w2 w2 v))
+              v)))))
 
 ; ---------- замена переменных ----------
 
@@ -452,15 +463,21 @@
       (if (member? (car reg) '(disk annulus))
           (mr-polar-region f reg)
           (let* ((plans (mr-region-plans reg))
-                 (v1 (mr-eval-pieces f (car plans))))
-            (if (mr-done? v1)
-                v1
-                (let ((v2 (if (cadr plans) (mr-eval-pieces f (cadr plans)) #f)))
-                  (if (and v2 (mr-done? v2))
-                      (begin
-                        (record-condition '(fubini-swap) "integrate_region: порядок интегрирования изменён (Фубини), пределы пересчитаны")
-                        v2)
-                      v1)))))))
+                 ; RUBI.MATCH.C132: область «между графиками» — сначала другой порядок (как в integrate-multi)
+                 (v2 (if (and (equal? (car reg) 'between) (cadr plans)) (mr-eval-pieces f (cadr plans)) #f)))
+            (if (and v2 (mr-done? v2))
+                (begin
+                  (record-condition '(fubini-swap) "integrate_region: порядок интегрирования изменён (Фубини), пределы пересчитаны")
+                  v2)
+                (let ((v1 (mr-eval-pieces f (car plans))))
+                  (if (mr-done? v1)
+                      v1
+                      (let ((v3 (if (and (not v2) (cadr plans)) (mr-eval-pieces f (cadr plans)) v2)))
+                        (if (and v3 (mr-done? v3))
+                            (begin
+                              (record-condition '(fubini-swap) "integrate_region: порядок интегрирования изменён (Фубини), пределы пересчитаны")
+                              v3)
+                            v1)))))))))
 
 ; ---- вердикт: exact / numeric / mismatch / unknown ----
 (define (mr-verdict lhs rhs)

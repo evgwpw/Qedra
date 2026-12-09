@@ -67,6 +67,17 @@
                   (assert-equal (simplify (ac-subst p b)) (simplify e))))
               '((^ (sin y) 2) (sin y) (+ 1 (sin y)) (* 3 (^ (sin y) 4)) (+ 2 (* 5 (sin y)))))))
 
+(deftest "match-optional: (g+h*(d+e*x+f*Sqrt[v])^n)^p. при p = 1 — основание-сумма берёт степень целиком (F#- и Lisp-путь)"
+  ; RUBI.MATCH.C132: правила 1.4.3 #14–#16 (источник 1.4.3 …m:131/137/143)
+  (let ((p '(^ (+ ?g. (* ?h. (^ (+ ?d. (* ?e. x) (* ?f. (sqrt ?v))) ?n))) ?p.))
+        (e '(^ (+ x (* 2 (sqrt (+ 1 (^ x 2))))) 3))
+        (nat match::*ac-native*))
+    (let ((a (mo-match p e))
+          (b (begin (set! match::*ac-native* #f) (mo-match p e))))
+      (set! match::*ac-native* nat)
+      (assert-equal a '((?g 0) (?h 1) (?d 0) (?e 1) (?f 2) (?v (+ 1 (^ x 2))) (?n 3) (?p 1)))
+      (assert-equal a b))))
+
 (deftest "match-optional: старые образцы без точек работают как раньше (:identities — любая переменная)"
   (assert-equal (ac-match '(* ?a ?b) 'x :identities #t) '((?a x) (?b 1)))
   (assert-equal (ac-match '(+ ?a ?b) 'x :identities #t) '((?a x) (?b 0)))
