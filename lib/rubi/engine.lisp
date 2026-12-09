@@ -33,6 +33,16 @@
 (define *rubi-loaded* #f)
 (define *rubi-depth* 0)
 (define *rubi-stack* '())
+; RUBI.SPEED.PROFILE: id правила -> сколько записей с ним на стеке (меняется только вместе со стеком, см. rubi-stack-push!/pop!)
+(define *rubi-stack-ids* (make-hash))
+(define (rubi-stack-push! key)
+  (hash-set! *rubi-stack-ids* (car key) (+ 1 (hash-ref *rubi-stack-ids* (car key) 0)))
+  (set! *rubi-stack* (cons key *rubi-stack*)))
+(define (rubi-stack-pop!)
+  (if (pair? *rubi-stack*)
+      (let ((id (car (car *rubi-stack*))))
+        (hash-set! *rubi-stack-ids* id (- (hash-ref *rubi-stack-ids* id 1) 1))
+        (set! *rubi-stack* (cdr *rubi-stack*)))))
 (define *rubi-last-reason* #f)
 (define *rubi-last-rule* #f)
 (define *rubi-tries* 0)
@@ -636,10 +646,13 @@
 
 (define (rubi-cond-fn-build r)
   ; RUBI.SYM.4: Log[E] -> 1 в условии (автовычисление языка правил Rubi, см. rubi-log-wrap)
-  (let ((id (nth r 1)) (cd (rubi-log-wrap (car (rubi-fixed r)))))
-    (if (null? cd)
-        #f
-        (or (hash-ref *rubi-cond-fns* id #f)
+  ; RUBI.SPEED.PROFILE: кэш — ДО обхода условия: rubi-log-wrap раньше шёл по всему условию на каждое обращение, даже когда
+  ; готовая функция уже лежала в *rubi-cond-fns* (738 тыс. вызовов на задачу 4.5.1.4/240, ≈ 7 % времени)
+  (let ((id (nth r 1)))
+    (or (hash-ref *rubi-cond-fns* id #f)
+        (let ((cd (rubi-log-wrap (car (rubi-fixed r)))))
+          (if (null? cd)
+              #f
             (let* ((vars (caddr (rubi-prepared r)))
                    (alst (map (lambda (v)
                                 (let ((s (to-string v)))
@@ -664,7 +677,7 @@
                            (if (and *rubi-trace* (not v)) (rubi-trace-cond id cs alst binds))
                            v))))
                 (hash-set! *rubi-cond-fns* id g)
-                g))))))
+                g)))))))
 
 (define (rubi-pvar? x)
   (and (symbol? x)
@@ -733,6 +746,25 @@
 (define (rubi-shape-ok? r xc exps)
   (or (not *rubi-shape-index*)
       (and (>= xc (nth r 7)) (rubi-exps-subset? (nth r 8) exps))))
+
+; RUBI.SPEED.PROFILE: то же rubi-exps-subset?, но выражение берётся таблицей hh (показатели -> #t), а не member? по списку:
+; отбор правил по форме гонит этот предикат по тысячам правил на каждый новый ключ (на медленных задачах 4.2.4.2/4.5 —
+; ≈ 40 % всех member?). Число ≠ 0 ищется в таблице (равенство ключей — equal?, как у member?); нуль и не-числа — прежним
+; member? (у -0.0 и 0.0 хеши могут различаться).
+(define (rubi-exps-hash have)
+  (let ((h (make-hash)))
+    (for-each (lambda (v) (hash-set! h v #t)) have)
+    h))
+(define (rubi-exps-subset-h? need hh have)
+  (let loop ((l need))
+    (cond ((null? l) #t)
+          ((or (not (number? (car l))) (= (car l) 0))
+           (if (member? (car l) have) (loop (cdr l)) #f))
+          ((or (hash-ref hh (car l) #f) (hash-ref hh (- 0 (car l)) #f)) (loop (cdr l)))
+          (else #f))))
+(define (rubi-shape-ok-h? r xc hh exps)
+  (or (not *rubi-shape-index*)
+      (and (>= xc (nth r 7)) (rubi-exps-subset-h? (nth r 8) hh exps))))
 
 ; Диагностика корректности индекса: правила, которые индекс по форме отсёк, хотя по головам
 ; они проходили, но образец структурно подходит к выражению (условие не проверяется — это
@@ -1130,7 +1162,8 @@
              (l2 (rubi-sel-memo (list 2 hk rk fl)
                                 (lambda () (filter (lambda (r) (rubi-root-ok? (rubi-rule-root-key r) ne)) l1))))
              (l3 (rubi-sel-memo (list 3 hk rk xc ek fl)
-                                (lambda () (filter (lambda (r) (rubi-shape-ok? r xc exps)) l2)))))
+                                (lambda () (let ((hh (rubi-exps-hash exps)))
+                                             (filter (lambda (r) (rubi-shape-ok-h? r xc hh exps)) l2))))))
         (rubi-sel-memo (list 4 hk rk xc ek (rubi-sig-feat-key ifeats) fl)
                        (lambda () (filter (lambda (r) (rubi-feats-ok? r ifeats)) l3))))))
 
@@ -1894,7 +1927,10 @@
           ; отсев по головам и форме сделан в rubi-loop (кэш на выражение): здесь только стек и таблица неудач
           
           ; пара «правило + выражение» уже на стеке — правило зацикливается
-          ((rubi-scan-skip ts (member? key *rubi-stack*)) (rubi-loop* (cdr cands) ne orig x heads xc exps))
+          ; RUBI.SPEED.PROFILE: member? по стеку — на каждого кандидата; число правил с этим id на стеке ведёт таблица
+          ; *rubi-stack-ids* (нет id — ключа на стеке нет), полный поиск только при совпадении id
+          ((rubi-scan-skip ts (and (> (hash-ref *rubi-stack-ids* id 0) 0) (member? key *rubi-stack*)))
+           (rubi-loop* (cdr cands) ne orig x heads xc exps))
           ; детерминированная неудача этого правила на этом выражении в текущем вызове
           ((rubi-scan-skip ts (hash-ref heads id #f))
            (set! *rubi-cache-hits* (+ *rubi-cache-hits* 1))
@@ -1944,18 +1980,18 @@
                           (lambda ()
                            (try
                             (begin
-                              (set! *rubi-stack* (cons key *rubi-stack*))
+                              (rubi-stack-push! key)
                               (set! *rubi-depth* (+ *rubi-depth* 1))
                               (let ((v (begin (set! *rubi-cur-id* id) (rubi-eval (cdr (rubi-fixed r)) binds))))
                                 (set! *rubi-depth* (- *rubi-depth* 1))
-                                (set! *rubi-stack* (cdr *rubi-stack*))
+                                (rubi-stack-pop!)
                                 v))
                             (lambda (err)
                               ; причина привязывается к правилу: по одной ошибке не видно, чья она
                               (if te (set! *rubi-p-err* (+ *rubi-p-err* (- (clock-us) te))))
                               (if *rubi-trace* (set! *rubi-trace-err* (to-string err)))
                               (set! *rubi-depth* (if (> *rubi-depth* 0) (- *rubi-depth* 1) 0))
-                              (if (pair? *rubi-stack*) (set! *rubi-stack* (cdr *rubi-stack*)))
+                              (rubi-stack-pop!)
                               ; RUBI.RULE d: деление на ноль в правой части — у исходника Rubi это ComplexInfinity,
                               ; а не исключение (1.2.2.4 #39: коэффициент содержит 1/(a f^2 (m+1)) при a=0).
                               ; Такой ответ недействителен: правило отвергается, как unknown вложенного Int.
@@ -2373,6 +2409,7 @@
               (lambda ()
                 (set! *rubi-depth* 0)
                 (set! *rubi-stack* '())
+                (set! *rubi-stack-ids* (make-hash))
                 (set! *rubi-failed* (make-hash))
                 (set! *rubi-cands2* (make-hash))
                 (set! rubi::*rubi-polyq-cache* (make-hash))

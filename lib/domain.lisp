@@ -432,7 +432,24 @@
 ; Внутри знак — множество возможных «атомов»: n (<0), z (=0), p (>0); все три — unknown.
 
 (define all-atoms '(n z p))
-(define (atoms-normalize l) (filter (lambda (t) (member? t l)) all-atoms))
+; RUBI.SPEED.PROFILE: один проход по l вместо трёх member? (знак вычисляется на каждом условии правил Rubi); результат тот же —
+; подмножество (n z p) в этом порядке
+(define (atoms-normalize l)
+  (let loop ((r l) (n #f) (z #f) (p #f))
+    (if (null? r)
+        (cond ((and n z p) '(n z p))
+              ((and n z) '(n z))
+              ((and n p) '(n p))
+              ((and z p) '(z p))
+              (n '(n))
+              (z '(z))
+              (p '(p))
+              (else '()))
+        (let ((a (car r)))
+          (cond ((equal? a 'n) (loop (cdr r) #t z p))
+                ((equal? a 'z) (loop (cdr r) n #t p))
+                ((equal? a 'p) (loop (cdr r) n z #t))
+                (else (loop (cdr r) n z p)))))))
 
 (define (sign->atoms s)
   (case s
@@ -441,7 +458,16 @@
     (else all-atoms)))
 
 (define (atoms->sign a)
-  (let ((n (member? 'n a)) (z (member? 'z a)) (p (member? 'p a)))
+  (let loop ((r a) (n #f) (z #f) (p #f))
+    (if (pair? r)
+        (let ((x (car r)))
+          (cond ((equal? x 'n) (loop (cdr r) #t z p))
+                ((equal? x 'z) (loop (cdr r) n #t p))
+                ((equal? x 'p) (loop (cdr r) n z #t))
+                (else (loop (cdr r) n z p))))
+        (atoms-flags->sign n z p))))
+(define (atoms-flags->sign n z p)
+  (begin
     (cond ((and p (not n) (not z)) 'positive)
           ((and n (not p) (not z)) 'negative)
           ((and z (not n) (not p)) 'zero)
