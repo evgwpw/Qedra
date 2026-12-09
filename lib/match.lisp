@@ -224,7 +224,12 @@
            ; RUBI.CASE.3.1: образец Times[c_, (d_+e_.*x_)] — в исходнике Rubi Times плоский, и c_ берёт
            ; ВСЕ оставшиеся множители. Без этого Log[d*(...)^(-1)*(a+b*x)] не совпадал с
            ; Log[c_.*(d_+e_.*x_)]: правила 3.3 #5/#6 не срабатывали, и t_3_3/289 крутился в #6.
-           (any? (lambda (f) (and (equal? (car f) 'A) (equal? (cadr f) '+))) items))))
+           (any? (lambda (f) (and (equal? (car f) 'A) (equal? (cadr f) '+))) items)
+           ; RUBI.UNITS: у источника мнимая единица — числовой атом (`-I`), у нас — символ %i, поэтому
+           ; коэффициент `-I` приходит ДВУМЯ множителями: `(* -1 %i (sin …))` и `(+ (* %i a) (* %i b x))`.
+           ; Times у источника плоский, и необязательная переменная забирает весь коэффициент —
+           ; без этого образец 4.1.0.1 «(a sin)^m (b trg)^n» (строка 9 файла) не сопоставлялся (6.7.1/54).
+           (any? (lambda (f) (and (equal? (car f) 'V) (equal? (nth f 2) #t))) items))))
 (define (ac-compile-node p)
   (let ((segs (filter ac-segment-var? (cdr p))))
     (if (> (length segs) 1) (error "ac-match: две сегментные переменные в одном узле:" p))
