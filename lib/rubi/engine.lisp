@@ -1555,43 +1555,68 @@
              (cons '* (map rubi-recip-heads (cdr e)))
              (rubi-tan-merge (map rubi-recip-heads (cdr e)))))
         (else (cons (car e) (map rubi-recip-heads (cdr e))))))
-; RUBI.FLAGS.A: ядро стирает Tan[u] в sin(u) cos(u)^-1 (math-eval), а у Rubi Tan и Sin·Sec — разные формы: правила
-; 4.3/4.4 записаны на Tan/Cot. Множители одного аргумента с показателями sin = s, cos = -s (sin^s sec^s, cos^s csc^s)
-; собираются обратно в Tan[u]^s / Cot[u]^s (восстановление введённой пользователем головы, а не тождество).
+; RUBI.AUTOTAN: автовычисление системы источника сворачивает произведение функций ОДНОГО аргумента в Tan/Cot:
+; Sin[u] Sec[u] -> Tan[u], Cos[u] Csc[u] -> Cot[u], Sin[u]^2 Sec[u]^3 -> Tan[u]^2 Sec[u], Tan[u] Cos[u] -> Sin[u];
+; то же для Sinh/Cosh/Sech/Csch/Tanh/Coth. Правила источника написаны в расчёте на свёрнутую форму: в 4.7.6/6.7.6 нет
+; пар Sin·Sec, Cos·Csc, Sinh·Sech, Cosh·Csch, но есть Sec·Tan, Csc·Cot, Sech·Tanh, Csch·Coth (4.3/4.4: Tan^n Sec^m).
+; Решение пользователя 2026-12-09 (ядро стирает Tan[u] в sin(u) cos(u)^-1 при math-eval, у Rubi Tan и Sin·Sec — разные формы).
+; Границы (только то, что делает система источника): активные головы (инертные и подзадачи с мнимым аргументом —
+; в rubi-recip-heads выше не доходят), один и тот же аргумент (equal? в нормальной форме), ЦЕЛЫЕ показатели
+; (дробные — не сворачиваем: доказательства поведения системы источника нет), не менее двух множителей одного семейства.
+; Показатели: sin = s, cos = c (sec = cos^-1, csc = sin^-1, tan = (1,-1), cot = (-1,1)).
+; Для s > 0 > c: k = min(s, -c), результат Tan^k Sin^(s-k) Cos^(c+k); для s < 0 < c: k = min(c, -s), Cot^k Cos^(c-k) Sin^(s+k);
+; отрицательная степень Cos — Sec, Sin — Csc (так же для гиперболических). Остальное (s, c одного знака) не трогаем.
 (define (rubi-trig-sc-exps f)
   (let* ((pw (and (pair? f) (equal? (car f) '^) (= (length f) 3) (integer? (caddr f))))
          (b (if pw (cadr f) f))
          (k (if pw (caddr f) 1)))
-    (if (and (pair? b) (= (length b) 2) (member? (car b) '(sin cos sec csc)))
-        (let ((h (car b)))
-          (list (cadr b)
-                (cond ((equal? h 'sin) k) ((equal? h 'csc) (- 0 k)) (else 0))
-                (cond ((equal? h 'cos) k) ((equal? h 'sec) (- 0 k)) (else 0))))
+    (if (and (pair? b) (= (length b) 2)
+             (member? (car b) '(sin cos sec csc tan cot sinh cosh sech csch tanh coth)))
+        (let* ((h (car b))
+               (hyp (member? h '(sinh cosh sech csch tanh coth)))
+               (hh (cond ((equal? h 'sinh) 'sin) ((equal? h 'cosh) 'cos) ((equal? h 'sech) 'sec)
+                         ((equal? h 'csch) 'csc) ((equal? h 'tanh) 'tan) ((equal? h 'coth) 'cot) (else h))))
+          (list (cons (if hyp 'hyp 'tri) (cadr b))
+                (cond ((member? hh '(sin tan)) k) ((member? hh '(csc cot)) (- 0 k)) (else 0))
+                (cond ((equal? hh 'cos) k) ((member? hh '(sec tan)) (- 0 k)) ((equal? hh 'cot) k) (else 0))))
         #f)))
+(define (rubi-sc-power hd u n)
+  (cond ((equal? n 0) '())
+        ((equal? n 1) (list (list hd u)))
+        (else (list (list '^ (list hd u) n)))))
+(define (rubi-sc-fold-key key s c)
+  (let* ((u (cdr key)) (hyp (equal? (car key) 'hyp))
+         (sn (if hyp 'sinh 'sin)) (cn (if hyp 'cosh 'cos)) (sec (if hyp 'sech 'sec)) (csc (if hyp 'csch 'csc))
+         (tn (if hyp 'tanh 'tan)) (ct (if hyp 'coth 'cot)))
+    (cond ((and (> s 0) (< c 0))
+           (let ((k (min s (- 0 c))))
+             (append (rubi-sc-power tn u k) (rubi-sc-power sn u (- s k)) (rubi-sc-power sec u (- 0 (+ c k))))))
+          ((and (< s 0) (> c 0))
+           (let ((k (min c (- 0 s))))
+             (append (rubi-sc-power ct u k) (rubi-sc-power cn u (- c k)) (rubi-sc-power csc u (- 0 (+ s k))))))
+          (else #f))))
 (define (rubi-tan-merge fs)
   (let* ((info (map rubi-trig-sc-exps fs))
-         (merged
-          (filter (lambda (u)
-                    (let* ((es (filter (lambda (i) (and i (equal? (car i) u))) info))
-                           (s (apply + (map cadr es)))
-                           (c (apply + (map caddr es))))
-                      (and (>= (length es) 2) (not (equal? s 0)) (equal? c (- 0 s)))))
-                  (rubi-unique (map car (filter (lambda (i) i) info)) '()))))
-    (if (null? merged)
+         (keys (rubi-unique (map car (filter (lambda (i) i) info)) '()))
+         (folds
+          (filter (lambda (kv) (cdr kv))
+                  (map (lambda (key)
+                         (let* ((es (filter (lambda (i) (and i (equal? (car i) key))) info))
+                                (s (apply + (map cadr es)))
+                                (c (apply + (map caddr es))))
+                           (cons key (and (>= (length es) 2) (rubi-sc-fold-key key s c)))))
+                       keys))))
+    (if (null? folds)
         (cons '* fs)
         (let loop ((l fs) (is info) (done '()) (acc '()))
           (cond ((null? l)
                  (let ((r (reverse acc))) (if (null? (cdr r)) (car r) (cons '* r))))
-                ((and (car is) (member? (car (car is)) merged))
-                 (let ((u (car (car is))))
-                   (if (member? u done)
+                ((and (car is) (assoc (car (car is)) folds))
+                 (let ((key (car (car is))))
+                   (if (member? key done)
                        (loop (cdr l) (cdr is) done acc)
-                       (let* ((es (filter (lambda (i) (and i (equal? (car i) u))) info))
-                              (s (apply + (map cadr es)))
-                              (hd (if (> s 0) 'tan 'cot))
-                              (m (if (> s 0) s (- 0 s)))
-                              (f (if (equal? m 1) (list hd u) (list '^ (list hd u) m))))
-                         (loop (cdr l) (cdr is) (cons u done) (cons f acc))))))
+                       (loop (cdr l) (cdr is) (cons key done)
+                             (append (reverse (cdr (assoc key folds))) acc)))))
                 (else (loop (cdr l) (cdr is) done (cons (car l) acc))))))))
 ; RUBI.NF: норма входа одной функцией формы на всём пути Rubi (вход задачи, подзадачи, правые части):
 ; rubi-nf (автовычисление языка правил Rubi, без тождеств).
