@@ -78,14 +78,18 @@
 (deftest "ODE.9: Лежандр n = 2 — P₂ и Q₂ вместо невычисленного интеграла"
   (let* ((eq '(= (+ (* (- 1 (^ x 2)) (diff (diff (y x) x) x))
                     (* -2 x (diff (y x) x)) (* 6 (y x))) 0))
-         (r (dsolve eq '(y x))))
+         (r (dsolve eq '(y x)))
+         (sf (ode::sfo-solve eq '(y x))))
+    ; Ковачич сам берёт ∫ (с RUBI.OPTGROUP.LOSSES Rubi берёт его в замкнутом виде, через atanh), поэтому ответ
+    ; dsolve — Ковачич без невычисленного интеграла, проверенный подстановкой; голова P₂/Q₂ проверяется отдельно
     (assert-equal (ode-status r) 'ok)
-    (assert-equal (osf-method r) 'specfun)
-    (assert-true (osf-has? r "(legendre-p 2 x)"))
-    (assert-true (osf-has? r "(legendre-q 2 x)"))
+    (assert-true (osf-check eq (caddr (car (ode-solutions r)))))
+    (assert-true (not (string-contains? (osf-str r) "integrate")))
+    (assert-equal (car sf) 'legendre)
+    (assert-equal (cadr sf) '(legendre-p 2 x))
+    (assert-equal (caddr sf) '(legendre-q 2 x))
     (assert-true (osf-check eq '(legendre-p 2 x)))
-    (assert-true (osf-check eq '(legendre-q 2 x)))
-    (assert-true (not (string-contains? (osf-str r) "integrate")))))
+    (assert-true (osf-check eq '(legendre-q 2 x)))))
 
 (deftest "ODE.9: Эрмит n = 3 — H₃ = 8x³−12x, второе через erfi (SF.1: остаток ∫e^{x²}/H₃² полным каскадом)"
   (let* ((eq '(= (+ (diff (diff (y x) x) x) (* -2 x (diff (y x) x)) (* 6 (y x))) 0))

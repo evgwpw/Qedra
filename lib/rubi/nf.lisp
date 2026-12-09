@@ -243,9 +243,28 @@
   (let ((r (modulo (+ (modulo k 4) 4) 4)))
     (cond ((= r 0) 1) ((= r 1) '%i) ((= r 2) -1) (else (list '* -1 '%i)))))
 
+; E^(c Log[z]) = z^c при точном c (автовычисление языка правил Rubi: E^(-Log[x-1]) = 1/(x-1), E^(a + Log[z]) = E^a z):
+; слагаемые показателя вида c·log z выносятся множителями, остаток остаётся в E^остаток
+(define (nf-log-term t)
+  (cond ((and (pair? t) (equal? (car t) 'log) (= (length t) 2)) (cons 1 (cadr t)))
+        ((and (pair? t) (equal? (car t) '*) (= (length t) 3) (nf-exact? (cadr t))
+              (pair? (caddr t)) (equal? (car (caddr t)) 'log) (= (length (caddr t)) 2))
+         (cons (cadr t) (cadr (caddr t))))
+        (else #f)))
+
+(define (nf-e-pow e)
+  (let* ((ts (if (and (pair? e) (equal? (car e) '+)) (cdr e) (list e)))
+         (ls (filter (lambda (t) (nf-log-term t)) ts)))
+    (if (null? ls)
+        #f
+        (let ((rest (filter (lambda (t) (not (nf-log-term t))) ts)))
+          (nf-times (append (if (null? rest) '() (list (list '^ 'E (nf-plus rest))))
+                            (map (lambda (t) (let ((p (nf-log-term t))) (nf-pow (cdr p) (car p)))) ls)))))))
+
 (define (nf-pow b e)
   (cond ((equal? e 0) 1)
         ((equal? e 1) b)
+        ((and (equal? b 'E) (nf-e-pow e)) (nf-e-pow e))
         ((and (number? b) (number? e)) (nf-num-pow b e))
         ((and (equal? b '%i) (integer? e)) (nf-i-pow e))
         ; (c·u)^r = c^r · u^r при c > 0 рациональном и нецелом рациональном r (автовычисление языка правил Rubi:
@@ -273,6 +292,8 @@
                  ((equal? h 'exp) (nf-pow 'E (nf-ex (cadr e))))
                  ; RUBI.FLAGS.A: sec/csc/tan/cot остаются своими головами (как в исходнике Rubi)
                  ((equal? h 'quote) e)
+                 ; Log[E] = 1 (автовычисление языка правил Rubi)
+                 ((and (equal? h 'log) (= (length e) 2) (equal? (nf-ex (cadr e)) 'E)) 1)
                  ((equal? h '-)
                   (if (null? (cddr e))
                       (nf-times (list -1 (nf-ex (cadr e))))

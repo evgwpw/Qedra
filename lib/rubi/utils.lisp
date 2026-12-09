@@ -2139,7 +2139,15 @@
                ; y = 1-2/(1+cx), u = y/(1-c²x²) оставалось дробью, и правило 8.8 #25 не срабатывало).
                (let* ((e (list '/ u dv))
                       (q1 (try (simplify e) (lambda (err) #f)))
-                      (q (if (and q1 (rubi-freeq q1 x)) q1 (try (rubi-together-simplify e) (lambda (err) #f)))))
+                      (q2 (if (and q1 (rubi-freeq q1 x)) q1 (try (rubi-together-simplify e) (lambda (err) #f))))
+                      ; Simplify исходника сворачивает и кратные углы (csc(2x)·sin x·cos x -> 1/2, 4.7.5 #57 для
+                      ; u = csc(2x), y = log(tan x), IUF.m:7450-7462): запасной путь — TrigExpand числителя (IUF.m:3362)
+                      (q (if (and q2 (rubi-freeq q2 x))
+                             q2
+                             (let ((ue (try (rubi-trig-expand u) (lambda (err) u))))
+                               (if (equal? ue u)
+                                   q2
+                                   (try (rubi-together-simplify (list '/ ue dv)) (lambda (err) #f)))))))
                  (if (and q (rubi-freeq q x)) q #f)))))
         (else #f)))
 

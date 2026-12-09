@@ -146,7 +146,8 @@
   (cond ((symbol? p) (if (ac-pattern-var? p)
                          (let ((n (ac-var-name p))) (if (member? n acc) acc (cons n acc)))
                          acc))
-        ((pair? p) (foldl (lambda (a x) (ac-vars x a)) acc (cdr p)))
+        ; голова-переменная (?F v) — тоже переменная образца (NV-узел связывает её, условия и правые части её читают)
+        ((pair? p) (foldl (lambda (a x) (ac-vars x a)) (if (symbol? (car p)) (ac-vars (car p) acc) acc) (cdr p)))
         (else acc)))
 
 ; --- Структурная нормализация (без simplify) ---
@@ -312,8 +313,8 @@
                ; голова-переменная: F_[...] — голова выражения связывается с ?F
                (and (pair? e)
                     (ac-mt (cadr ip) (car e) binds ctx
-                           (lambda (b) (and (= (length (cddr ip)) (length (cdr e)))
-                                            (ac-mt-seq (cddr ip) (cdr e) b ctx k))))))
+                           (lambda (b) (and (= (length (caddr ip)) (length (cdr e)))
+                                            (ac-mt-seq (caddr ip) (cdr e) b ctx k))))))
               (else (ac-mt-ac ip e binds ctx k))))))
 
 ; RUBI.TRIG.4: образец (^ (^ B -1) E) и (^ (* ?d. (^ B -1)) E) — запись `Csc[u]^n_` в форме ядра (csc u = sin(u)^-1) —
