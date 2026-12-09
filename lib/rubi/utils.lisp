@@ -595,6 +595,9 @@
             (cons '+ (let loop ((l cl) (k 0) (acc '()))
                        (cond ((null? l) (reverse acc))
                              ((rubi-eqq (car l) 0) (loop (cdr l) (+ k 1) acc))
+                             ; Plus у источника плоский (Flat): свободный член-сумма a + b — слагаемые, а не вложенная сумма
+                             ((and (equal? k 0) (rubi-sumq (car l)))
+                              (loop (cdr l) (+ k 1) (append (reverse (cdr (car l))) acc)))
                              (else (loop (cdr l) (+ k 1)
                                          (cons (if (equal? k 0) (car l) (list '* (car l) (if (equal? k 1) x (list '^ x k)))) acc))))))
             x)))
@@ -2353,8 +2356,13 @@
     (if (equal? r u) (rubi-unify-inert-trig-manual u x) r)))
 
 ; Ручной порт клауз (форма старого входа: sec/csc/cot — степени cos/sin/tan)
+; RUBI.ORDER.CATCHALL: ветка «произведение голов» (rubi-inert-unify-product) отсюда убрана. Клаузы 6566-7361 уже в
+; таблице (inert-rules.lisp), и если таблица форму не изменила, то по источнику сработала последняя клауза 7294
+; (u_ -> u, общая — по специфичности последняя). Ручной порт сдвигал такую форму сам: sec^2/(a+b sec^2)^2 уходил в
+; csc[e+Pi/2+f x] (клаузы (d sec)^m (a+b (c sec)^n)^p в источнике нет; 7305-7361 — для csc-основания), и частное
+; правило 4.5.7 #27 не находилось — вместо него шла общая подстановка 4.7.5 #58.
 (define (rubi-unify-inert-trig-manual u x)
-  (let ((pr (and (pair? u) (equal? (car u) '*) (rubi-inert-unify-product u x))))
+  (let ((pr #f))
     (cond ((not (pair? u)) u)
           ((and (equal? (car u) '*) (pair? (cdr u)) (not (contains-sym? (cadr u) x)))
            (list '* (cadr u) (rubi-unify-inert-trig-function (rubi-inert-mul-of (cddr u)) x)))
@@ -4777,9 +4785,23 @@
         v)))
 
 ; SimplifyTerm[u,x] — IUF.m:2168-2171: NormalizeIntegrand[Together[Simplify[u]]].
+; Together[u] источника не раскрывает множители общего знаменателя: (a+b)^-1 (b+(a+b) x^2)^-2 остаётся произведением
+; (IUF.m:2168-2171). Наш together перемножает знаменатель в многочлен (квартика с «собранными» символьными
+; коэффициентами из одного квадрата — подзадача 9.3 #63 в 4.5.7/200 исчерпывала бюджет). Вид «уже над общим
+; знаменателем» (множители — атомы, суммы без отрицательных степеней и их степени) оставляем как есть.
+(define (rubi-has-neg-power? u)
+  (and (pair? u)
+       (or (and (equal? (car u) '^) (= (length u) 3) (number? (caddr u)) (< (caddr u) 0))
+           (any? rubi-has-neg-power? (cdr u)))))
+(define (rubi-together-form-q u)
+  (cond ((not (pair? u)) #t)
+        ((equal? (car u) '+) (not (rubi-has-neg-power? u)))
+        ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u))) (rubi-together-form-q (cadr u)))
+        ((equal? (car u) '*) (every? rubi-together-form-q (cdr u)))
+        (else #f)))
 (define (rubi-simplify-term u x)
   (let* ((v (try (simplify u) (lambda (err) u)))
-         (w (try (together v) (lambda (err) v))))
+         (w (if (rubi-together-form-q v) v (try (together v) (lambda (err) v)))))
     (try (rubi-normalize-integrand w x) (lambda (err) w))))
 
 ; CollectReciprocals — IUF.m:3824-3832: e/(a+b x)+f/(c+d x) при b c+a d=0
