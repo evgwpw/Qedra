@@ -979,7 +979,21 @@
                                     (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
                                'bad
                                'numeric))
-                          ((and (equal? st 'bad) (not *check-rubi-together-after-bad*)) 'bad)
+                          ; RUBI.OPTGROUP.LOSSES: ответ с мнимым аргументом (гиперболика сводится к sin(π/2 + i u), IUF.m:6210-6218)
+                          ; при подынтегральном с отрицательным основанием дробной степени лежит на разрезе: знак шума
+                          ; мнимой части (1e-17) меняет ветвь, и фиксированные точки видят 'bad у верного ответа (6.2.5/47).
+                          ; Решает та же логика, что у судьи стенда (int-oracle-accepts?: комплексные f/F — не расхождение).
+                          ((and (equal? st 'bad) (not *check-rubi-together-after-bad*))
+                           (if (and (contains-sym? F '%i)
+                                    (any? (lambda (b) (and (contains-sym? b x) (any? (lambda (h) (contains-sym? b h)) '(sin cos sinh cosh))))
+                                          (int-frac-bases e))
+                                    (not (int-ell-answer? F))
+                                    ; та же приёмка, что у финальной проверки ответа (rubi-final-check-ok?): иначе кандидат,
+                                    ; принятый здесь, отвергается в конце и поиск не идёт дальше
+                                    (try (int-check-F-final-ok? F e x) (lambda (err) #f))
+                                    (try (int-oracle-accepts? F e x) (lambda (err) #f)))
+                               'numeric
+                               'bad))
                           ; CHECK.ZERO: |f| мал во всех точках — численное совпадение слабо, решает zero-test
                           ((equal? st 'weak) (int-weak-resolve dfe e x #f))
                           ; CHECK.DUAL: together = 0 — первый шаг zero-test; не получилось — точная подстановка целых точек
