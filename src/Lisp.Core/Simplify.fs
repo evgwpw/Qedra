@@ -52,6 +52,89 @@ let minusOne = LispInteger -1I
 let mutable rootSumHook : LispValue list -> LispValue =
     fun args -> LispList (LispSym "root-sum" :: args)
 
+// RUBI.SPEED.3: общие поддеревья. Производная ответа правил — «дерево» в десятки тысяч узлов с сотней различных поддеревьев;
+// simplify и diffRaw — чистые функции своего аргумента, поэтому в пределах ОДНОГО внешнего вызова (diff, withMemo) их
+// результаты запоминаются по структурному номеру поддерева. Номер строится снизу вверх: число/символ — по значению
+// (вещественные — по битам: 0.0 и −0.0 разные, как и типы чисел), список — по номерам элементов. Всё, что не атом и не список
+// (объекты, векторы, комплексные, алгебраические, пары, функции), номера не имеет (−1), и любой его предок — тоже: такие
+// выражения считаются как раньше. Память живёт только на время внешнего вызова (не глобальный кэш).
+type private IntArrayComparer() =
+    interface Collections.Generic.IEqualityComparer<int[]> with
+        member _.Equals(a: int[], b: int[]) = a.Length = b.Length && Array.forall2 (=) a b
+        member _.GetHashCode(a: int[]) =
+            let mutable h = 17
+            for v in a do h <- h * 31 + v
+            h
+
+[<AllowNullLiteral>]
+type ExprMemo() =
+    let refIds = Collections.Generic.Dictionary<LispValue, int>(HashIdentity.Reference)
+    let listIds = Collections.Generic.Dictionary<int[], int>(IntArrayComparer())
+    let intIds = Collections.Generic.Dictionary<BigInteger, int>()
+    let ratIds = Collections.Generic.Dictionary<struct (BigInteger * BigInteger), int>()
+    let floatIds = Collections.Generic.Dictionary<int64, int>()
+    let symIds = Collections.Generic.Dictionary<string, int>()
+    let strIds = Collections.Generic.Dictionary<string, int>()
+    let mutable next = 4          // 0 nil, 1 #f, 2 #t, 3 пустой список
+    let maxIds = 1_500_000
+    let fresh () = (let n = next in next <- n + 1; n)
+    let atom (d: Collections.Generic.Dictionary<'k, int>) (k: 'k) =
+        match d.TryGetValue k with
+        | true, id -> id
+        | _ -> if next >= maxIds then -1 else (let id = fresh () in d.[k] <- id; id)
+    member val DiffMemo = Collections.Generic.Dictionary<struct (string * int), LispValue>() with get
+    member val SimpMemo = Collections.Generic.Dictionary<int, LispValue>() with get
+    // номер структурного класса выражения; −1 — не запоминать
+    member this.Id(v: LispValue) : int =
+        match v with
+        | LispList [] -> 3
+        | LispList items ->
+            match refIds.TryGetValue v with
+            | true, id -> id
+            | _ ->
+                Debug.checkStack ()
+                let ids = Array.zeroCreate<int> (List.length items)
+                let mutable ok = true
+                let mutable i = 0
+                for it in items do
+                    if ok then
+                        let c = this.Id it
+                        if c < 0 then ok <- false else ids.[i] <- c
+                        i <- i + 1
+                let id =
+                    if not ok then -1
+                    else
+                        match listIds.TryGetValue ids with
+                        | true, id -> id
+                        | _ -> if next >= maxIds then -1 else (let id = fresh () in listIds.[ids] <- id; id)
+                if refIds.Count < maxIds then refIds.[v] <- id
+                id
+        | LispSym s -> atom symIds s
+        | LispInteger n -> atom intIds n
+        | LispRational (p, q) -> atom ratIds (struct (p, q))
+        | LispFloat d -> atom floatIds (BitConverter.DoubleToInt64Bits d)
+        | LispStr s -> atom strIds s
+        | LispBool b -> if b then 2 else 1
+        | LispNil -> 0
+        | _ -> -1
+
+[<Sealed; AbstractClass>]
+type MemoCtx private () =
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private current : ExprMemo
+    static member Current
+        with get () : ExprMemo = MemoCtx.current
+        and set (v: ExprMemo) = MemoCtx.current <- v
+
+// Выполнить f с общей памятью поддеревьев (вложенный вызов использует память внешнего). Без памяти — при журнале шагов и
+// трассировке упрощения/правил: там важен каждый вызов
+let withMemo (f: unit -> 'a) : 'a =
+    if not (isNull MemoCtx.Current) || StepLog.Journal.Enabled || Debug.simpTracing || Rules.tracing then f ()
+    else
+        MemoCtx.Current <- ExprMemo()
+        try f ()
+        finally MemoCtx.Current <- null
+
 
 // --- Числовые степени ---
 
@@ -194,6 +277,21 @@ let rec rewriteTrig (e: LispValue) : LispValue =
 
 // Рекурсивное упрощение одного выражения → каноническая форма
 and simplify (expr: LispValue) : LispValue =
+    let memo = MemoCtx.Current
+    match expr with
+    | LispList (_ :: _) when not (isNull memo) && not Debug.simpTracing ->
+        let id = memo.Id expr
+        if id < 0 then simplifyCore expr
+        else
+            match memo.SimpMemo.TryGetValue id with
+            | true, r -> r
+            | _ ->
+                let r = simplifyCore expr
+                memo.SimpMemo.[id] <- r
+                r
+    | _ -> simplifyCore expr
+
+and private simplifyCore (expr: LispValue) : LispValue =
     // Шаг 15b: защита от переполнения стека — исключение вместо падения процесса (eval превратит в LispError)
     Debug.checkStack ()
     match expr with
