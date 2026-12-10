@@ -1832,6 +1832,21 @@ and private gammaIncSeries (a: float) (z: Complex) : Complex =
         n <- n + 1
     Complex.Pow(z, a) * Complex.Exp(-z) * sum
 
+// DLMF 8.7.1: γ(a,z) = Σ (−1)^k z^(a+k)/(k!(a+k)) — без множителя e^(−z). При Re z < 0 слагаемые (−z)^k/k! не знакопеременны
+// (для вещественного z < 0 — одного знака), потеря точности ≈ e^(|z|+Re z) (наибольшее слагаемое ≈ e^|z|, сумма ≈ e^(−Re z)).
+and private gammaLowerNegSeries (a: float) (z: Complex) : Complex =
+    let mutable term = Complex.One     // (−z)^k/k!
+    let mutable sum = Complex.One / cN a
+    let mutable k = 1
+    let mutable go = true
+    while go && k < 5000 do
+        term <- term * (-z) / cN (float k)
+        let add = term / cN (a + float k)
+        sum <- sum + add
+        if Complex.Abs add < 1e-18 * Complex.Abs sum && float k > Complex.Abs z then go <- false
+        k <- k + 1
+    Complex.Pow(z, a) * sum
+
 and private gammaIncCF (a: float) (z: Complex) : Complex =
     // Γ(a,z) = e^(−z+a·ln z)·h (непрерывная дробь DLMF 8.9.2, модифицированный алгоритм Ленца)
     let eps = 1e-16
@@ -1872,6 +1887,13 @@ and private gammaIncNum (a: float) (z: Complex) : Complex option =
             (match gammaRealNum a with
              | Some ga -> Some (cN ga - gammaIncSeries a z)
              | None -> None)
+        elif z.Real < 0.0 then
+            // непрерывная дробь при Re z < 0 даёт ≈ 1e-3: Γ(a,z) = Γ(a) − γ(a,z) по ряду 8.7.1; вне границы потери точности — None
+            if Complex.Abs z + z.Real <= 14.0 && Complex.Abs z < 700.0 then
+                (match gammaRealNum a with
+                 | Some ga -> Some (cN ga - gammaLowerNegSeries a z)
+                 | None -> None)
+            else None
         else Some (gammaIncCF a z)
     else None
 
