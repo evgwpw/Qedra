@@ -922,3 +922,18 @@
     (assert-equal 1 (caddr lst))
     (assert-true (rubi::rubi-freeq (car lst) 'c))))
 
+
+; RUBI.DIST.SPEED: CollectReciprocals — FreeQ[{a,b,c,d,e,f},x] (IUF.m:3951): числитель e/(a+b x) свободен от x.
+; Слагаемые x^-1 * log(...) — не дроби с константным числителем; раньше EqQ над парой таких коэффициентов
+; по 45 парам суммы из 10 слагаемых занимал минуты (3.3/371: ExpandIntegrand зависал в 1.4.1 #8).
+(deftest "rubi/4: recip-linear-parts — числитель, зависящий от x, не годится"
+  (assert-equal #f (rubi::rubi-recip-linear-parts '(* 3 (^ x -1) (log (+ d (* e x)))) 'x))
+  (assert-equal '(3 0 1) (rubi::rubi-recip-linear-parts '(* 3 (^ x -1)) 'x)))
+
+(deftest "rubi/4: ExpandIntegrand (log^k/x)-суммы с параметрами не зависает"
+  (let* ((l '(log (* c (^ (+ d (* e1 x)) n))))
+         (u (list '* '(^ x -1)
+                  (list '+ (list '* 6 'a 'n l) (list '* 'a l l) (list '* 'b (list '^ l 3)) '(* 3 d) '(* 2 d n) '(* d n n)
+                        (list '* 4 'b l) (list '* 5 'a 'a l) (list '* 7 'b 'b (list '^ l 2)) '(* 9 n d d))))
+         (s (rubi::rubi-expand-integrand u 'x)))
+    (assert-true (rubi::rubi-sumq s))))

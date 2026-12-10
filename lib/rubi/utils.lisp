@@ -5022,16 +5022,22 @@
 
 ; CollectReciprocals — IUF.m:3824-3832: e/(a+b x)+f/(c+d x) при b c+a d=0
 ; сворачивается обратно в дробь со знаменателем a c+b d x^2.
+; RUBI.DIST.SPEED: FreeQ[{a,b,c,d,e,f},x] (IUF.m:3951, 3955) — числитель e тоже свободен от x. Без этого условия
+; слагаемое x^-1 * log(...) считалось дробью e/(0+1*x) с x-зависимым e, и EqQ над парой таких коэффициентов
+; (zero-test по точкам) в сумме из 10 слагаемых — 45 пар — занимал минуты (3.3/371 после Dist по 4.16.1.0).
 (define (rubi-recip-linear-parts t x)
   (if (rubi-productq t)
+      ; i — номер множителя в ПОЛНОМ списке (cdr t): fs укорачивается, а rubi-remove-nth берёт номер в полном
       (let loop ((fs (cdr t)) (i 0))
         (cond ((null? fs) #f)
               ((and (pair? (car fs)) (equal? (car (car fs)) '^)
                     (equal? (length (car fs)) 3) (equal? (caddr (car fs)) -1)
                     (let ((bp (rubi-binomial-parts (cadr (car fs)) x)))
-                      (and bp (equal? (caddr bp) 1))))
+                      (and bp (equal? (caddr bp) 1)
+                           (rubi-freeq (list (car bp) (cadr bp)
+                                             (rubi-ei-prod-of (rubi-remove-nth (cdr t) i))) x))))
                (let ((bp (rubi-binomial-parts (cadr (car fs)) x)))
-                 (list (rubi-ei-prod-of (rubi-remove-nth fs i)) (car bp) (cadr bp))))
+                 (list (rubi-ei-prod-of (rubi-remove-nth (cdr t) i)) (car bp) (cadr bp))))
               (else (loop (cdr fs) (+ i 1)))))
       #f))
 
