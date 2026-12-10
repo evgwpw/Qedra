@@ -35,11 +35,11 @@
     (foldl + 0 (map (lambda (f)
                       (cond ((x-free? f x) 0)
                             ((and (op-expr? f) (equal? (car f) '^) (= (length f) 3) (number? (caddr f)) (polynomial? (cadr f) x))
-                             (* (abs-rat (caddr f)) (degree (cadr f) x)))
+                             (* (int-pt-abs-rat (caddr f)) (degree (cadr f) x)))
                             ((polynomial? f x) (degree f x))
                             (else 100)))
                     (ip-factors d)))))
-(define (abs-rat q) (if (< q 0) (- 0 q) q))
+(define (int-pt-abs-rat q) (if (< q 0) (- 0 q) q))
 
 ; f → (node H p R a b) или #f
 (define (ip-split f x)
@@ -149,7 +149,7 @@
 
 ; мера: (|p₂|, dd) лексикографически; p₂ = p − 1
 (define (ip-simpler? p R R2 x)
-  (let ((p2 (abs-rat (- p 1))) (p1 (abs-rat p)))
+  (let ((p2 (int-pt-abs-rat (- p 1))) (p1 (int-pt-abs-rat p)))
     (or (< p2 p1)
         (and (= p2 p1) (< (ip-dd R2 x) (ip-dd R x))))))
 
