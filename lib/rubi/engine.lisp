@@ -1870,10 +1870,21 @@
 ; иначе цикл «cos -> sin(x+pi/2) -> cos».
 ; R175.K4.INERT: в источнике инертные главы не совпадают с активным входом, поэтому шлюз DeactivateTrig
 ; стоит перед ними; если DeactivateTrig выражение не меняет, шлюз бесполезен и остаётся общим (последним).
+; R199.LOSSES: деактивация должна менять СОСТАВ голов (активная Sec -> 1/Cos, IUF.m:6198-6219), а не только
+; порядок множителей: Fix/Unify переписывают уже инертную форму в инертную же — (* (* %i a) (sin ..)) ->
+; (* %i a (sin ..)). Иначе шлюз поднимается перед инертными главами впустую, и активное правило (4.7.9 #100,
+; перевод в экспоненты) перехватывает инертный вход, который в источнике берут 4.1.5 (4.7.2/147, 149, ...).
+(define (rubi-same-heads? a b)
+  (and (every? (lambda (h) (member? h b)) a)
+       (every? (lambda (h) (member? h a)) b)))
+(define (rubi-deactivation? d ne)
+  (and (not (equal? d ne))
+       (not (rubi-same-heads? (rubi-unique (rubi-expr-heads ne '()) '())
+                              (rubi-unique (rubi-expr-heads d '()) '())))))
 (define (rubi-promote-gateway cands ne x)
   (if (or *rubi-gw-inert* (not (rubi-trig-head-local? ne)))
       cands
-      (if (equal? (rubi-deactivate-trig ne x) ne)
+      (if (not (rubi-deactivation? (rubi-deactivate-trig ne x) ne))
           cands
           (let ((gws (filter rubi-gateway-rule? cands)))
             (if (null? gws)
@@ -1886,6 +1897,7 @@
                        (iners (filter (lambda (r) (and (not (bare? r)) (inert? r))) rest))
                        (bares (filter bare? rest)))
                   (append left (list gw) iners bares)))))))
+
 (define (rubi-gateway ne x)
   (if (hash-ref *rubi-gw-seen* ne #f)
       (rubi-fail 'gateway-seen)

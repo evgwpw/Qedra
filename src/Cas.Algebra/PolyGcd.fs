@@ -113,7 +113,7 @@ let private modularWorthwhile (pa: MPoly) (pb: MPoly) : bool =
 // субрезультантный PRS (коэффициенты не раздуваются).
 // Результат нормирован (unitNormal): целые взаимно простые коэффициенты, положительный старший.
 let rec private gcdImpl (useMod: bool) (a: MPoly) (b: MPoly) : MPoly =
-    Cancel.checkWork ()
+    Cancel.check ()                       // CHECKWORK: отмена/дедлайн без шагового веса — бюджет шагов порта не тратится на алгебру
     if isZero a then unitNormal b
     elif isZero b then unitNormal a
     else
