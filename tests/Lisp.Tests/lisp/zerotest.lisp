@@ -60,6 +60,16 @@
   ; остаток, который eval-num не вычисляет (asin вне [-1, 1] под корнем), — не нуль: unknown без const-zero?
   (assert-equal (zero-test '(+ (* (^ (+ 1 (* -2 (^ (sin (asin (* 3 x))) 2))) -1/2) (cos x)) 1) '(x) 'zero-only) 'unknown))
 
+; RUBI.STEPS.HOT: 'zero-only на большом e (> zt-zero-only-together-size узлов) пропускает together, но нуль по точкам находит
+(deftest "zerotest: zero-only — большой e без together, нуль по точкам"
+  (let* ((terms (map (lambda (i) (let ((k (+ i 1)))
+                                   (list '- (list '* (list '+ 'x k) (list '+ 'x k)) (list '+ (list '* 'x 'x) (list '* (* 2 k) 'x) (* k k)))))
+                     (range 300)))
+         (big (cons '+ terms)))
+    (assert-true (> (zerotest::zt-size big) 1500))
+    (assert-equal (zero-test big '(x) '(time 5) 'zero-only) 'zero)
+    (assert-equal (zero-test (list '+ big 'x -7) '(x) '(time 5) 'zero-only) 'unknown)))
+
 ; замкнутая константа заметно не нуль численно — nonzero без const-zero? (sin 7 ≠ 0)
 (deftest "zerotest: численно большая константа — nonzero"
   (assert-equal (zero-test '(+ (sin 7) (cos 3)) '()) 'nonzero))

@@ -12,7 +12,7 @@
 ;   рациональная арифметика: ровно 0 во всех точках → 'zero; ненулевое число хотя бы в одной → 'nonzero; иначе (полюс, остался
 ;   не число) → 'unknown. Остаток — замкнутая константа (log 2, √3, π): решает const-zero? (точно; unknown — не решено).
 ;   Опции: 'zero-only — вызывающему нужно лишь «нуль или нет»: ответ 'zero | 'unknown, точки идут по очереди и счёт кончается на первой
-;   ненулевой или невычислимой; 'kernels — перед подстановкой log рациональных заменяются независимыми целыми (как делал Риш для степеней суммы:
+;   ненулевой или невычислимой, а первый шаг (together) пропускается при e больше zt-zero-only-together-size (1500) узлов; 'kernels — перед подстановкой log рациональных заменяются независимыми целыми (как делал Риш для степеней суммы:
 ;   (1 + θ)^300 с log 2 внутри иначе не вычисляется); тогда 'zero верно (нуль при независимых значениях ядер — нуль
 ;   многочлена от них), а 'nonzero означает лишь «нуль не подтверждён» (log 6 − log 2 − log 3 ядра-независимо ≠ 0);
 ;   (points n) — число точек; (time с) — бюджет подбора точек (по умолчанию 2 с; истёк — 'unknown); (at правила) — одна заданная точка: правила subst (список (символ значение)), без together и без
@@ -108,11 +108,22 @@
   (let ((r (call-with-time-limit secs thunk)))
     (if (and (pair? r) (equal? (car r) 'ok)) (cadr r) 'unknown)))
 
+; RUBI.STEPS.HOT: 'zero-only зовёт поиск Rubi на каждом кандидате с бюджетом (time 0.15), но первый шаг — together всего e —
+; шёл вне бюджета: у ответа с ₂F₁/F₁ или вложенной цепочкой правил (десятки применений, e на 2–5 тыс. узлов) один together —
+; 0,5–2 с (до 17 млн шагов), и результат нулём не бывал (на 410 вызовах задач у бюджета шагов и 200 вызовах среза главы 4:
+; together = 0 — ни разу при размере > 1000; остаток не 0, а точки считаются на исходном e). Размер e — детерминированный
+; признак (не часы): в режиме 'zero-only больше zt-zero-only-together-size узлов — together пропускается, сразу подбор точек.
+(define zt-zero-only-together-size 1500)
+(define (zt-together e opts)
+  (if (and (zt-opt? opts 'zero-only) (> (zt-size e) zt-zero-only-together-size))
+      #f
+      (try (together e) (lambda (err) #f))))
+
 (define (zt-run e vars opts)
   (let ((at (zt-opt-val opts 'at #f)) (secs (zt-opt-val opts 'time zt-time-limit)))
     (if at
         (zt-limited secs (lambda () (zt-at e at)))
-        (let ((t (if (zt-opt? opts 'points-only) e (try (together e) (lambda (err) #f)))))
+        (let ((t (if (zt-opt? opts 'points-only) e (zt-together e opts))))
           (cond ((equal? t 0) 'zero)
                 ((and t (not (zt-opt? opts 'points-only)) (rational-number? t)) 'nonzero)
                 (else
