@@ -22,11 +22,11 @@
     (assert-true (= b0 integrate::int-blake-time-limit))
     (assert-true (= r0 rubi::rubi-time-limit))))
 
-; STEPS.LIMIT.2: бюджет Rubi в шагах — builtin call-with-limits внутри движка; умолчание (#f) не меняется
+; STEPS.LIMIT.2: бюджет Rubi в шагах — builtin call-with-limits внутри движка
 (deftest "test-det: with-rubi-step-limit ставит шаги и часы-потолок и восстанавливает прежние"
   (rubi-warm-up)
   (let ((s0 rubi::rubi-step-limit) (i0 integrate::int-rubi-step-limit) (c0 integrate::int-rubi-time-ceiling))
-    (assert-true (not s0))
+    (assert-true (= 100000000 s0))   ; умолчание с 2026-12-10 — 100 млн шагов (решение пользователя)
     (assert-true (= 100000000 i0))   ; умолчание с 2026-12-03 — 100 млн шагов (решение пользователя)
     (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () rubi::rubi-step-limit))))
     (assert-true (= 7000000 (with-rubi-step-limit 7000000 (lambda () integrate::int-rubi-step-limit))))
@@ -42,4 +42,4 @@
     (assert-true (not (rubi-integrate-within-steps e 'x 30 100000)))
     (assert-true (rubi-integrate-within-steps e 'x 30 100000000))
     (assert-true (= t0 rubi::rubi-time-limit))
-    (assert-true (not rubi::rubi-step-limit))))
+    (assert-true (= 100000000 rubi::rubi-step-limit))))
