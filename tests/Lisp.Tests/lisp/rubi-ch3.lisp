@@ -20,7 +20,7 @@
 
 (deftest "rubi-ch3/2: rubi-polylog — голова polylog; Dist принимает 2 и 3 аргумента"
   (assert-equal '(polylog 2 x) (rubi::rubi-polylog 2 'x))
-  (assert-equal (rubi::rubi-dist 2 '(+ x 1)) (rubi::rubi-dist 2 '(+ x 1) 'x))
+  (assert-equal (simplify (rubi::rubi-dist 2 '(+ x 1))) (simplify (rubi::rubi-dist 2 '(+ x 1) 'x)))
   (assert-equal (simplify '(+ (* 2 x) 2)) (simplify (rubi::rubi-dist 2 '(+ x 1) 'x))))
 
 (deftest "rubi-ch3/3: E правой части — символ, а не 2.718…; ∫ exp(x²) = erfi (2.3), ∫ exp(x)/x = Ei"

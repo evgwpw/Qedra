@@ -728,8 +728,27 @@
   (assert-equal (quote (+ (* a x) (* a 1))) (rubi::rubi-distrib (quote a) (quote (+ x 1))))
   (assert-equal 2 (rubi::rubi-minimum-monomial-exponent (quote (+ (* 3 (^ x 2)) (^ x 3))) (quote x)))
   (assert-equal #t (rubi::rubi-quadratic-product-q (quote (* (+ 1 (^ x 2)) (+ 2 x (^ x 2)))) (quote x)))
-  (assert-equal #f (rubi::rubi-quadratic-product-q (quote (* (+ 1 x) (+ 2 x (^ x 2)))) (quote x)))
+  ; IUF-4.16.1.0.m:1445: множитель степени <= 2 (линейный тоже) подходит; кубический — нет; один множитель — не произведение
+  (assert-equal #t (rubi::rubi-quadratic-product-q (quote (* (+ 1 x) (+ 2 x (^ x 2)))) (quote x)))
+  (assert-equal #f (rubi::rubi-quadratic-product-q (quote (* (+ 1 (^ x 3)) (+ 2 x (^ x 2)))) (quote x)))
+  (assert-equal #f (rubi::rubi-quadratic-product-q (quote (+ 2 x (^ x 2))) (quote x)))
   (assert-equal (quote rubi-no-rule) (rubi::rubi-root 1 2)))
+
+; RUBI.LOST.UTILS: определения только в версии 4.16.1.0 источника (IUF-4.16.1.0.m:NNN)
+(deftest "rubi/LOST: PerfectSquareQ :662, PowerOfLinearQ/MatchQ :1459/:1552, NormalizePowerOfLinear :2324, Dist :4225"
+  (assert-equal #t (rubi::rubi-perfect-square-q 1/4))
+  (assert-equal #f (rubi::rubi-perfect-square-q 2))
+  (assert-equal #t (rubi::rubi-perfect-square-q (quote (* 4 (^ x 2)))))
+  (assert-equal #f (rubi::rubi-perfect-square-q (quote (+ (^ b 2) (* -4 a c)))))
+  (let ((cube (quote (+ (^ a 3) (* 3 (^ a 2) b x) (* 3 a (^ b 2) (^ x 2)) (* (^ b 3) (^ x 3))))))
+    (assert-equal #t (rubi::rubi-power-of-linear-q cube (quote x)))
+    (assert-equal #f (rubi::rubi-power-of-linear-match-q cube (quote x)))
+    (assert-equal (quote (^ (+ a (* b x)) 3)) (rubi::rubi-normalize-power-of-linear cube (quote x))))
+  (assert-equal #t (rubi::rubi-power-of-linear-match-q (quote (^ (+ a (* b x)) m)) (quote x)))
+  (assert-equal #t (rubi::rubi-power-of-linear-match-q (quote (+ a (* b x))) (quote x)))
+  (assert-equal 5 (rubi::rubi-dist 1 5 (quote x)))
+  (assert-equal 0 (rubi::rubi-dist 0 5 (quote x)))
+  (assert-equal (quote (^ x 2)) (rubi::rubi-distribute-degree (quote x) 2)))
 
 (deftest "rubi/S16: Rt/RtAux, PolyQ[u, x^v], Expon/Coeff, Match-предикаты, GtQ по значению константы, RemoveContent (по IUF.m)"
   ; Rt[u,n] = RtAux[TogetherSimplify[u],n] (IUF.m:7514-7604)
