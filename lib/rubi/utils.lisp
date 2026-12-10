@@ -583,6 +583,14 @@
       u
       (let ((v (try (together (simplify (together u))) (lambda (err) u))))
         (if (< (rubi-leaf-count v) (rubi-leaf-count u)) v u))))
+; CONVEYOR.6.7.1: аргументы функций (не арифметических голов) раскрываются: c (a + b x) -> a c + b c x.
+(define (rubi-expand-call-args u)
+  (cond ((not (pair? u)) u)
+        ((member? (car u) '(+ - * / ^ quote list integrate))
+         (cons (car u) (map rubi-expand-call-args (cdr u))))
+        (else (cons (car u)
+                    (map (lambda (a) (let ((a2 (rubi-expand-call-args a))) (try (expand a2) (lambda (err) a2))))
+                         (cdr u))))))
 (define (rubi-rt u n)
   (if (number? u)
       (if (< u 0)
@@ -1014,10 +1022,13 @@
 (define (rubi-subst-for-inverse-function u f x) (subst (list (list x u)) f))
 
 ; TrigQ/HyperbolicQ (IUF.m:245-256) и IntegerQuotientQ (IUF.m:4910-4913)
+; IUF.m:247, 256: MemberQ[$TrigFunctions, If[AtomQ[u], u, Head[u]]] — аргумент может быть и самой головой
+; (правила 4.7.7 / 6.7.7 #41: TrigQ[G], HyperbolicQ[G], G — голова). Раньше ниже стояли вторые определения
+; только для пар; они перекрывали эти и роняли условие HyperbolicQ[G] (6.7.7 #41 для E^(c+dx)·coth·csch).
 (define (rubi-trig-q u)
-  (and (pair? u) (member? (rubi-head-down (car u)) '(sin cos tan cot sec csc))))
+  (member? (rubi-head-down (if (pair? u) (car u) u)) '(sin cos tan cot sec csc)))
 (define (rubi-hyperbolic-q u)
-  (and (pair? u) (member? (rubi-head-down (car u)) '(sinh cosh tanh coth sech csch))))
+  (member? (rubi-head-down (if (pair? u) (car u) u)) '(sinh cosh tanh coth sech csch)))
 (define (rubi-integer-quotient-q u v)
   (rubi-integerq (try (simplify (list '/ u v)) (lambda (err) (list '/ u v)))))
 
@@ -2156,9 +2167,6 @@
                      (list (cons (car u) (reverse acc)) v n)
                      (let ((r (rubi-function-of-log4 (car ts) v n x)))
                        (and r (loop (cdr ts) (cons (car r) acc) (cadr r) (caddr r)))))))))))
-(define (rubi-trig-q u) (and (pair? u) (member? (car u) (rubi-trig-heads))))
-(define (rubi-hyperbolic-q u)
-  (and (pair? u) (member? (car u) '(sinh cosh tanh coth sech csch))))
 ; InverseFunctionQ[u] — IUF.m:303-304: LogQ || (InverseTrigQ && Length[u] <= 1) || InverseHyperbolicQ
 ; || Head === Mods || Head === PolyLog. Головы порта: log — LogQ; asin/acos/atan/acot/asec/acsc —
 ; InverseTrigQ (в исходнике ещё ArcSin/ArcCos/ArcTan/ArcCot/ArcSec/ArcCsc; ограничение Length[u] <= 1 —
@@ -2540,8 +2548,11 @@
   (cond ((and (equal? f 'cos) (equal? n 1)) (list 'sin (list '+ v (list '/ 'pi 2))))
         ((equal? f 'cos) (list '^ (list 'sin (list '+ v (list '/ 'pi 2))) n))
         ((equal? f 'cot) (list '^ (list 'tan v) (rubi-inert-neg n)))
-        ; RUBI.CH4.4: csc — величина, обратная sin (InertReciprocalQ, IUF.m:6170; Fix 6237 сводит
-        ; csc[v]^m к sin[v]^(-m)). Было sec[v]^(-n) — это cos, а не csc: неверно.
+        ; CONVEYOR.CH6.CSCH: одиночный csc[v] (n = 1) остаётся csc (IUF.m:7294, UnifyInertTrigFunction[u_,x_] := u:
+        ; клауз для одиночного csc нет; Fix 6237 сводит csc[v]^m к sin[v]^(-m) только в произведении с (c sin[w])^n).
+        ; Прежнее csc -> sin^(-1) превращало I*csc[I z] от Csch (DeactivateTrig, IUF.m:6218) в sin^-1, и 4.5.10 #12 (csc)
+        ; не находилось. Степень csc^n (n != 1) прежняя (RUBI.SYM.5: тест rubi-c «cos/cot/csc в sin/tan/sec»).
+        ((and (equal? f 'csc) (equal? n 1)) (list f v))
         ((equal? f 'csc) (list '^ (list 'sin v) (rubi-inert-neg n)))
         ((equal? n 1) (list f v))
         (else (list '^ (list f v) n))))
@@ -3357,8 +3368,23 @@
 
 ; TrigToExp: sin u = (e^(i u) - e^(-i u))/(2 i), cos u = (e^(i u) + e^(-i u))/2,
 ; sinh u = (e^u - e^(-u))/2, cosh u = (e^u + e^(-u))/2. Прочие головы (tan, sec, обратные) не трогаются.
+; CONVEYOR.6.7.1: TrigToExp вычисляет и tan, cot, sec, csc, tanh, coth, sech, csch (у источника TrigToExp[Coth[z]] =
+; (E^-z + E^z)/(-E^-z + E^z)); раньше эти головы оставались как есть, и 6.7.7 #41 / 4.7.7 #43 для
+; E^(c+dx)·coth·csch (G, H — любые головы) возвращали подынтегральное без изменений (петля до бюджета).
 (define (rubi-trig-to-exp u)
   (cond ((not (pair? u)) u)
+        ((and (= (length u) 2) (member? (rubi-head-down (car u)) '(tan cot sec csc tanh coth sech csch)))
+         (let* ((h (rubi-head-down (car u))) (a (cadr u)))
+           (rubi-trig-to-exp
+            (case h
+              ((tan) (list '/ (list 'sin a) (list 'cos a)))
+              ((cot) (list '/ (list 'cos a) (list 'sin a)))
+              ((sec) (list '/ 1 (list 'cos a)))
+              ((csc) (list '/ 1 (list 'sin a)))
+              ((tanh) (list '/ (list 'sinh a) (list 'cosh a)))
+              ((coth) (list '/ (list 'cosh a) (list 'sinh a)))
+              ((sech) (list '/ 1 (list 'cosh a)))
+              (else (list '/ 1 (list 'sinh a)))))))
         ((and (= (length u) 2) (member? (rubi-head-down (car u)) '(sin cos sinh cosh)))
          (let* ((h (rubi-head-down (car u))) (w (cadr u))
                 (trig (member? h '(sin cos)))
@@ -3809,8 +3835,32 @@
 ; RUBI.UTIL.2: IntegralFreeQ[u] — IUF.m; правило 3.3 #60 зовёт с ОДНИМ аргументом (IntegralFreeQ[IntHide[...]]),
 ; второй (x) остаётся для совместимости с внутренними вызовами.
 (define (rubi-integral-free-q u &rest x) (not (contains-sym? u 'integrate)))
-(define (rubi-polynomial-in-q u x) (rubi-polynomialq u x))
-(define (rubi-polynomial-in-subst u x) u)
+; PolynomialInQ[u,v,x] (IUF.m:3223-3238): u — многочлен от v[x]; v берётся как NonfreeFactors[NonfreeTerms[v,x],x].
+(define (rubi-polynomial-in-aux-q u v x)
+  (cond ((equal? u v) #t)
+        ((not (pair? u)) (not (equal? u x)))
+        ((rubi-powerq u)
+         (if (and (rubi-powerq v) (equal? (cadr u) (cadr v)))
+             (rubi-igtq (/ (caddr u) (caddr v)) 0)
+             (and (rubi-igtq (caddr u) 0) (rubi-polynomial-in-aux-q (cadr u) v x))))
+        ((or (rubi-sumq u) (rubi-productq u))
+         (every? (lambda (t) (rubi-polynomial-in-aux-q t v x)) (cdr u)))
+        (else #f)))
+(define (rubi-polynomial-in-q u v x)
+  (rubi-polynomial-in-aux-q u (rubi-nonfree-factors (rubi-nonfree-terms v x) x) x))
+; PolynomialInSubst[u,v,x] (IUF.m:3275-3289): u как многочлен по x при v[x] -> x.
+(define (rubi-polynomial-in-subst-aux u v x)
+  (cond ((equal? u v) x)
+        ((not (pair? u)) u)
+        ((rubi-powerq u)
+         (if (and (rubi-powerq v) (equal? (cadr u) (cadr v)))
+             (^ x (/ (caddr u) (caddr v)))
+             (^ (rubi-polynomial-in-subst-aux (cadr u) v x) (caddr u))))
+        (else (simplify (cons (car u) (map (lambda (t) (rubi-polynomial-in-subst-aux t v x)) (cdr u)))))))
+(define (rubi-polynomial-in-subst u v x)
+  (let ((w (rubi-nonfree-terms v x)))
+    (subst (list (list x (/ (- x (rubi-free-terms v x)) (rubi-free-factors w x))))
+           (rubi-polynomial-in-subst-aux u (rubi-nonfree-factors w x) x))))
 ; Слагаемое c*x^k (c не содержит x, k — число) → (k . c); иначе #f.
 (define (rubi-x-monomial-term t x)
   (cond ((number? t) (cons 0 t))
