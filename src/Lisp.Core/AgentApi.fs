@@ -388,18 +388,47 @@ type EquivResult =
       ValA: string
       ValB: string }
 
-let checkEquivalentFull (session: Env) (a: LispValue) (b: LispValue) (vars: string list) : EquivResult =
+// Бюджет символьной ступени проверки эквивалентности, секунды
+let symbolicBudgetSeconds = 15.0
+
+// Прерывание вычисления: исключение отмены или его обёртка внешнего eval (LispError с данными (timeout ...))
+let private isCancellation (ex: exn) : bool =
+    match ex with
+    | :? Cancel.CancelledException -> true
+    | LispError (_, _, LispList (LispSym "timeout" :: _)) -> true
+    | _ -> false
+
+let rec checkEquivalentFull (session: Env) (a: LispValue) (b: LispValue) (vars: string list) : EquivResult =
+    checkEquivalentBudget session symbolicBudgetSeconds a b vars
+
+// То же с явным бюджетом символьной ступени (секунды) — для тестов
+and checkEquivalentBudget (session: Env) (symbolicBudget: float) (a: LispValue) (b: LispValue) (vars: string list) : EquivResult =
     let diff = LispList [LispSym "+"; a; LispList [LispSym "*"; LispInteger -1I; b]]
     let call op (v: LispValue) = eval (LispList [LispSym op; quoted v]) session
+    // CHECK.STEPS.HANG: символьная ступень — под общим бюджетом времени. На радикальных выражениях (корни кубических
+    // уравнений) упрощение разности не завершалось; теперь исчерпание бюджета — исход «не доказано» (проверка идёт дальше
+    // численно и «эквивалентно» не выдаёт), а не зависание. Внешняя отмена бюджетом не гасится.
+    let timedOut = ref false
+    let budget = Cancel.pushDeadline symbolicBudget
     let attempt (name: string) (f: unit -> LispValue) : string option =
-        try (match f () with LispInteger z when z.IsZero -> Some name | _ -> None)
-        with _ when not Cancel.requested -> None
+        if timedOut.Value then None
+        else
+            try (match f () with LispInteger z when z.IsZero -> Some name | _ -> None)
+            with
+            | ex when isCancellation ex && Cancel.ownExpired budget ->
+                timedOut.Value <- true
+                Cancel.clear ()
+                None
+            | _ when not Cancel.requested -> None
     let proof =
-        attempt "simplify" (fun () -> simplify diff)
-        |> Option.orElseWith (fun () -> attempt "expand" (fun () -> simplify (call "expand" (simplify diff))))
-        |> Option.orElseWith (fun () -> attempt "together" (fun () -> simplify (call "together" diff)))
-        |> Option.orElseWith (fun () -> attempt "cancel" (fun () -> simplify (call "cancel" diff)))
-        |> Option.orElseWith (fun () -> attempt "together+expand" (fun () -> simplify (call "expand" (call "together" (simplify diff)))))
+        try
+            attempt "simplify" (fun () -> simplify diff)
+            |> Option.orElseWith (fun () -> attempt "expand" (fun () -> simplify (call "expand" (simplify diff))))
+            |> Option.orElseWith (fun () -> attempt "together" (fun () -> simplify (call "together" diff)))
+            |> Option.orElseWith (fun () -> attempt "cancel" (fun () -> simplify (call "cancel" diff)))
+            |> Option.orElseWith (fun () -> attempt "together+expand" (fun () -> simplify (call "expand" (call "together" (simplify diff)))))
+        finally Cancel.popDeadline budget
+    let budgetNote = if timedOut.Value then $" (символьная ступень прервана по бюджету {symbolicBudget:g} с)" else ""
     match proof with
     | Some how ->
         { Verdict = "true"; Why = $"доказано символьно: разность упрощается до 0 ({how}); верно там, где оба выражения определены"
@@ -442,9 +471,9 @@ let checkEquivalentFull (session: Env) (a: LispValue) (b: LispValue) (vars: stri
             { r with Verdict = "false"; Why = c + " (значения при проверке вещественных пробных точек; декларации учтены)"
                      Point = cPoint; ValA = cA; ValB = cB }
         | None when valid = 0 ->
-            { r with Why = "символьно не доказано; численная проверка невозможна (выражения не вычисляются числом или пробные точки вне области определения)" }
+            { r with Why = "символьно не доказано" + budgetNote + "; численная проверка невозможна (выражения не вычисляются числом или пробные точки вне области определения)" }
         | None ->
-            { r with Why = $"символьно не доказано; численно совпадают в {valid} случайных точках (это не доказательство равенства)" }
+            { r with Why = $"символьно не доказано{budgetNote}; численно совпадают в {valid} случайных точках (это не доказательство равенства)" }
 
 let checkEquivalent (session: Env) (a: LispValue) (b: LispValue) (vars: string list) : string * string =
     let r = checkEquivalentFull session a b vars

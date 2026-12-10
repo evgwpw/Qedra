@@ -427,3 +427,29 @@ let ``честные шаги: квадратное уравнение — ра�
     // шаг solve-quadratic не подменяет приём: дискриминант в пояснении есть, а у solve-factor его нет
     let _, steps, _ = AlgoBuiltins.captureSteps None (fun () -> eval (List.head (readAll "(solve '(= (+ (^ x 2) (* -5 x) 6) 0) 'x)")) s)
     Assert.DoesNotContain("дискриминант", String.Join(" ", texts steps))
+
+// CHECK.STEPS.HANG: символьная ступень проверки эквивалентности ограничена бюджетом; исчерпание — «не доказано» (unknown), не «эквивалентно»
+let private hangSum = "(+ x (^ 2 1/3) (^ 3 1/3) (^ 5 1/3) (^ 7 1/3) (^ 11 1/3) (^ 13 1/3) (^ 17 1/2))"
+
+[<Fact>]
+let ``checkEquivalent: символьная ступень по бюджету — unknown, а не true; отмена не залипает`` () =
+    let s = AgentApi.makeSession ()
+    let a = List.head (readAll (sprintf "(* 1000000000000000000000000000000 (+ (^ %s -16) (* -1 (^ %s -15))))" hangSum hangSum))
+    let b = List.head (readAll (sprintf "(* 1000000000000000000000000000000 (^ %s -16) (+ 1 (* -1 %s)))" hangSum hangSum))
+    let sw = Diagnostics.Stopwatch.StartNew()
+    let r = AgentApi.checkEquivalentBudget s 1.0 a b []
+    Assert.True(sw.Elapsed.TotalSeconds < 30.0, sprintf "бюджет не сработал: %A" sw.Elapsed)
+    Assert.NotEqual("true", r.Verdict)          // эквивалентность не доказана
+    Assert.NotEqual("false", r.Verdict)         // значения совпадают численно
+    Assert.Contains("бюджету", r.Why)
+    Assert.False(Cancel.requested)
+    // после исчерпания бюджета сессия работает как обычно
+    Assert.Equal("true", (AgentApi.checkEquivalentFull s (List.head (readAll "(+ x 1)")) (List.head (readAll "(+ 1 x)")) []).Verdict)
+
+[<Fact>]
+let ``checkEquivalent: неверная пара при исчерпании бюджета остаётся false`` () =
+    let s = AgentApi.makeSession ()
+    let a = List.head (readAll (sprintf "(* 1000000000000000000000000000000 (+ (^ %s -16) (* -1 (^ %s -15))))" hangSum hangSum))
+    let b = List.head (readAll (sprintf "(* 1000000000000000000000000000000 (^ %s -16) (+ 2 %s))" hangSum hangSum))
+    let r = AgentApi.checkEquivalentBudget s 1.0 a b []
+    Assert.Equal("false", r.Verdict)

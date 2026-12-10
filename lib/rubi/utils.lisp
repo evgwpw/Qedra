@@ -4841,7 +4841,8 @@
                                              (string->symbol (string-append "rubi-g" (to-string i))))
                                        acc)))))
                (t (rubi-apart (rubi-kernel-subst u x alst) x #t))
-               (r (rubi-ungensym t x alst)))
+               ; обратная замена: символ -> ядро (alst хранит пары ядро -> символ)
+               (r (rubi-ungensym t x (map (lambda (p) (list (cadr p) (car p))) alst))))
           (if r r u)))))
 
 ; --- RUBI.CASE.2.8: ExpandExpression целиком (IUF.m:3780-3798) ---
