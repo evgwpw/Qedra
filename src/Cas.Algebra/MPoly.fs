@@ -87,6 +87,7 @@ let rec mul (a: MPoly) (b: MPoly) : MPoly =
         let res = Array.create (ca.Length + cb.Length - 1) zero
         for i in 0 .. ca.Length - 1 do
             if not (isZero ca.[i]) then
+                Cancel.checkWork ()          // CHECK.STEPS.HANG: произведение огромных многочленов прерывается бюджетом/отменой
                 for j in 0 .. cb.Length - 1 do
                     if not (isZero cb.[j]) then
                         res.[i + j] <- add res.[i + j] (mul ca.[i] cb.[j])

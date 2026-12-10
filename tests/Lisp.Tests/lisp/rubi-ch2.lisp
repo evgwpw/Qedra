@@ -42,7 +42,25 @@
   ; целое a ≤ 0 (ответ правила 2.1 #4 несёт gamma -2 z): Γ(−2, z) = E₃(z)/z² > 0 при z > 0
   (assert-true (> (eval-num '(gamma -2 1.5)) 0)))
 
-(deftest "rubi-ch2/2: Ei правил Rubi (exp_integral_ei) — то же число, что Ei; производные через int-check"
+; CONVEYOR.C234.B: Re z < 0 — ряд γ(a,z) без множителя e^(−z) (DLMF 8.7.1); вне границы потери точности — не число
+(define (rch-rec-err a z)
+  (eval-num `(/ (abs (- (gamma ,(+ a 1) ,z) (+ (* ,a (gamma ,a ,z)) (* (^ ,z ,a) (exp (- ,z))))))
+                (abs (gamma ,(+ a 1) ,z)))))
+
+(deftest "rubi-ch2/1a: Γ(a,z) при Re z < 0 — рекуррентность, Γ(1,z) = e^(−z), Γ(1/2,z) = √π·erfc(√z), отн. ошибка ≤ 1e-10"
+  (for-each (lambda (z)
+              (for-each (lambda (a) (assert-true (< (rch-rec-err a z) 1e-10)))
+                        '(-0.5 0.5 1.5 2.5)))
+            (list -1.0 -5.0 -20.0 -40.0 '(+ -10.0 (* 3.0 %i)) '(+ -10.0 (* -3.0 %i))))
+  (for-each (lambda (z)
+              (assert-true (< (eval-num `(/ (abs (- (gamma 1 ,z) (exp (- ,z)))) (abs (exp (- ,z))))) 1e-10))
+              (assert-true (< (eval-num `(/ (abs (- (gamma 0.5 ,z) (* 1.7724538509055159 (erfc (sqrt ,z)))))
+                                            (abs (gamma 0.5 ,z)))) 1e-10)))
+            (list '(+ -10.0 (* 3.0 %i)) '(+ -10.0 (* -3.0 %i)) '(+ -3.0 (* 1.0 %i))))
+  ; слишком большая потеря точности (|z| + Re z > 14) — точка не судит, а не неверное число
+  (assert-true (equal? (eval-num '(gamma 0.5 (+ -1.0 (* 20.0 %i)))) '(gamma 0.5 (+ -1.0 (* 20.0 %i))))))
+
+(deftest "rubi-ch2/2: Eiправил Rubi (exp_integral_ei) — то же число, что Ei; производные через int-check"
   (assert-true (rch-near? (eval-num '(exp_integral_ei 1.5)) (eval-num '(Ei 1.5)) 1e-15))
   (assert-true (rch-near? (eval-num '(exp_integral_ei 1.5)) 3.301285449129798 1e-12))
   ; d/du Ei(u) = e^u/u — проверка формы не зависит от вида упрощённого ответа

@@ -113,6 +113,7 @@ let private modularWorthwhile (pa: MPoly) (pb: MPoly) : bool =
 // субрезультантный PRS (коэффициенты не раздуваются).
 // Результат нормирован (unitNormal): целые взаимно простые коэффициенты, положительный старший.
 let rec private gcdImpl (useMod: bool) (a: MPoly) (b: MPoly) : MPoly =
+    Cancel.checkWork ()
     if isZero a then unitNormal b
     elif isZero b then unitNormal a
     else

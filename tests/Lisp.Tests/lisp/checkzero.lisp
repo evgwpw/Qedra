@@ -36,6 +36,25 @@
   (assert-true (not (equal? (int-check-how cz-branch-F cz-branch-f 'x) 'bad)))
   (assert-true (int-check-rubi cz-branch-F cz-branch-f 'x)))
 
+; CHECK.NAN: ответ с exp(n·cosh(…)) — в части точек значение переполняет double (∞/NaN); такая точка не судит,
+; пока судящих остаётся не меньше двух: верный ответ 'ok, неверный (та же экспонента) по-прежнему 'bad
+(define cn-f (math-read "exp(n*cosh(a+b*x))*sinh(2*a+2*b*x)"))
+(define cn-F (math-read "-2*exp(n*cosh(a+b*x))/(b*n^2) + 2*exp(n*cosh(a+b*x))*cosh(a+b*x)/(b*n)"))
+(define cn-Fbad (math-read "-2*exp(n*cosh(a+b*x))/(b*n^2) + 3*exp(n*cosh(a+b*x))*cosh(a+b*x)/(b*n)"))
+(define (cn-status F pts) (integrate::int-numeric-status-at (list '- (integrate::int-diff 'x F) cn-f) cn-f 'x 0.000001 pts))
+
+(deftest "checknan: верный ответ с переполнением в части точек принимается"
+  (assert-equal 'ok (cn-status cn-F '(10 -10 0.3 0.5 1.1)))
+  (assert-true (int-check cn-F cn-f 'x)))
+
+(deftest "checknan: неверный ответ с той же экспонентой остаётся bad"
+  (assert-equal 'bad (cn-status cn-Fbad '(10 -10 0.3 0.5 1.1)))
+  (assert-true (not (equal? (int-check cn-Fbad cn-f 'x) #t))))
+
+(deftest "checknan: судящих точек меньше двух — skip, а не bad"
+  (assert-equal 'skip (cn-status cn-F '(10 20 30 -10 -20 -30)))
+  (assert-equal 'skip (cn-status cn-F '(10 20 30 0.3))))
+
 (deftest "checkzero: испорченный Li₂-ответ (множитель 2) отвергается"
   (assert-true (not (equal? (int-check-how (list '* 2 cz-branch-F) cz-branch-f 'x) 'numeric)))
   (assert-true (not (int-check-rubi (list '* 2 cz-branch-F) cz-branch-f 'x))))

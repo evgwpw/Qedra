@@ -270,7 +270,10 @@
        (let* ((av (int-val-at dfe x p vals)) (bv (int-val-at e x p vals))
               (a (and av (try (num-abs av) (lambda (err) #f))))
               (b (and bv (try (num-abs bv) (lambda (err) #f)))))
-         (if (and a b (or (not real-only) (and (real-numeric? av) (real-numeric? bv))))
+         ; CHECK.NAN: переполнение double (|значение| ≥ 1e300, ∞, NaN) — точка не судит и здесь; если судящих точек
+         ; остаётся меньше двух — 'skip (решает следующая ступень), а заведомо неверный ответ в судящих точках — 'bad
+         (if (and a b (< a 1e300) (< b 1e300)
+                  (or (not real-only) (and (real-numeric? av) (real-numeric? bv))))
              (begin (set! bs (cons b bs))
                     (set! vs (cons (cons av bv) vs))
                     (set! rs (cons (< a (* tol (+ 1 b))) rs))))))
