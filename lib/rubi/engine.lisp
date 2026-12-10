@@ -1573,15 +1573,20 @@
   (cond ((not (pair? e)) e)
         ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e)) (< (caddr e) 0)
               (pair? (cadr e)) (= (length (cadr e)) 2)
-              (member? (car (cadr e)) '(sin cos tan sec csc cot))
+              (member? (car (cadr e)) '(sin cos tan sec csc cot sinh cosh tanh sech csch coth))
               ; A.3: в подзадачах с мнимым аргументом (форма после DeactivateTrig гиперболических)
               ; не переводим cos^-1 -> sec: источник после ActivateTrig даёт активные sin/cos, и правила
               ; 4.x узнают форму; приведение к голове здесь уводит в 9.3 (6.1.1/6.7.1 r175).
-              (or (= *rubi-depth* 0) (not (contains-sym? (cadr (cadr e)) '%i))))
+              (or (= *rubi-depth* 0) (not (contains-sym? (cadr (cadr e)) '%i))
+                  (member? (car (cadr e)) '(sinh cosh tanh sech csch coth))))
          (let* ((h (car (cadr e))) (arg (rubi-recip-heads (cadr (cadr e))))
                 (n (- 0 (caddr e)))
+                ; CONVEYOR.6.7.1: то же для гиперболических (Cosh[u]^-2 = Sech[u]^2 в системе источника) —
+                ; образцы 6.7.7 #24-#27 (F^(c(a+bx))·Sech[d+ex]^n) иначе не узнавали cosh^-2.
                 (rh (cond ((equal? h 'sin) 'csc) ((equal? h 'cos) 'sec) ((equal? h 'tan) 'cot)
-                          ((equal? h 'csc) 'sin) ((equal? h 'sec) 'cos) (else 'tan))))
+                          ((equal? h 'csc) 'sin) ((equal? h 'sec) 'cos) ((equal? h 'cot) 'tan)
+                          ((equal? h 'sinh) 'csch) ((equal? h 'cosh) 'sech) ((equal? h 'tanh) 'coth)
+                          ((equal? h 'csch) 'sinh) ((equal? h 'sech) 'cosh) (else 'tanh))))
            (if (equal? n 1) (list rh arg) (list '^ (list rh arg) n))))
         ((equal? (car e) '*)
          (if (and (> *rubi-depth* 0) (rubi-imag-arg-in? e))
@@ -2198,7 +2203,44 @@
         (and (rubi-has-head? f 'hypergeometric-2f1)
              (try (rubi-2f1-check f e x) (lambda (err) #f)))
         (rubi-hyp-exp-check f e x)
-        (rubi-hyp2-fallback f e x))))
+        (rubi-hyp2-fallback f e x)
+        (rubi-expand-args-check f e x))))
+
+; CONVEYOR.6.7.1: Simplify исходника (IUF.m:7459 и т. п.) приводит аргументы функций к одной форме:
+; sinh(a c + b c x) и sinh(c (a + b x)) — одно и то же. Порт simplify этого не делает, и верный ответ
+; E^(n cosh(c (a+b x)))/(b c n) для E^(n cosh(c (a+b x)))·sinh(a c + b c x) численно переполнялся (NaN, статус bad)
+; вместо точного нуля F' - f. Повторная формальная проверка на тех же F и f с раскрытыми аргументами функций
+; (тождественное преобразование, ответ не меняется).
+; Simplify исходника на ответе (IUF.m:7459 и др.) сворачивает sinh(a c + b c x) / sinh(c (a + b x)) в 1:
+; ответ 2.3 #102 для E^(n cosh(c (a+b x)))·sinh(a c + b c x) содержал такое отношение множителем.
+; Берём ответ с раскрытыми аргументами функций, только если он короче по LeafCount.
+(define (rubi-tidy-args r)
+  (if (not (pair? r))
+      r
+      (let ((r2 (try (simplify (rubi-expand-call-args r)) (lambda (err) r))))
+        (if (< (rubi-leaf-count r2) (rubi-leaf-count r)) r2 r))))
+; Тот же приём для обратных/частных голов: tanh = sinh/cosh и т. д. (simplify порта этого не знает, и
+; d/dx Ei(n sinh(w)) = b·cosh(w)·E^(n sinh w)/sinh(w) не сворачивался с входом E^(n sinh w)·coth(w)).
+(define (rubi-ratio-heads u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) 'quote) u)
+        ((and (= (length u) 2) (member? (car u) '(tanh coth sech csch tan cot sec csc)))
+         (let ((a (rubi-ratio-heads (cadr u))))
+           (case (car u)
+             ((tanh) (list '/ (list 'sinh a) (list 'cosh a)))
+             ((coth) (list '/ (list 'cosh a) (list 'sinh a)))
+             ((sech) (list '/ 1 (list 'cosh a)))
+             ((csch) (list '/ 1 (list 'sinh a)))
+             ((tan) (list '/ (list 'sin a) (list 'cos a)))
+             ((cot) (list '/ (list 'cos a) (list 'sin a)))
+             ((sec) (list '/ 1 (list 'cos a)))
+             (else (list '/ 1 (list 'sin a))))))
+        (else (cons (car u) (map rubi-ratio-heads (cdr u))))))
+(define (rubi-expand-args-check f e x)
+  (let ((f2 (rubi-ratio-heads (rubi-expand-call-args f))) (e2 (rubi-ratio-heads (rubi-expand-call-args e))))
+    (and (or (not (equal? f2 f)) (not (equal? e2 e)))
+         (let ((how (try (integrate::int-check-rubi-formal f2 e2 x) (lambda (err) 'err))))
+           (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric))))))
 
 ; Ответ, в котором где-либо есть метка отказа (unknown вложенного Int, unintegrable), — не ответ.
 ; int-check такого не отвергал: символ-метка для int-diff — константа, и слагаемое `+ unknown` или
@@ -2239,9 +2281,20 @@
 ; без этой свёртки единая форма давала ответы Ei(x·log E), erfi(x·√log E): simplify log E не сворачивает.
 ; Сворачиваем в ГОТОВОМ ответе (а не при вычислении правой части): правка rubi-num-log меняла форму
 ; промежуточных подзадач и роняла e^(asinh x) в бюджет поиска.
+; CONVEYOR.6.7.1: там же — Gamma[n, z] при целом n > 0 вычисляется автоматически: (n-1)! E^-z Sum_{k<n} z^k/k!
+; (9.3 #51 для E^(n sinh(w))·sinh(2w) даёт Gamma[2, z], у Рича — элементарный ответ; int-check не знает (gamma a z)).
+(define (rubi-gamma-int-expand n z)
+  (let loop ((k 0) (fk 1) (terms '()))
+    (if (>= k n)
+        (list '* (let fact ((i 1) (f 1)) (if (> i (- n 1)) f (fact (+ i 1) (* f i))))
+              (list '^ 'E (list '* -1 z))
+              (cons '+ (reverse terms)))
+        (loop (+ k 1) (* fk (+ k 1)) (cons (list '/ (list '^ z k) fk) terms)))))
 (define (rubi-fold-log-e u)
   (cond ((not (pair? u)) u)
         ((and (equal? (car u) 'log) (= (length u) 2) (equal? (cadr u) 'E)) 1)
+        ((and (equal? (car u) 'gamma) (= (length u) 3) (integer? (cadr u)) (> (cadr u) 0) (< (cadr u) 12))
+         (rubi-gamma-int-expand (cadr u) (rubi-fold-log-e (caddr u))))
         (else (map rubi-fold-log-e u))))
 
 (define (rubi-restore-e r)
@@ -2447,7 +2500,7 @@
                                (if (rubi-has-ell? r1) (rubi-ell-convert r1) r1)))
                         ; RUBI.HYP: гиперболические входы Rubi сводит к тригонометрии мнимого аргумента
                         ; (IUF.m:6210-6218); обратно — как Simplify исходника Rubi на ответе.
-                        (r2 (simplify (rubi-hyp-from-imag (rubi-sqrt-atom-to-pow (rubi-rename raw back))))))
+                        (r2 (rubi-tidy-args (simplify (rubi-hyp-from-imag (rubi-sqrt-atom-to-pow (rubi-rename raw back)))))))
                    ; RUBI.SPEED: ответ уже проверен int-check в rubi-loop* — против того же ee = simplify(e)
                    ; (переменную не переименовывали), — и при восстановлении E/эллиптики и simplify не изменился.
                    ; Вторая проверка того же сравнения время только тратит (на ok-sample — целая проверка на задачу).
