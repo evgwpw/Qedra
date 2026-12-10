@@ -323,3 +323,36 @@
   (assert-true (rubi::rubi-try-pure-tan-subst (quote (atan (+ a (* b (sin x))))) (quote x)))
   (assert-true (rubi::rubi-try-pure-tan-subst (quote (atan (+ a (* x (tan x))))) (quote x)))
   (assert-true (rubi::rubi-try-pure-tan-subst (quote (tan x)) (quote x))))
+
+
+(deftest "rubi-ch4/13: CONVEYOR.4.7.6 — TrigToExp(cos), EasyDQ x^m, E^v·tan^n по простейшим дробям"
+  ; Cos z = (E^(iz) + E^(-iz))/2: коэффициент 1/2, а не -i/2
+  (assert-true (equal? (simplify (rubi::rubi-trig-to-exp '(cos x)))
+                       (simplify '(* 1/2 (+ (^ E (* %i x)) (^ E (* (* -1 %i) x)))))))
+  ; Sin z = (E^(iz) - E^(-iz))/(2i)
+  (assert-true (equal? (simplify (rubi::rubi-trig-to-exp '(sin x)))
+                       (simplify '(/ (+ (^ E (* %i x)) (* -1 (^ E (* (* -1 %i) x)))) (* 2 %i)))))
+  ; IUF.m:7466: множитель x^m снимается — a x cos(a x) − sin(a x) легко дифференцируется
+  (assert-true (rubi::rubi-easy-dq (quote (+ (* a x (cos (* a x))) (* -1 (sin (* a x))))) 'x))
+  (assert-true (not (rubi::rubi-falseq (rubi::rubi-derivative-divides
+                                        (quote (+ (* a x (cos (* a x))) (* -1 (sin (* a x)))))
+                                        (quote (* x (sin (* a x)))) 'x))))
+  ; IUF.m:3474: u (1 - z)^2/(1 + z)^2, z = E^w — сумма с 1/(1+z) и 1/(1+z)^2, а не многочлен в знаменателе
+  (let ((w (rubi::rubi-expand-integrand
+            (quote (* (^ E (* c x)) (^ (+ 1 (* -1 (^ E (* 2 x)))) 2) (^ (+ 1 (^ E (* 2 x))) -2))) 'x)))
+    (assert-true (rubi::rubi-sumq w)))
+  ; цепочка: ∫E^(x²) cos(b x), ∫E^(c x) tan(d + e x)² — по правилам 4.7.7 #45, #11
+  (let ((old rubi::rubi-time-limit))
+    (unwind-protect
+     (begin
+       (set! rubi::rubi-time-limit 120.0)
+       (rubi-integrate 1 'x)
+       (for-each
+        (lambda (s)
+          (let* ((e (math-read s))
+                 (r (rubi-integrate e 'x)))
+            (assert-true (not (equal? r 'unknown)))
+            (assert-true (not (contains-sym? r 'integrate)))
+            (assert-true (rubi::rubi-int-check r e 'x))))
+        '("exp(x^2)*cos(b*x)" "exp(c*x)*tan(d + e1*x)^2" "x*sin(a*x)/(a*x*cos(a*x) - sin(a*x))^2")))
+     (set! rubi::rubi-time-limit old))))
