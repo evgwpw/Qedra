@@ -343,6 +343,10 @@
 (load (string-append lib-dir "integrate/floor.lisp"))
 ; Шаг ZETA.HURWITZ: ∫ Σ c·x^m·ζ(σ, a+bx) — интегрирование по частям по сумме целиком (до api: ступень int-hz-fallback)
 (load (string-append lib-dir "integrate/hurwitz.lisp"))
+; Шаг INT.UNINT.3 (ступень S): подстановка t = обратная функция линейного аргумента, затем Риш по t (до api: int-invsub-fallback)
+(load (string-append lib-dir "integrate/invsub.lisp"))
+; Шаг INT.UNINT.3 (ступень P): частичный ответ по частям с остатком строго проще, отделение берущейся части суммы (int-partial-fallback)
+(load (string-append lib-dir "integrate/partial.lisp"))
 (load (string-append lib-dir "integrate/api.lisp"))
 
 ; RUBI.ATAN2: двухаргументный atan (ArcTan[a,b]) — нужен правым частям правил 4.1.5–4.1.7
