@@ -446,7 +446,21 @@
       (if (rubi-trig-head-lost? u v) u v)
       u))
 
-(define (rubi-dist u v &rest more) (expand (list '* u v)))
+; Dist[u,v,x] (IUF-4.16.1.0.m:4225-4255, ветки $ShowSteps опущены; вложенные Int у нас уже вычислены, поэтому
+; IntegralFreeQ[v] всегда истинно и ветка Defer[Dist] недостижима): u = 1 -> v; u = 0 -> 0; u с отрицательным
+; числовым множителем -> -Dist[-u,v,x]; сумма v — по слагаемым; иначе Simp[u*v,x]. Двухаргументная форма
+; Dist[u,v] (3.1.3 #2 — одно место в правилах) в 4.16.1.0 не определена; для неё остаётся раскрытие u*v.
+(define (rubi-dist u v &rest more)
+  (if (null? more)
+      (expand (list '* u v))
+      (let ((x (car more)))
+        (cond ((equal? u 1) v)
+              ((equal? u 0) 0)
+              ((and (< (rubi-numeric-factor u) 0)
+                    (> (rubi-numeric-factor (simplify (list '* -1 u))) 0))
+               (simplify (list '* -1 (rubi-dist (simplify (list '* -1 u)) v x))))
+              ((rubi-sumq v) (cons '+ (map (lambda (t) (rubi-dist u t x)) (cdr v))))
+              (else (rubi-simp (list '* u v) x))))))
 
 ; --- Rt[u,n]: «самый простой» корень n-й степени (Rubi/IntegrationUtilityFunctions.m, клауза Rt,
 ; строка 7514: Rt[u,n] = RtAux[TogetherSimplify[u],n]). Из RtAux взято существенное: корень степени
@@ -1554,11 +1568,18 @@
                  ((< (rubi-leaf-count su) (rubi-leaf-count sv)) #t)
                  ((< (rubi-leaf-count sv) (rubi-leaf-count su)) #f)
                  (else (not (or (equal? v u) (string<? (to-string v) (to-string u))))))))))
-; Distrib[u,v]: u умножить на каждое слагаемое суммы v
+; Distrib[u,v] (IUF-4.16.1.0.m:4197-4200): u умножить на каждое слагаемое суммы v
 (define (rubi-distrib u v)
   (if (rubi-sumq v)
       (cons '+ (map (lambda (t) (list '* u t)) (cdr v)))
       (list '* u v)))
+; DistributeDegree[u,m] (IUF-4.16.1.0.m:4263-4270): множители u, каждый в степени m (атом -> u^m, u1^k -> u1^(k m),
+; произведение — по множителям, иначе u^m). В действующих правилах — только в закомментированном 1.3.1 #10.
+(define (rubi-distribute-degree u m)
+  (cond ((not (pair? u)) (list '^ u m))
+        ((rubi-powerq u) (list '^ (cadr u) (simplify (list '* (caddr u) m))))
+        ((rubi-productq u) (cons '* (map (lambda (f) (rubi-distribute-degree f m)) (cdr u))))
+        (else (list '^ u m))))
 ; MinimumMonomialExponent[u,x]: наименьшая степень x среди одночленов многочлена u
 ; IUF.m:1398-1402: u - сумма одночленов; берём минимальный показатель x.
 ; CoefficientList здесь не годится: показатели могут быть символьными (x^n).
@@ -1574,11 +1595,16 @@
                 (if (and p (rubi-posq (simplify (list '- n (car p)))))
                     (loop (cdr rest) (car p))
                     (loop (cdr rest) n))))))))
-; QuadraticProductQ[u,x]: произведение квадратных трёхчленов (и свободных множителей)
+; QuadraticProductQ[u,x] (IUF-4.16.1.0.m:1445-1448): NonfreeFactors[u,x] — произведение (не один множитель!), и каждый
+; его множитель — Pm^m, Pm — многочлен степени <= 2, m целое (m по умолчанию 1).
 (define (rubi-quadratic-product-q u x)
-  (if (rubi-productq u)
-      (every? (lambda (f) (or (not (contains-sym? f x)) (rubi-quadratic-q f x))) (cdr u))
-      (rubi-quadratic-q u x)))
+  (let ((nf (rubi-nonfree-factors u x)))
+    (and (rubi-productq nf)
+         (every? (lambda (f)
+                   (let ((pm (if (rubi-powerq f) (cadr f) f))
+                         (m (if (rubi-powerq f) (caddr f) 1)))
+                     (and (integer? m) (rubi-poly-q pm x) (<= (rubi-expon pm x) 2))))
+                 (cdr nf)))))
 ; Root[poly, k] (корень многочлена по номеру) не поддержан: отказ правила без исключения
 (define (rubi-root &rest args) 'rubi-no-rule)
 ; SumSimplerQ[u,v] (IntegrationUtilityFunctions.m, SumSimplerQ/SumSimplerAuxQ, RUBI.S12): прибавление v к u
@@ -1760,9 +1786,19 @@
 (define (rubi-divides y u x)
   (let ((v (try (simplify (list '/ u y)) (lambda (err) #f))))
     (if (and v (rubi-freeq v x)) v #f)))
+; PerfectSquareQ[u] (IUF-4.16.1.0.m:662-671): рациональное u > 0 с рациональным корнем; степень — чётный показатель;
+; произведение — каждый множитель; сумма — после Simplify не сумма и PerfectSquareQ; иначе ложь.
 (define (rubi-perfect-square-q u)
-  (and (integer? u) (>= u 0)
-       (try (integer? (sqrt u)) (lambda (err) #f))))
+  (cond ((rubi-rationalq1 u)
+         (let ((r (rubi-num-canon u)))
+           (and (> r 0)
+                (try (and (integer? (sqrt (numer r))) (integer? (sqrt (denom r)))) (lambda (err) #f)))))
+        ((rubi-powerq u) (and (integer? (caddr u)) (even? (caddr u))))
+        ((rubi-productq u) (every? rubi-perfect-square-q (cdr u)))
+        ((rubi-sumq u)
+         (let ((s (simplify u)))
+           (and (not (rubi-sumq s)) (rubi-perfect-square-q s))))
+        (else #f)))
 (define (rubi-odd-q u) (and (integer? u) (not (even? u))))
 
 ; RUBI.UTIL.2: HalfIntegerQ[u__] (IUF.m:79-80) — КАЖДЫЙ аргумент полуцелое (Rational со знаменателем 2).
@@ -1897,10 +1933,29 @@
 ; a+b*x (IUF.m:1373-1376 и 1419-1423; определения PowerOfLinear* в зеркале IUF.m отсутствуют — выведены
 ; из использования: 2.1 #17/18, 2.3 #8/9/10, 2.3 #38). Раньше обе были «MatchQ», и F^u или 2*(1+x)^u
 ; попадали в PowerOfLinear*.
-(define (rubi-power-of-linear-q u x)
-  (and (pair? u) (equal? (car u) '^) (rubi-linearq (cadr u) x)))
+; RUBI.LOST.UTILS: определения есть в версии 4.16.1.0 источника (в IUF.m master их нет), перенесены по ней.
+; FactorSquareFree = sqfree.
+; PowerOfLinearQ[u_^m_., x] (IUF-4.16.1.0.m:1459-1460): m свободно от x, u — многочлен; целое m — бесквадратная
+; форма u есть w^n (n свободно от x, w линейно; одиночный множитель, не произведение), иначе LinearQ[u,x].
+(define (rubi-power-of-linear-q a x)
+  (let ((u (if (rubi-powerq a) (cadr a) a))
+        (m (if (rubi-powerq a) (caddr a) 1)))
+    (and (rubi-freeq m x)
+         (rubi-polynomialq u x)
+         (if (integer? m)
+             (let* ((f (sqfree u))
+                    (w (if (rubi-powerq f) (cadr f) f))
+                    (n (if (rubi-powerq f) (caddr f) 1)))
+               (and (rubi-freeq n x) (rubi-linearq w x)))
+             (rubi-linearq u x)))))
+; PowerOfLinearMatchQ[u,x] (IUF-4.16.1.0.m:1552-1555): список — каждый элемент; иначе u соответствует (a_.+b_.*x)^m_.
+; со свободными a, b, m (u — не степень: m = 1, u = a+b x).
 (define (rubi-power-of-linear-match-q u x)
-  (and (pair? u) (equal? (car u) '^) (rubi-linear-match-q (cadr u) x)))
+  (if (rubi-list-arg? u x)
+      (every? (lambda (e) (rubi-power-of-linear-match-q e x)) u)
+      (if (rubi-powerq u)
+          (and (rubi-freeq (caddr u) x) (rubi-linear-match-q (cadr u) x))
+          (rubi-linear-match-q u x))))
 (define (rubi-expand-expression u x) (simplify (expand u)))
 
 ; --- Expand[u, x] — двухаргументный (источник: Expand[expr, patt]) --------------------------------
@@ -2025,7 +2080,13 @@
     (cond ((null? terms) v)
           ((null? (cdr terms)) (car terms))
           (else (cons '+ terms)))))
-(define (rubi-normalize-power-of-linear u x) u)
+; NormalizePowerOfLinear[u,x] (IUF-4.16.1.0.m:2324-2328): v = FactorSquareFree[u]; v = w^n с линейным w и n, свободным
+; от x -> ExpandToSum[w,x]^n, иначе ExpandToSum[v,x].
+(define (rubi-normalize-power-of-linear u x)
+  (let ((v (sqfree u)))
+    (if (and (rubi-powerq v) (rubi-linearq (cadr v) x) (rubi-freeq (caddr v) x))
+        (list '^ (rubi-expand-to-sum (cadr v) x) (caddr v))
+        (rubi-expand-to-sum v x))))
 ; IUF.m:1988-1992: NormalizeIntegrand = NLTS[NormalizeIntegrandAux[u,x]];
 ; если форма не изменилась, возвращаем исходное u.
 (define (rubi-normalize-integrand u x)
