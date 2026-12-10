@@ -243,12 +243,14 @@
   ; сопоставления): головы sqrt/exp/I, `/`→^-1, свёртка чисел, склейка оснований, целая степень произведения
   (rubi-nf pat))
 
-(define (rubi-add-rule id pat0 cond rhs)
+(define (rubi-add-rule id pat0 cond rhs &rest cls)
   (set! *rubi-rules*
         (let ((pat (rubi-pat-normalize pat0)))
           (cons (list *rubi-ord* id pat cond rhs #f (rubi-pat-heads pat '())
                       (rubi-pat-min-factors pat) (rubi-pat-exponents pat '())
-                      #f (not (null? cond)))
+                      #f (not (null? cond))
+                      ; R175.K4.INERT: класс образца по регистру голов источника (active/inert/neutral)
+                      (if (null? cls) 'neutral (car cls)))
                 *rubi-rules*)))
   (set! *rubi-ord* (+ *rubi-ord* 1)))
 
@@ -266,7 +268,7 @@
 ; условие (#t/#f). Условия и правые части занимают ≈ 70 % текста, но нужны только правилам, чей образец подошёл,
 ; поэтому файл с телами читается при первом обращении к любому его правилу (rubi-fixed, rubi-cond-fn).
 ; Запись правила: (порядок id образец условие правая-часть подготовленный головы мин-множителей показатели
-; файл условие?); у правил из rubi-add-rule (тесты) условие и правая часть лежат в записи, файл = #f.
+; файл условие? класс); у правил из rubi-add-rule (тесты) условие и правая часть лежат в записи, файл = #f.
 ; Порядок и учёт *rubi-ord* те же, что у rubi-add-rule.
 ; RUBI.CH8: головы спецфункций. Образцы правил 2.x/8.x записаны именами исходника Rubi (ProductLog, Erfc, FresnelS,
 ; SinIntegral, ExpIntegralEi, ...), а вход и ответы — головами диалекта (lambert_w, erfc, Si, Ei, ...), поэтому
@@ -307,7 +309,9 @@
                         (list ord (car e) p0 #f #f #f
                               (let ((hs (nth e 3)))
                                 (if (pair? hs) (rubi-rename-head-names hs *rubi-head-alias-pat*) hs))
-                              (nth e 4) (nth e 5) file (caddr e)))
+                              (nth e 4) (nth e 5) file (caddr e)
+                              ; R175.K4.INERT: класс образца (active/inert/neutral), предвычислен генератором
+                              (if (> (length e) 6) (nth e 6) 'neutral)))
                       rules)
                 (+ ord 1))))))
 
@@ -328,7 +332,9 @@
                              (rubi-rename-heads (nth e 1) *rubi-head-alias-pat*)
                              (let ((hs (nth e 2)))
                                (if (pair? hs) (rubi-rename-head-names hs *rubi-head-alias-pat*) hs))
-                             (nth e 3) (nth e 4)))
+                             (nth e 3) (nth e 4)
+                             ; R175.K4.INERT: класс образца есть и в отличиях единой формы
+                             (if (> (length e) 5) (nth e 5) 'neutral)))
                      entries)
                 *rubi-nf-overrides*)))
 (define (rubi-apply-nf-overrides)
@@ -341,7 +347,8 @@
                      (let ((o (hash-ref h (nth r 1) #f)))
                        (if o
                            (list (nth r 0) (nth r 1) (nth o 1) (nth r 3) (nth r 4) (nth r 5)
-                                 (nth o 2) (nth o 3) (nth o 4) (nth r 9) (nth r 10))
+                                 (nth o 2) (nth o 3) (nth o 4) (nth r 9) (nth r 10)
+                                 (if (> (length o) 5) (nth o 5) (nth r 11)))
                            r)))
                    *rubi-rules*))
         (set! *rubi-nf-overrides* '()))))
@@ -954,24 +961,31 @@
 
 ; RUBI.ORDER.CATCHALL: у источника определения Int упорядочены по специфичности образца, а образцы Int[u_, x_Symbol]
 ; (голая переменная: шлюз 4.1.0.1 #1 — IUF/4.1.0.1 (a sin)^m (b trg)^n.m:4, 4.7.5 #58 и др.) — самые общие, то
-; есть последние; при равной специфичности — порядок загрузки. Здесь: правила с образцом-переменной уходят в конец
-; списка кандидатов, остальные идут как были (стабильное разбиение; порядок внутри групп — по номеру загрузки).
+; есть последние; при равной специфичности — порядок загрузки.
+; R175.K4.INERT: регистр голов источника (активные Sin/Cos/…, инертные sin/cos/…) в порте потерян, поэтому инертные
+; главы (4.7.3, 4.7.5, …) ловили активный вход раньше шлюза 4.1.0.1 #1. Класс правила (active/inert/neutral) приходит
+; из генератора; в активной фазе инертные правила идут после шлюза, в фазе DeactivateTrig (*rubi-gw-inert*) — активные.
 (define (rubi-catchall-rule? r) (symbol? (nth r 2)))
+(define (rubi-rule-class r) (if (> (length r) 11) (nth r 11) 'neutral))
 (define (rubi-catchall-last l)
   (if (any? rubi-catchall-rule? l)
       (append (filter (lambda (r) (not (rubi-catchall-rule? r))) l)
               (filter rubi-catchall-rule? l))
       l))
-
+; R175.K4.INERT: головы активных и инертных глав источника не пересекаются (Sin ≠ sin), поэтому в активной фазе
+; инертные правила не участвуют, а в фазе DeactivateTrig — активные; внутри фазы — обычный CATCHALL (общие u_ последними).
+(define (rubi-order-cands l)
+  (rubi-catchall-last l))
+(define (rubi-phase-key) (if *rubi-gw-inert* (quote inert) (quote active)))
 (define (rubi-merged-cands heads)
-  (let* ((k (rubi-sig-head-key heads))
+  (let* ((k (list (rubi-phase-key) (rubi-sig-head-key heads)))
          (hit (hash-ref *rubi-merged-cache* k #f)))
     (if hit
         (car hit)
         (let* ((hs (rubi-unique heads '()))
                (ls (cons (rubi-bucket 'none) (map rubi-bucket hs)))
                (ls (filter (lambda (l) (not (null? l))) ls))
-               (v (rubi-catchall-last (reverse (rubi-merge-lists ls)))))
+               (v (rubi-order-cands (reverse (rubi-merge-lists ls)))))
           (hash-set! *rubi-merged-cache* k (list v))
           v))))
 
@@ -1151,7 +1165,7 @@
   (if (or *rubi-root-check* *rubi-index-check* (not (pair? ne)))
       (rubi-filter-cands ne (rubi-head-set heads) (rubi-merged-cands heads) xc exps ifeats)
       (let* ((fl (list *rubi-index* *rubi-shape-index* *rubi-root-filter*))
-             (hk (rubi-sig-head-key heads))
+             (hk (list (rubi-phase-key) (rubi-sig-head-key heads)))
              (rk (cons (car ne) (length (cdr ne))))
              (ek (rubi-sig-exps-key exps))
              (l1 (rubi-sel-memo (list 1 hk fl)
@@ -1833,6 +1847,9 @@
 ; порядке — ветка шлюза в rubi-loop* по rubi-gateway-rule?; выключателя *rubi-gateway* нет.
 (define *rubi-gateway-id* "Rubi 4.1.0.1 #1")
 (define (rubi-gateway-rule? r) (equal? (nth r 1) *rubi-gateway-id*))
+; R175.K4.INERT: в источнике инертные главы не совпадают с активным входом, поэтому шлюз DeactivateTrig
+; стоит перед ними; если DeactivateTrig выражение не меняет, шлюз бесполезен и остаётся общим (последним).
+; Проверка «меняет ли» — по той же функции, что и в источнике (IUF.m:6194-6195).
 (define *rubi-gw-seen* (make-hash))      ; выражение -> #t: шлюз на нём уже срабатывал (защита от осцилляции)
 (define *rubi-gw-inert* #f)              ; результат DeactivateTrig, который сейчас решается (состояние, не переключатель)
 ; Ответ — «готовая первообразная»: без меток отказа и без невычисленного Int.
@@ -1851,6 +1868,24 @@
 ; DeactivateTrig, как в источнике (IUF.m:6189-6195); прежний перевод sec/csc/cot в степени партнёра и cos → sin(u+pi/2)
 ; с обратным переводом голов (CH48) удалён (C): источник такого перевода не делает. Один раз на выражение —
 ; иначе цикл «cos -> sin(x+pi/2) -> cos».
+; R175.K4.INERT: в источнике инертные главы не совпадают с активным входом, поэтому шлюз DeactivateTrig
+; стоит перед ними; если DeactivateTrig выражение не меняет, шлюз бесполезен и остаётся общим (последним).
+(define (rubi-promote-gateway cands ne x)
+  (if (or *rubi-gw-inert* (not (rubi-trig-head-local? ne)))
+      cands
+      (if (equal? (rubi-deactivate-trig ne x) ne)
+          cands
+          (let ((gws (filter rubi-gateway-rule? cands)))
+            (if (null? gws)
+                cands
+                (let* ((gw (car gws))
+                       (rest (filter (lambda (r) (not (equal? (nth r 0) (nth gw 0)))) cands))
+                       (bare? rubi-catchall-rule?)
+                       (inert? (lambda (r) (equal? (rubi-rule-class r) 'inert)))
+                       (left (filter (lambda (r) (not (or (bare? r) (inert? r)))) rest))
+                       (iners (filter (lambda (r) (and (not (bare? r)) (inert? r))) rest))
+                       (bares (filter bare? rest)))
+                  (append left (list gw) iners bares)))))))
 (define (rubi-gateway ne x)
   (if (hash-ref *rubi-gw-seen* ne #f)
       (rubi-fail 'gateway-seen)
@@ -1897,7 +1932,7 @@
                (hash-set! *rubi-trace-nc* ne (length cs))))
     ; в loop* параметр heads — таблица неудач для этого выражения (id -> #t): хешируется только строка id
     (if (and *rubi-prof* cached) (set! *rubi-p-candhit* (+ *rubi-p-candhit* 1)))
-    (rubi-loop* cs ne orig x
+    (rubi-loop* (rubi-promote-gateway cs ne x) ne orig x
                 (or (hash-ref *rubi-failed* ne #f)
                     (let ((h (make-hash))) (hash-set! *rubi-failed* ne h) h))
                 xc exps)))
