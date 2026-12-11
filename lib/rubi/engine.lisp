@@ -1424,8 +1424,16 @@
         (cons (list 'exp (list 'quote rubi-num-exp))
               (cons (list 'log (list 'quote rubi-num-log)) (map rubi-bind-pair binds)))))
 ;; RUBI.CH3: условия, записанные simplify при вычислении правой части кандидата (2F1 при z = 1 и т. п.), не условия ответа
+;; C671F: автовычисление источника не раскрывает степень Tan/Cot, арифметика ядра порта раскрывает
+;; (`Tan[u]^2` -> `cos^-2·sin^2`), из-за чего подзадача 4.3.10 #5 `x·Tan[u]^2` не матчится и `∫x²·coth³` упирается.
+;; На время вычисления правой части Tan/Cot непрозрачны (inert.lisp), маска снимается в rubi-int/rubi-int-hide.
 (define (rubi-eval-quiet binds rhs)
-  (car (capture-conditions (lambda () (eval (list (quote let) (rubi-eval-binds binds) rhs))))))
+  (car (capture-conditions
+        (lambda ()
+          (rubi-ih-off
+           (eval (list (quote let)
+                       (rubi-eval-binds (map (lambda (b) (list (car b) (rubi-ih-tan-cot-pow-on (cadr b)))) binds))
+                       (rubi-ih-tan-cot-pow-on rhs))))))))
 (define (rubi-eval rhs binds)
   (if (not *rubi-prof*)
       (rubi-eval-quiet binds rhs)
@@ -1560,7 +1568,11 @@
             'unknown
             (let ((rest (rubi-int-list (cdr l) x)))
               (if (equal? rest 'unknown) 'unknown (cons r rest)))))))
+; C671F: маска Tan/Cot из вычисления правой части (rubi-eval-quiet) снимается здесь — одной точкой на входе
+; подзадачи; rubi-int-hide (utils.lisp:660) идёт через rubi-int, поэтому покрыта тоже.
 (define (rubi-int ne orig x)
+  (if (and (pair? ne) (rubi-ih-present? ne))
+      (rubi-int (rubi-ih-off ne) (rubi-ih-off orig) x)
   (if (or (null? ne) (rubi-expression-list? ne))
       (rubi-int-list ne x)
   (if *rubi-prof*
@@ -1572,7 +1584,7 @@
           r))
       (let ((r (rubi-int-body ne orig x)))
         (rubi-int-note r ne)
-        r))))
+        r)))))
 
 ; RUBI.S15: переменная образца ?b в (* ?b x) и у исходника Rubi (Flat) берёт ВСЕ x-свободные множители, а ac-match -
 ; ровно один (match.lisp: ?x - один аргумент). Поэтому в слагаемых суммы x-свободные множители группируются во
