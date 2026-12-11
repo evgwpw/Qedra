@@ -136,3 +136,25 @@
   (assert-equal '(* 2 (cosh x)) (rubi::rubi-hyp-from-imag '(* 2 (cos (* %i x)))))
   ; смешанный аргумент (не чисто мнимый) не переписывается: sin(1 + I x) не гиперболическая функция
   (assert-equal '(sin (+ 1 (* %i x))) (rubi::rubi-hyp-from-imag '(sin (+ 1 (* %i x))))))
+
+; --- 5) RUBI.2.3.102: Together источника считает E^(-v) знаменателем (6.7.1/943, 944, 951, 957) ---
+
+(deftest "rubi-hyp/5: rubi-exp-clear-den — -2 + E^(-2v) + E^(2v) в знаменателе = E^(2v) (E^(2v) - 1)^-2"
+  (let* ((s '(+ -2 (^ E (* -2 (+ a (* b x)))) (^ E (* 2 (+ a (* b x))))))
+         (r (simplify (rubi::rubi-exp-clear-den (list '^ s -1) 'x))))
+    (assert-equal '(* (^ E (* 2 (+ a (* b x)))) (^ (+ -1 (^ E (* 2 (+ a (* b x))))) -2)) r)
+    (assert-true (equal? (rubi::rubi-ecd-ratio '(* -2 (+ a (* b x))) '(* 2 (+ a (* b x)))) -1))))
+
+(deftest "rubi-hyp/5: rubi-exp-clear-den — подделки: без отрицательных показателей и не сумма — как есть"
+  (let ((s '(^ (+ 1 (^ E (* 2 (+ a (* b x))))) -1)))
+    (assert-equal s (rubi::rubi-exp-clear-den s 'x)))
+  (assert-equal '(^ (+ -2 (^ E (* -2 x)) (^ E (* 2 x))) 2)
+                (rubi::rubi-exp-clear-den '(^ (+ -2 (^ E (* -2 x)) (^ E (* 2 x))) 2) 'x)))
+
+(deftest "rubi-hyp/5: exp(c+d x)*cosh*csch^2 берётся (2F1 от E^(2u)), производная верна"
+  (rhyp-fresh)
+  (let* ((e (math-eval "exp(c+d*x)*cosh(a+b*x)*csch(a+b*x)^2"))
+         (r (rubi-integrate e 'x)))
+    (assert-true (not (contains-sym? r 'integrate)))
+    (assert-true (contains-sym? r 'hypergeometric-2f1))
+    (assert-true (rubi::rubi-int-check r e 'x))))
