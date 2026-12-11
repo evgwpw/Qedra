@@ -1679,13 +1679,28 @@
   (let* ((u (cdr key)) (hyp (equal? (car key) 'hyp))
          (sn (if hyp 'sinh 'sin)) (cn (if hyp 'cosh 'cos)) (sec (if hyp 'sech 'sec)) (csc (if hyp 'csch 'csc))
          (tn (if hyp 'tanh 'tan)) (ct (if hyp 'coth 'cot)))
-    (cond ((and (> s 0) (< c 0))
+    (cond ; CONVEYOR.6.7.1.D: автовычисление языка правил источника сводит взаимно обратные функции одного
+          ; аргумента и тогда, когда второй головы семейства нет: Cosh^a*Sech^b -> Cosh^(a-b) / Sech^(b-a),
+          ; Sinh^a*Csch^b -> Sinh^(a-b) / Csch^(b-a) (в т.ч. Cosh*Sech -> 1, Cos*Sec -> 1). Раньше ветви
+          ; требовали s и c РАЗНЫХ знаков (свёртка в Tan/Cot), поэтому форма после 6.7.6 #31 не узнавалась.
+          ((= s 0)
+           (cond ((= c 0) '(1))
+                 ((> c 0) (rubi-sc-power cn u c))
+                 (else (rubi-sc-power sec u (- 0 c)))))
+          ((= c 0)
+           (if (> s 0) (rubi-sc-power sn u s) (rubi-sc-power csc u (- 0 s))))
+          ((and (> s 0) (< c 0))
            (let ((k (min s (- 0 c))))
              (append (rubi-sc-power tn u k) (rubi-sc-power sn u (- s k)) (rubi-sc-power sec u (- 0 (+ c k))))))
           ((and (< s 0) (> c 0))
            (let ((k (min c (- 0 s))))
              (append (rubi-sc-power ct u k) (rubi-sc-power cn u (- c k)) (rubi-sc-power csc u (- 0 (+ s k))))))
-          (else #f))))
+          ; C671D: Tanh/Coth — пара Sinh/Cosh с показателями (1,-1)/(-1,1), поэтому произведение с Cosh^a
+          ; (Cosh^a*Tanh -> Cosh^(a-1)*Sinh) система источника тоже держит свёрнутым: возвращаем чистую
+          ; пару Sinh^s*Cosh^c (s,c одного знака — множители не взаимно обратны, значение то же).
+          (else
+           (append (rubi-sc-power (if (> s 0) sn csc) u (if (> s 0) s (- 0 s)))
+                   (rubi-sc-power (if (> c 0) cn sec) u (if (> c 0) c (- 0 c))))))))
 (define (rubi-tan-merge fs)
   (let* ((info (map rubi-trig-sc-exps fs))
          (keys (rubi-unique (map car (filter (lambda (i) i) info)) '()))
