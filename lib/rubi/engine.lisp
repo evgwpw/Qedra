@@ -1753,6 +1753,7 @@
        (or (and (equal? (car e) '^) (equal? (length e) 3) (equal? (cadr e) 0)
                 (number? (caddr e)) (< (caddr e) 0))
            (any? rubi-zero-pole? (cdr e)))))
+(define *rubi-inert-tab* '())   ; состояние rubi-sum-int-cancel: ((выражение . слагаемое) ...), не переключатель поведения
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
@@ -1771,6 +1772,9 @@
       ((> *rubi-tries* *rubi-tries-limit*) (rubi-fail 'tries))
       ((rubi-steps-over?) (rubi-fail 'budget))
       ((> *rubi-depth* rubi-max-depth) (rubi-fail 'depth))
+      ; CONVEYOR.FAST.MIX2: инертный Int слагаемого суммы (см. rubi-sum-int-cancel)
+      ((and (pair? *rubi-inert-tab*) (rubi-inert-lookup ne x))
+       (list 'integrate (rubi-inert-lookup ne x) x))
       (#t
        (let ((memo (hash-ref *rubi-memo* ne #f)))
          (if memo
@@ -1819,16 +1823,80 @@
                 (and d (not (contains-sym? d x)) (not (equal? d 0))
                      (list '* (list '/ sign d) (list res u))))))))
 
-(define (rubi-sum-int terms x)
+(define (rubi-sum-int-plain terms x)
   (if (null? terms)
       0
       (let ((r (rubi-int (car terms) (car terms) x)))
         (if (equal? r 'unknown)
             'unknown
-            (let ((rest (rubi-sum-int (cdr terms) x)))
+            (let ((rest (rubi-sum-int-plain (cdr terms) x)))
               (cond ((equal? rest 'unknown) 'unknown)
                     ((equal? rest 0) r)
                     (else (list '+ r rest))))))))
+
+; CONVEYOR.FAST.MIX2: у источника невзятый Int остаётся в ответе как Int[u, x], а Plus сводит одинаковые Int[u, x] с
+; противоположными знаками: ∫(x√sin + x/sin^(3/2)) = ∫x√sin + (формула 4.1.10 #20 для x/sin^(3/2): R − ∫x√sin) = R
+; (4.1.10/66-69, 90-93, 4.2.10/80-96). Порт отказывал при первом же `unknown` вложенного Int. Здесь, когда сумма не взялась
+; почленно, слагаемые-отказы ищутся парой: слагаемое t_i интегрируется при условии «Int[t_j] (j ≠ i, ещё не разрешённые
+; слагаемые-отказы) — инертный Int» (вложенный вызов на таком выражении возвращает (integrate t_j x); его производная — t_j,
+; поэтому проверка кандидатов их принимает), а ни одним правилом не взятое слагаемое входит в сумму своим Int. Итог
+; — simplify суммы; если инертные Int не сократились, это прежний отказ.
+; ключ инертного Int слагаемого: x-зависимые множители (постоянный множитель IntTerm выносит, IUF.m:7712) в виде вложенного Int
+(define (rubi-inert-key u x)
+  (simplify (rubi-group-free (rubi-norm-input (rubi-nonfree-factors u x) x) x)))
+; запись таблицы: (ключ ключ-после-DeactivateTrig слагаемое). Шлюз 4.1.0.1 #1 переводит cos x в sin(x + π/2) и в слагаемом-отказе, и во
+; вложенном Int правила — в источнике оба Int стоят в деактивированной записи, поэтому совпадать надо и по ней
+(define (rubi-inert-entry u x)
+  (let ((k (rubi-inert-key u x)))
+    (list k (try (simplify (rubi-deactivate-trig k x)) (lambda (err) k)) u)))
+(define (rubi-inert-lookup ne x)
+  (let ((s (simplify ne)))
+    (let loop ((tab *rubi-inert-tab*))
+      (cond ((null? tab) #f)
+            ((or (equal? s (car (car tab))) (equal? s (cadr (car tab)))) (car (car tab)))
+            (else (loop (cdr tab)))))))
+(define (rubi-sum-int-cancel terms x)
+  (let* ((saved-memo *rubi-memo*) (saved-failed *rubi-failed*) (saved-seen *rubi-gw-seen*) (saved-tab *rubi-inert-tab*))
+    (unwind-protect
+     (let* ((r1 (map (lambda (t) (cons t (rubi-int t t x))) terms))
+            (known (filter (lambda (p) (not (equal? (cdr p) 'unknown))) r1))
+            (failed (map car (filter (lambda (p) (equal? (cdr p) 'unknown)) r1))))
+       (if (null? (cdr failed))
+           'unknown
+           (let ((res
+                  (let loop ((todo failed) (unresolved failed) (resolved '()))
+                    (if (null? todo)
+                        (cons unresolved resolved)
+                        (let* ((t (car todo))
+                               (others (filter (lambda (u) (not (equal? u t))) unresolved))
+                               ; отказы, ответы и «шлюз уже срабатывал» первого прохода относились к условиям без инертных Int —
+                               ; на каждое слагаемое таблицы свои
+                               (_3 (begin (set! *rubi-memo* (make-hash))
+                                          (set! *rubi-failed* (make-hash))
+                                          (set! *rubi-gw-seen* (make-hash))
+                                          (set! *rubi-inert-tab* (map (lambda (u) (rubi-inert-entry u x)) others))))
+                               (r (rubi-int t t x)))
+                          (set! *rubi-inert-tab* saved-tab)
+                          (if (equal? r 'unknown)
+                              (loop (cdr todo) unresolved resolved)
+                              (loop (cdr todo) others (cons r resolved))))))))
+            (let* ((unresolved (car res)) (resolved (cdr res))
+                   (total (simplify (cons '+ (append (map cdr known) resolved
+                                                     (map (lambda (u) (rubi-int-star (rubi-free-factors u x)
+                                                                                     (list 'integrate (rubi-inert-key u x) x)))
+                                                          unresolved))))))
+              ; 3/5·(… − Int) + 3/5·Int: simplify множитель над суммой не раскрывает — Plus источника сводит Int сразу
+              (let ((total (if (contains-sym? total 'integrate) (try (simplify (expand total)) (lambda (err) total)) total)))
+                (if (or (contains-sym? total 'integrate) (rubi-tainted? total))
+                    'unknown
+                    total))))))
+     (begin (set! *rubi-memo* saved-memo) (set! *rubi-failed* saved-failed) (set! *rubi-gw-seen* saved-seen)
+            (set! *rubi-inert-tab* saved-tab)))))
+(define (rubi-sum-int terms x)
+  (let ((r (rubi-sum-int-plain terms x)))
+    (if (and (equal? r 'unknown) (pair? terms) (pair? (cdr terms)))
+        (rubi-sum-int-cancel terms x)
+        r)))
 
 ; (b*x^n)^p при дробном рациональном p: (b x^n)^p = b^IntPart(p) (b x^n)^FracPart(p) / x^(n FracPart(p)) * x^(n p).
 ; Правило Rubi 1.1.2.1 #1 / 1.1.2.3, но для сомножителя произведения (образцы правил видят только голую степень).
@@ -2018,6 +2086,21 @@
       (thunk)))
 
 
+; RUBI.WITH.BACKTRACK: следующее решение образца правила r на ne после отказа внутреннего условия правой части.
+; sk — вектор из одного элемента: список уже испробованных решений и отвергнутых условием образца (повторно
+; условие не считается); решения идут в том же порядке, что и при первом поиске. Предел — страховка от
+; комбинаторного перебора, у источника предела нет.
+(define rubi-max-rebinds 20)
+(define (rubi-next-binds r ne sk)
+  (let* ((cf (rubi-cond-fn r))
+         (w (lambda (b)
+              (cond ((member? b (vref sk 0)) #f)
+                    ((or (not cf) (equal? (cf b) #t)) #t)
+                    (else (vset! sk 0 (cons b (vref sk 0))) #f))))
+         (nb (try (ac-match-prepared (rubi-prepared r) ne w) (lambda (err) #f))))
+    (if nb (vset! sk 0 (cons nb (vref sk 0))))
+    nb))
+
 (define (rubi-loop* cands ne orig x heads xc exps)
   (if (null? cands)
       (begin
@@ -2062,17 +2145,22 @@
            (set! *rubi-tries* (+ *rubi-tries* 1))
            (if *rubi-trace* (set! *rubi-trace-ne* ne))
            (let* ((tm (and *rubi-prof* (clock-us)))
-                  (binds (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
-                              (lambda (err) 'rubi-match-error)))
+                  (binds0 (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
+                               (lambda (err) 'rubi-match-error)))
                   ; RUBI.C11.2: совпадение получено групповой привязкой (Flat Times, lib/match.lisp
                   ; ac-group-used?) — к нему «первое правило окончательно» не применяется: правило,
                   ; совпавшее только группировкой, может увести в тупик (rhs-fail «4.1.7 #8» на задаче
                   ; 4.1.7/454 из loss-c11), а следующее правило файла («4.1.7 #30») даёт ответ.
-                  (grouped (and binds (not (equal? binds 'rubi-match-error)) (ac-group-used?))))
+                  (grouped0 (and binds0 (not (equal? binds0 'rubi-match-error)) (ac-group-used?))))
 
              (if tm
                  (begin (set! *rubi-p-match* (+ *rubi-p-match* (- (clock-us) tm)))
                         (set! *rubi-p-matches* (+ *rubi-p-matches* 1))))
+             ; RUBI.WITH.BACKTRACK: правая часть вида With[…, rhs /; cond] при ложном cond отдаёт rubi-no-rule;
+             ; у источника это отказ ЭТОЙ привязки образца — сопоставление продолжается со следующим решением
+             ; того же правила (Flat/Orderless дают несколько), и только потом идёт следующее правило.
+             ; rb — перебор решений: binds/grouped текущей привязки, skip — вектор уже испробованных решений, n — счётчик.
+             (let rb ((binds binds0) (grouped grouped0) (skip #f) (nrb 0))
              (if (and binds (not (equal? binds 'rubi-match-error)))
                  (begin (set! *rubi-last-rule* id)
                         (if *rubi-prof* (set! *rubi-matched* (cons id *rubi-matched*)))
@@ -2107,7 +2195,10 @@
                                   (begin
                                     (let ((m (string-append id " | " (to-string err))))
                                       (hash-set! *rubi-errors* m (+ 1 (hash-ref *rubi-errors* m 0))))
-                                    'rubi-eval-error))))))))
+                                    'rubi-eval-error)))))))
+                        (sk (and (equal? ans 'rubi-no-rule) (or skip (vector (list binds)))))
+                        (nb (and sk (< nrb rubi-max-rebinds) (rubi-next-binds r ne sk)))
+                        (grouped-nb (and nb (ac-group-used?))))
                    (if te
                        (begin (set! *rubi-p-eval* (+ *rubi-p-eval* (- (clock-us) te)))
                               (set! *rubi-p-step* (+ *rubi-p-step* (max 0 (- (- (clock-us) te) *rubi-last-dt*))))
@@ -2164,11 +2255,12 @@
                               'unknown
                               (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                      (rubi-loop* (cdr cands) ne orig x heads xc exps))))
+                         (nb (rb nb grouped-nb sk (+ nrb 1)))
                          (#t (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
                                     (if *rubi-trace*
                                         (rubi-trace-rhs-fail id ne (if (equal? ans 'rubi-eval-error) 'error ans)))
                                     (hash-set! heads id #t)
-                                      (rubi-loop* (cdr cands) ne orig x heads xc exps))))))))))))
+                                      (rubi-loop* (cdr cands) ne orig x heads xc exps)))))))))))))
 
 ; RUBI.J3: int-check проверяет в точках x = 0.3 ... 2.2 и параметрах 1.1 ... 3.1; AppellF1 вне единичного круга
 ; (|b x/a| > 1) eval-num не считает (оставляет форму невычисленной - 'skip), и верный ответ с AppellF1 (1.1.1.2 #39, 1.1.3.3 #61:

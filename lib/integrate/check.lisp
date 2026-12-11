@@ -56,7 +56,7 @@
 ; таблица, а не member?: поиск в списке из 11 символов в 10 раз дороже. Остальные узлы int-hyp только пересобирает.
 (define int-hyp-heads (let ((h (make-hash)))
                         (for-each (lambda (s) (hash-set! h s #t))
-                                  '(sinh cosh tanh sech csch coth Ei exp_integral_ei asinh atanh))
+                                  '(sinh cosh tanh sech csch coth Ei exp_integral_ei asinh atanh acot))
                         (hash-set! h 'polylog 'pl)
                         h))
 (define (int-hyp e)
@@ -80,6 +80,15 @@
                 ; правило Rubi 2.1 #3 ожило (UTIL.2), ответы с Ei(i·d·x/2) стали 'skip/'bad вместо принятых Γ(0, …) (t_4_1_10, t_4_7_7)
                 ((and (member? h '(Ei exp_integral_ei)) (= (length args) 1) (contains-sym? u '%i))
                  (list '* -1 (list 'gamma 0 (list '* -1 u))))
+                ; CONVEYOR.FAST.MIX2: ArcCot[z] = ArcTan[1/z] (определение источника, нечётная функция: ArcCot[-1/2] < 0), а eval-num
+                ; считает acot = π/2 − atan (ветвь (0, π)). Ответ правила 5.3.2 #2 для acot(a x)/x — Li₂(∓i/(a x)) без acot —
+                ; верен ровно в ветви источника: при x < 0 разность ветвей (π/x) проверкой «отрицательные точки» отвергала
+                ; верный ответ (11 из 15 задач 5.4.1). Производные обеих ветвей одинаковы, ответы с acot в обеих записях проходят.
+                ; Ветви различаются только при ОТРИЦАТЕЛЬНОМ вещественном аргументе; у комплексного (sqrt(1−c x)/sqrt(1+c x) при
+                ; |c x| > 1 — на мнимой оси) atan(1/u) лежит на разрезе, и знак шума мнимой части меняет значение на π.
+                ((and (equal? h 'acot) (= (length args) 1))
+                 (let ((v (try (eval-num u) (lambda (err) #f))))
+                   (if (and v (real-numeric? v) (< v 0)) (list 'atan (list '^ u -1)) (cons h args))))
                 ((equal? h 'asinh) (list 'log (list '+ u (list '^ (list '+ (list '^ u 2) 1) 1/2))))
                 ; EVALNUM.NEGZERO: ½[ln(1+u) − ln(1−u)], а не ½ln((1+u)/(1−u)): при |u| > 1 (разрез) знак мнимой части
                 ; тот же, что у eval-num atanh и у e^atanh u = √(1+u)/√(1−u) (правила интегрирования); у log дроби он другой

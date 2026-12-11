@@ -373,3 +373,30 @@
          (assert-true (not (and (pair? r) (equal? (car r) 'integrate))))
          (assert-true (not (equal? r 'unknown)))))
      (set! rubi::rubi-time-limit old))))
+
+; CONVEYOR.FAST.MIX2: у источника ArcCot[z] = ArcTan[1/z] (нечётная), eval-num считает π/2 − atan; в проверке (int-hyp-head)
+; acot(u) → atan(1/u), иначе верный ответ Li₂(∓i/(a x)) правила 5.3.2 #2 отвергался точками x < 0 (5.4.1: 11 из 15 быстрых отказов).
+(deftest "rubi-ch4/FMIX2-acot: acot(a x)/x берётся (ветвь источника в проверке)"
+  (rubi-integrate 1 'x)
+  (for-each
+   (lambda (s)
+     (let ((r (math-eval (string-append "integrate_rubi(" s ", x)"))))
+       (assert-true (not (contains-sym? r 'integrate)))
+       (assert-true (not (contains-sym? r 'unknown)))))
+   '("acot(a*x)/x" "acot(c*x)/(x^2 + 1)" "acot(a*x)/(c + d*x^2)" "x*acot(x)")))
+
+; CONVEYOR.FAST.MIX2: Plus источника сводит одинаковые Int[u, x] с противоположными знаками (4.1.10/66-69, 4.2.10/80-92):
+; слагаемые, не взявшиеся порознь, ищутся парой с инертным Int друг друга (rubi-sum-int-cancel).
+(deftest "rubi-ch4/FMIX2-cancel: x√sin + x/sin^(3/2) берётся сокращением инертных Int, несокращающаяся сумма — отказ"
+  (rubi-integrate 1 'x)
+  (for-each
+   (lambda (s)
+     (let ((r (math-eval (string-append "integrate_rubi(" s ", x)"))))
+       (assert-true (not (contains-sym? r 'integrate)))
+       (assert-true (not (contains-sym? r 'unknown)))))
+   '("x*sqrt(sin(e1 + f*x)) + x/sin(e1 + f*x)^(3/2)"
+     "3*x*sqrt(sin(e1 + f*x))/5 + x/sin(e1 + f*x)^(7/2)"
+     "x*sqrt(cos(x)) + x/cos(x)^(3/2)"
+     "polylog(-3/2, a*x) + polylog(-1/2, a*x)"))
+  (let ((r (math-eval "integrate_rubi(x*sqrt(sin(e1 + f*x)) + 2*x/sin(e1 + f*x)^(3/2), x)")))
+    (assert-true (or (contains-sym? r 'integrate) (contains-sym? r 'unknown)))))
