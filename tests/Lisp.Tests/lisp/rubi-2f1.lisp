@@ -78,3 +78,11 @@
   (let ((r (f2-integrate "(a + b*x + c*x**2)**(4/3)/(d + e*x)**2")))
     (assert-true (or (equal? r 'unknown)
                      (f2-antiderivative? r (simplify (math-read "(a + b*x + c*x**2)**(4/3)/(d + e*x)**2")))))))
+
+; RUBI.CH4.SLOW: ответ 1.1.1.3 #68 (F₁ с аргументами (1+x)/2 и 1+x) при x > 0 лежит на разрезе (eval-num: skip), а при
+; x < 0 внутри круга — проверка производной там принимает верный ответ и не принимает чужой (множитель 1001/1000).
+(deftest "rubi-2f1/6: ∫ x^-1 (1+x)^(-5/6) (1-x)^(-1/2) — ответ F₁ принимается проверкой по точкам x < 0"
+  (let ((e (rubi::rubi-norm-form (math-read "1/(x*(1+x)^(5/6)*sqrt(1-x))")))
+        (f '(* -6 (^ 2 -1/2) (^ (+ 1 x) 1/6) (appell-f1 1/6 1/2 1 7/6 (* 1/2 (+ 1 x)) (+ 1 x)))))
+    (assert-true (rubi::rubi-int-check-search f e 'x))
+    (assert-true (not (rubi::rubi-int-check-search (list '* 1001/1000 f) e 'x)))))

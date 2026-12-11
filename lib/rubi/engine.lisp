@@ -2176,6 +2176,17 @@
 ; ТОЛЬКО для ответов с appell-f1: тот же численный критерий (невязка производной <= 1e-7 (1 + |e|), не менее двух вычислимых
 ; точек) в точках x = 0.05 ... 0.2, где аргументы AppellF1 внутри круга для отношений параметров до ~ 3.
 (define rubi-hyp-points '(1/20 1/10 3/20 1/5 1/4))
+; RUBI.CH4.SLOW: те же точки по другую сторону нуля. Ответ AppellF1 с аргументами (1+x)/2, 1+x
+; (1.1.1.3 #68, ∫ x^-1 (1+x)^-5/6 (1-x)^-1/2: у источника 1 шаг) при x > 0 лежит на разрезе (аргумент > 1, eval-num
+; отвечает skip), а при x < 0 внутри круга сходимости — подынтегральное вещественно и на (-1, 0): проверка
+; производной там такая же, как справа. Раньше верный ответ отвергался, и задача уходила в перебор.
+(define rubi-hyp-points-neg '(-1/20 -1/10 -3/20 -1/5 -1/4))
+(define (rubi-appell-points-ok? f e x)
+  (let* ((e1 (simplify e))
+         (df (list '- (integrate::int-diff x f) e1))
+         (st (lambda (pts) (try (integrate::int-numeric-status-at df e1 x 0.0000001 pts) (lambda (err) 'skip)))))
+    (or (equal? (st rubi-hyp-points) 'ok)
+        (equal? (st rubi-hyp-points-neg) 'ok))))
 (define (rubi-has-head? e h)
   (cond ((not (pair? e)) #f)
         ((equal? (car e) h) #t)
@@ -2298,10 +2309,7 @@
     (if *rubi-prof* (hash-set! *rubi-chk-how* how (+ 1 (hash-ref *rubi-chk-how* how 0))))
     (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric)
         (and (rubi-has-head? f 'appell-f1)
-             (let ((e1 (simplify e)))
-               (equal? (try (integrate::int-numeric-status-at (list '- (integrate::int-diff x f) e1) e1 x 0.0000001 rubi-hyp-points)
-                            (lambda (err) 'skip))
-                       'ok)))
+             (rubi-appell-points-ok? f e x))
         (and (rubi-has-head? f 'hypergeometric-2f1)
              (try (rubi-2f1-check f e x) (lambda (err) #f)))
         (rubi-hyp-exp-check f e x)

@@ -252,7 +252,21 @@
            ; коэффициент `-I` приходит ДВУМЯ множителями: `(* -1 %i (sin …))` и `(+ (* %i a) (* %i b x))`.
            ; Times у источника плоский, и необязательная переменная забирает весь коэффициент —
            ; без этого образец 4.1.0.1 «(a sin)^m (b trg)^n» (строка 9 файла) не сопоставлялся (6.7.1/54).
-           (any? (lambda (f) (and (equal? (car f) 'V) (equal? (nth f 2) #t))) items))))
+           (any? (lambda (f) (and (equal? (car f) 'V) (equal? (nth f 2) #t))) items)
+           ; RUBI.CH4.SLOW: образец u_*(c_.*sec[a_.+b_.*x_])^m_. (нормализующие правила 4.7.1 #9–#13, 4.7.3 #9–#13: источник
+           ; 4.7.1/4.7.3 .m, строки 10–13) — u берёт ВСЕ остальные множители (Times плоский); KnownSineIntegrandQ[u, x] /
+           ; KnownSecantIntegrandQ[u, x] сама отсекает лишнее. Без группы (A + C cos²) sec^(5/2) (a + b cos)^-2 (три множителя)
+           ; не совпадало с 4.7.1 #9 и шло по запасным правилам до лимита шагов (4.2.4.2/1394).
+           (any? ac-trig-power-item? items))))
+(define (ac-trig-head-node? f)
+  (and (pair? f) (equal? (car f) 'N) (member? (cadr f) '(sin cos tan cot sec csc))))
+; (^ (* ?c. trig[...]) ?m.) или (^ trig[...] ?m.)
+(define (ac-trig-power-item? f)
+  (and (pair? f) (equal? (car f) 'N) (equal? (cadr f) '^)
+       (pair? (cddr f)) (pair? (caddr f))
+       (or (ac-trig-head-node? (caddr f))
+           (and (equal? (car (caddr f)) 'A) (equal? (cadr (caddr f)) '*)
+                (any? ac-trig-head-node? (caddr (caddr f)))))))
 (define (ac-compile-node p)
   (let ((segs (filter ac-segment-var? (cdr p))))
     (if (> (length segs) 1) (error "ac-match: две сегментные переменные в одном узле:" p))

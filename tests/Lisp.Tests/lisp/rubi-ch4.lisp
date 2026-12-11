@@ -356,3 +356,20 @@
             (assert-true (rubi::rubi-int-check r e 'x))))
         '("exp(x^2)*cos(b*x)" "exp(c*x)*tan(d + e1*x)^2" "x*sin(a*x)/(a*x*cos(a*x) - sin(a*x))^2")))
      (set! rubi::rubi-time-limit old))))
+
+; RUBI.CH4.SLOW: образец u_*(c_.*sec[a_.+b_.*x_])^m_. (4.7.1 #9, 4.7.3 #9...) — Times плоский, u берёт все остальные множители.
+; Раньше (A + C cos²)·sec^(5/2)·(a + b cos)^-2 (три множителя) не совпадало, правило 4.7.1 #9 не срабатывало, а задача 4.2.4.2/1394
+; шла по запасным правилам до лимита шагов. Сейчас первое правило — 4.7.1 #9 (как в источнике), ответ берётся за ≈ 2 с.
+(deftest "rubi-ch4/CH4SLOW: u_*(c sec)^m_. берёт все остальные множители; 4.2.4.2/1394 берётся"
+  (let ((e '(* (+ A (* C (^ (cos (+ c (* d x))) 2))) (^ (sec (+ c (* d x))) 5/2) (^ (+ a (* b (cos (+ c (* d x))))) -2))))
+    (assert-true (ac-match-prepared (ac-build-prepared '(* ?u (^ (* ?c. (sec (+ ?a. (* ?b. x)))) ?m.))) e #f))
+    (assert-true (not (ac-match-prepared (ac-build-prepared '(* ?u (^ (* ?c. (sec (+ ?a. (* ?b. x)))) ?m.)))
+                                         '(* (+ A (* C (^ (cos (+ c (* d x))) 2))) (^ (cos (+ c (* d x))) 5/2) (^ (+ a (* b (cos (+ c (* d x))))) -2)) #f))))
+  (let ((old rubi::rubi-time-limit))
+    (unwind-protect
+     (begin
+       (set! rubi::rubi-time-limit 120.0)
+       (let ((r (math-eval "integrate_rubi((A + C*cos(c + d*x)^2)*sec(c + d*x)^(5/2)/(a + b*cos(c + d*x))^2, x)")))
+         (assert-true (not (and (pair? r) (equal? (car r) 'integrate))))
+         (assert-true (not (equal? r 'unknown)))))
+     (set! rubi::rubi-time-limit old))))
