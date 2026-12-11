@@ -24,6 +24,29 @@
          (F (replace-expr (integrate e 'x) 'b -7/10)))
     (assert-true (not (and (pair? F) (equal? (car F) 'integrate))))
     (assert-true (w1-deriv-ok? f F '(-73/10 -51/10 -37/10 37/10 51/10 73/10)))))
+; CHECK.WRONG1.NARROW: финальная приёмка отвергает прежние ложные ответы класса A на обеих ветвях x
+(define (w1-old-bad? fs Fs)
+  (let ((f (math-eval fs)) (F (math-eval Fs)))
+    (and (equal? (integrate::int-check-F-status-any-signs F f 'x) 'bad)
+         (not (integrate::int-check-F-final-ok? F f 'x)))))
+
+(deftest "wrong1/narrow: прежние ложные ответы класса A по-прежнему bad в финальной приёмке"
+  (assert-true (w1-old-bad? "sqrt(4*x^2 - 9)/x^4" "(4 - 9/x^2)^(3/2)/27"))
+  (assert-true (w1-old-bad? "sqrt(x^2 - a^2)/x^4" "(1 - a^2/x^2)^(3/2)/(3*a^2)"))
+  (assert-true (w1-old-bad? "1/sqrt(-b*x^2 - pi)" "atan(sqrt(-b - pi/x^2)/sqrt(b))/sqrt(b)")))
+
+; ответ Rubi с asinh/√ на разрезе при отрицательных параметрах (шов eval-num) — не отвергается, если формальная
+; производная верна и F′ = f по обе стороны разреза (точка x ± i·ε)
+(deftest "wrong1/narrow: 7.4.2 — ответ √(c−a c x)·e^acoth(ax)/x^k принимается (шов разреза)"
+  (with-rubi-limit 30.0
+    (lambda ()
+      (for-each
+       (lambda (s)
+         (let ((r (rubi-integrate (math-eval s) 'x)))
+           (assert-true (not (equal? r 'unknown)))
+           (assert-true (not (contains-sym? r 'integrate)))))
+       '("sqrt(-a*c*x + c)*exp(acoth(a*x))/x" "sqrt(-a*c*x + c)*exp(-3*acoth(a*x))/x^2")))))
+
 (deftest "wrong2/1: hebisch/4973 — слагаемое ∫14/x³ = −7/x² не теряется рядом с e^(e⁵)/x²"
   (let* ((f (math-read "((-x-2)*exp(2*log(5)+exp(5)-x-5)+14)/x^3"))
          (F (integrate f 'x)))

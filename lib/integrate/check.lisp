@@ -889,8 +889,9 @@
 ; LOSS.R145.2: при одном 'ok идём дальше по группе (следующий набор может дать ≥ 2 совпадений);
 ; 'weak возвращается только после исчерпания всей группы.
 (define (int-check-F-status-try F f x psets)
-  (int-check-F-status-try-loop F f x psets #f))
-(define (int-check-F-status-try-loop F f x psets partial)
+  (int-check-F-status-try-loop F f x psets #f #f))
+; excuse — #f или (lambda (F f x p vals) → #t): 'bad/'gross в этой точке не засчитывается (точка пропускается)
+(define (int-check-F-status-try-loop F f x psets partial excuse)
   (if (null? psets)
       (if partial 'weak 'skip)
       (let* ((pset (car psets))
@@ -900,14 +901,45 @@
              ; (1/√(−b x²−π) при b > 0) вещественная часть нулевая и любая F проходит
              (pts (int-real-points-p (list f) x pts pset))
              (vals (map2 list ps pset))
-             (rs (map (lambda (p) (int-F-point-verdict F f x p vals)) pts))
+             (rs (map (lambda (p)
+                        (let ((v (int-F-point-verdict F f x p vals)))
+                          (if (and excuse (or (equal? v 'bad) (equal? v 'gross)) (excuse F f x p vals))
+                              'skip
+                              v)))
+                      pts))
              (cnt (lambda (s) (length (filter (lambda (r) (equal? r s)) rs)))))
-        (cond ((< (length pts) 2) (int-check-F-status-try-loop F f x (cdr psets) partial))
+        (cond ((< (length pts) 2) (int-check-F-status-try-loop F f x (cdr psets) partial excuse))
               ((> (cnt 'gross) 0) 'bad)
               ((>= (cnt 'bad) 2) 'bad)
               ((>= (cnt 'ok) 2) 'ok)
-              ((>= (cnt 'ok) 1) (int-check-F-status-try-loop F f x (cdr psets) #t))
-              (else (int-check-F-status-try-loop F f x (cdr psets) partial))))))
+              ((>= (cnt 'ok) 1) (int-check-F-status-try-loop F f x (cdr psets) #t excuse))
+              (else (int-check-F-status-try-loop F f x (cdr psets) partial excuse))))))
+
+; CHECK.WRONG1.NARROW: невязка на вещественной оси может быть артефактом «шва»: при отрицательных параметрах
+; аргумент asinh/√ ответа лежит ровно на разрезе (ось x — сам разрез), и eval-num берёт разные стороны у разных
+; множителей ответа, хотя формальная производная ответа равна f (так оракул стенда и считает). Точка прощается,
+; только если (1) формальная F′ там совпадает с f (критерий оракула) и (2) численная производная F, взятая по
+; точке, сдвинутой с оси на ±i·ε, совпадает с f в сдвинутой точке С ОБЕИХ сторон — F там честная первообразная
+; в обоих продолжениях. Ответ, неверный как функция (вынос x из корня: F′ = −f при x < 0), (2) не проходит.
+(define int-cut-eps 1/10000)
+(define (int-cx-dist a b) (int-cx-mod (cons (- (car a) (car b)) (- (cdr a) (cdr b)))))
+(define (int-F-shifted-ok? F f x p vals sgn)
+  (let* ((h (if (> (abs p) 1/1000) (* (abs p) int-numchk-h) int-numchk-h))
+         (ie (list '* (* sgn int-cut-eps) '%i))
+         (z (list '+ p ie))
+         (fv (int-cx-at f x z vals))
+         (fp (and fv (int-cx-at F x (list '+ (+ p h) ie) vals)))
+         (fm (and fp (int-cx-at F x (list '+ (- p h) ie) vals))))
+    (and fv fp fm
+         (let ((d1 (cons (/ (- (car fp) (car fm)) (* 2 h)) (/ (- (cdr fp) (cdr fm)) (* 2 h)))))
+           (<= (int-cx-dist d1 fv) (* int-numchk-tol (+ 1 (int-cx-mod fv))))))))
+(define (int-cut-excused? F f x p vals)
+  (try (let ((fv (int-cx-at f x p vals))
+             (dv (int-cx-at (int-diff x F) x p vals)))
+         (and fv dv
+              (<= (int-cx-dist fv dv) (* 0.0000001 (+ 1 (int-cx-mod fv))))
+              (int-F-shifted-ok? F f x p vals 1) (int-F-shifted-ok? F f x p vals -1)))
+       (lambda (err) #f)))
 
 ; Финальная приёмка (INT.NUMCHK): ответ уходит пользователю — проверить сам F, а не только формальную производную.
 ; Зовётся из int-final (каскад) и rubi-integrate* (Rubi), а НЕ из поиска: на каждый кандидат поиска проверка
@@ -917,8 +949,8 @@
 (define (int-check-F-status-any-signs F f x)
   (if (int-ell-answer? F)
       'skip
-      (let ((r1 (try (int-check-F-status-try F f x int-numchk-params) (lambda (err) 'skip)))
-            (r2 (try (int-check-F-status-try F f x int-numchk-params-neg) (lambda (err) 'skip))))
+      (let ((r1 (try (int-check-F-status-try-loop F f x int-numchk-params #f int-cut-excused?) (lambda (err) 'skip)))
+            (r2 (try (int-check-F-status-try-loop F f x int-numchk-params-neg #f int-cut-excused?) (lambda (err) 'skip))))
         (cond ((or (equal? r1 'bad) (equal? r2 'bad)) 'bad)
               ((or (equal? r1 'ok) (equal? r2 'ok)) 'ok)
               (else 'skip)))))
