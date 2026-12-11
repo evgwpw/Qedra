@@ -56,3 +56,20 @@
   (let ((r (rubi-integrate (math-read "sqrt(a + b*log(c*(d + e1*x)^n))*(f + g*x)") 'x)))
     (assert-true (not (equal? r 'unknown)))
     (assert-true (not (contains-sym? r 'integrate)))))
+
+; RUBI.WITH.BACKTRACK: отказ внутреннего условия With[…, rhs /; cond] (rubi-no-rule) отвергает ЭТУ привязку образца, а не
+; правило: сопоставление продолжается со следующим решением (rubi-next-binds). 3.2.3 #11 на 3.2.3/104 даёт два решения
+; (P = c+dx, p = 1 и P = a+bx, p = -1); g, h постоянны только при втором.
+(deftest "rubi-ch3/WB: rubi-next-binds — следующее решение образца 3.2.3 #11 (3.2.3/104), решений ровно два"
+  (rubi-integrate 1 'x)
+  (let* ((e (rubi::rubi-norm-form (math-read "log(e1*(c + d*x)/(a + b*x))*log((e1 + f*x)*(a*d - b*c)/((a + b*x)*(-c*f + d*e1)))/((a + b*x)*(c + d*x))")))
+         (r (car (filter (lambda (r) (equal? (nth r 1) "Rubi 3.2.3 #11"))
+                         (rubi::rubi-merged-cands (rubi::rubi-expr-heads e '())))))
+         (ne (ac-strip-units (ac-norm e)))
+         (b1 (ac-match-prepared (rubi::rubi-prepared r) ne (rubi::rubi-cond-fn r)))
+         (sk (vector (list b1)))
+         (b2 (rubi::rubi-next-binds r ne sk)))
+    (assert-true (pair? b1))
+    (assert-true (and (pair? b2) (not (equal? b1 b2))))
+    (assert-equal -1 (cadr (assoc '?p b2)))
+    (assert-true (not (rubi::rubi-next-binds r ne sk)))))
