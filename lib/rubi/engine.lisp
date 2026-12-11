@@ -972,15 +972,43 @@
 ; CATCHALL уводил #58 в конец, и для 4.7.2/153,167,178,180 первым срабатывало 4.7.5 #65, у которого правая часть
 ; 4.7.7 #20 вырождена (i·e·n + b·c·log E = 0 при log E = 1). С #58 на своём месте все четыре берутся;
 ; 4.5.7/200 и 4.7.7/74, 6.4.2/52,72,113 остаются взятыми (замер R175.K5.2).
+; R206.LOSSES: #58 всегда идёт ПОСЛЕ шлюза (rubi-promote-gateway: сразу за ним; rubi-catchall-last: блок «шлюз, #58»).
+; В источнике шлюз 4.1.0.1 #1 — первое правило главы 4 и стоит до 4.7.5 #58: при исключении «на своём месте»
+; (до шлюза и до 9.3 #59) #58 перехватывал 1/(a + b cos^n) (4.2.7/74…80), csc^3/(a cos + b sin) (4.7.2/13) и
+; log x · cos² (3.5/156), а его вложенный Int без ответа окончателен («первое правило окончательно»).
 (define rubi-catchall-exceptions (list "Rubi 4.7.5 #58"))
 (define (rubi-catchall-rule? r)
-  (and (symbol? (nth r 2))
-       (not (member? (nth r 1) rubi-catchall-exceptions))))
+  (symbol? (nth r 2)))
+(define (rubi-after-gateway-rule? r)
+  (member? (nth r 1) rubi-catchall-exceptions))
 (define (rubi-rule-class r) (if (> (length r) 11) (nth r 11) 'neutral))
+; (до-правила исключение после-правила) или #f
+(define (rubi-split-at-exception l)
+  (let loop ((rest l) (acc '()))
+    (cond ((null? rest) #f)
+          ((rubi-after-gateway-rule? (car rest)) (list (reverse acc) (car rest) (cdr rest)))
+          (else (loop (cdr rest) (cons (car rest) acc))))))
+; Без исключения — обычный CATCHALL. С исключением (4.7.5 #58 среди кандидатов): частные правила до #58, затем общие
+; по порядку файла до шлюза включительно, затем #58, затем частные правила после #58 (в их числе 4.7.5 #65), затем
+; остальные общие. Так шлюз (первое правило главы 4) идёт до #58, а #58 — до #65 (R175.K5.2).
+; общие правила по порядку файла до шлюза включительно (шлюза нет среди кандидатов — пусто)
+(define (rubi-bares-through-gateway bares)
+  (if (not (any? rubi-gateway-rule? bares))
+      '()
+      (let loop ((l bares) (acc '()))
+        (cond ((null? l) (reverse acc))
+              ((rubi-gateway-rule? (car l)) (reverse (cons (car l) acc)))
+              (else (loop (cdr l) (cons (car l) acc)))))))
 (define (rubi-catchall-last l)
   (if (any? rubi-catchall-rule? l)
-      (append (filter (lambda (r) (not (rubi-catchall-rule? r))) l)
-              (filter rubi-catchall-rule? l))
+      (let ((sp (rubi-split-at-exception l))
+            (nb (lambda (xs) (filter (lambda (r) (not (rubi-catchall-rule? r))) xs))))
+        (if (not sp)
+            (append (nb l) (filter rubi-catchall-rule? l))
+            (let* ((bares (filter (lambda (r) (and (rubi-catchall-rule? r) (not (rubi-after-gateway-rule? r)))) l))
+                   (upto (rubi-bares-through-gateway bares))
+                   (rest (filter (lambda (r) (not (member? r upto))) bares)))
+              (append (nb (car sp)) upto (list (cadr sp)) (nb (caddr sp)) rest))))
       l))
 ; R175.K4.INERT: головы активных и инертных глав источника не пересекаются (Sin ≠ sin), поэтому в активной фазе
 ; инертные правила не участвуют, а в фазе DeactivateTrig — активные; внутри фазы — обычный CATCHALL (общие u_ последними).
@@ -1905,9 +1933,10 @@
                        (bare? rubi-catchall-rule?)
                        (inert? (lambda (r) (equal? (rubi-rule-class r) 'inert)))
                        (left (filter (lambda (r) (not (or (bare? r) (inert? r)))) rest))
+                       (afters (filter rubi-after-gateway-rule? rest))
                        (iners (filter (lambda (r) (and (not (bare? r)) (inert? r))) rest))
-                       (bares (filter bare? rest)))
-                  (append left (list gw) iners bares)))))))
+                       (bares (filter (lambda (r) (and (bare? r) (not (rubi-after-gateway-rule? r)))) rest)))
+                  (append left (list gw) afters iners bares)))))))
 
 (define (rubi-gateway ne x)
   (if (hash-ref *rubi-gw-seen* ne #f)
