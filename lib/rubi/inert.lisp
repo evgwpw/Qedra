@@ -145,39 +145,6 @@
               (map (lambda (a) (rubi-ih-walk a alist)) (cdr e))))))
 (define (rubi-ih-on e) (rubi-ih-walk e rubi-ih-on-alist))
 (define (rubi-ih-off e) (rubi-ih-walk e rubi-ih-off-alist))
-; C671F: у источника автовычисление не раскрывает степень Tan/Cot (`Tan[u]^n` остаётся степенью головы),
-; арифметика ядра порта раскрывает (`tan^2` -> `cos^-2·sin^2`). Поэтому правая часть правила считается при
-; непрозрачных tan/cot: голый cot — всегда (иначе 4.5.10 #5 отдаёт `x·cos/sin` и `∫x²·csch²` упирается),
-; tan — только в основании степени, где ровно ОДНА голова tan/cot (образец `(b*Tan)^n` правила 4.3.10 #5).
-; Произведение двух tan (`(c*tan[a]*tan[2a])^(3/2)`, t_4_7_7/610) и сумма в основании (`(sin+tan)^(-2)`, /344)
-; остаются как в автовычислении — маска там теряла задачи 400-выборки глав 4/6. Маска снимается в одной
-; точке — на входе rubi-int/rubi-int-hide (engine.lisp).
-(define rubi-ih-tan-cot-alist '((tan . rubi::rubi-ih-tan) (cot . rubi::rubi-ih-cot)))
-(define (rubi-ih-tan-cot-on e) (rubi-ih-walk e rubi-ih-tan-cot-alist))
-(define (rubi-ih-count-heads e h)
-  (cond ((not (pair? e)) 0)
-        ((equal? (car e) h) (+ 1 (apply + (map (lambda (a) (rubi-ih-count-heads a h)) (cdr e)))))
-        (else (apply + (map (lambda (a) (rubi-ih-count-heads a h)) e)))))
-(define (rubi-ih-mask-head b)
-  (if (or (and (pair? b) (equal? (car b) '+))
-          (> (+ (rubi-ih-count-heads b 'tan) (rubi-ih-count-heads b 'cot)) 1))
-      (rubi-ih-tan-cot-pow-on b)
-      (if (or (rubi-ih-count-heads b 'tan) (rubi-ih-count-heads b 'cot))
-          (rubi-ih-tan-cot-on b)
-          (rubi-ih-tan-cot-pow-on b))))
-(define (rubi-ih-cot-only e)
-  (if (not (pair? e))
-      e
-      (cons (if (and (symbol? (car e)) (equal? (car e) 'cot)) 'rubi::rubi-ih-cot (rubi-ih-cot-only (car e)))
-            (map rubi-ih-cot-only (cdr e)))))
-(define (rubi-ih-tan-cot-pow-on e)
-  (cond ((not (pair? e)) e)
-        ((equal? (car e) '^) (list '^ (rubi-ih-mask-head (cadr e)) (rubi-ih-tan-cot-pow-on (caddr e))))
-        (else (rubi-ih-cot-only (cons (rubi-ih-tan-cot-pow-on (car e))
-                                      (map (lambda (a) (rubi-ih-tan-cot-pow-on a)) (cdr e)))))))
-(define rubi-ih-head-list '(rubi::rubi-ih-tan rubi::rubi-ih-cot rubi::rubi-ih-sec rubi::rubi-ih-csc))
-(define (rubi-ih-present? e) (any? (lambda (h) (contains-sym? e h)) rubi-ih-head-list))
-
 (define (rubi-fix-inert-opaque u x) (rubi-ih-on (rubi-fix-inert-trig-function (rubi-ih-off u) x)))
 (define (rubi-unify-inert-opaque u x) (rubi-ih-on (rubi-unify-inert-trig-function (rubi-ih-off u) x)))
 (define (rubi-inert-eval-rhs binds x expr)
