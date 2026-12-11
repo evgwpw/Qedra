@@ -967,7 +967,15 @@
 ; R175.K4.INERT: регистр голов источника (активные Sin/Cos/…, инертные sin/cos/…) в порте потерян, поэтому инертные
 ; главы (4.7.3, 4.7.5, …) ловили активный вход раньше шлюза 4.1.0.1 #1. Класс правила (active/inert/neutral) приходит
 ; из генератора; в активной фазе инертные правила идут после шлюза, в фазе DeactivateTrig (*rubi-gw-inert*) — активные.
-(define (rubi-catchall-rule? r) (symbol? (nth r 2)))
+; R175.K5.2: исключение — 4.7.5 #58 (подстановка tan v → x). В файле источника оно определено ДО 4.7.5 #65 и
+; должно быть испробовано раньше: его правая часть сама возвращает rubi-no-rule, когда подстановка не годится.
+; CATCHALL уводил #58 в конец, и для 4.7.2/153,167,178,180 первым срабатывало 4.7.5 #65, у которого правая часть
+; 4.7.7 #20 вырождена (i·e·n + b·c·log E = 0 при log E = 1). С #58 на своём месте все четыре берутся;
+; 4.5.7/200 и 4.7.7/74, 6.4.2/52,72,113 остаются взятыми (замер R175.K5.2).
+(define rubi-catchall-exceptions (list "Rubi 4.7.5 #58"))
+(define (rubi-catchall-rule? r)
+  (and (symbol? (nth r 2))
+       (not (member? (nth r 1) rubi-catchall-exceptions))))
 (define (rubi-rule-class r) (if (> (length r) 11) (nth r 11) 'neutral))
 (define (rubi-catchall-last l)
   (if (any? rubi-catchall-rule? l)
@@ -976,6 +984,7 @@
       l))
 ; R175.K4.INERT: головы активных и инертных глав источника не пересекаются (Sin ≠ sin), поэтому в активной фазе
 ; инертные правила не участвуют, а в фазе DeactivateTrig — активные; внутри фазы — обычный CATCHALL (общие u_ последними).
+; R175.K5.2: CATCHALL действует, но не трогает 4.7.5 #58 (см. rubi-catchall-exceptions).
 (define (rubi-order-cands l)
   (rubi-catchall-last l))
 (define (rubi-phase-key) (if *rubi-gw-inert* (quote inert) (quote active)))
