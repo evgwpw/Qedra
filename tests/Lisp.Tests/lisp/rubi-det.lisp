@@ -79,3 +79,45 @@
                                 (else (loop (cdr l) (+ i 1)))))))
       (assert-true first-inert)
       (assert-true (< (pos2 "Rubi 4.1.0.1 #1") first-inert)))))
+
+; R175.K5: SimplifyIntegrand источника (IUF.m:2147) выносит x^min из степени суммы; наш simplify — нет.
+; Без выноса 4.7.5 #32 в 6.3.2/6.3.7 оставлял x^k·(a+b·x^-2+c·x^-4)^p, и 9.3 #67 отвечал unintegrable.
+(deftest "rubi-subst: вынос x^min из степени суммы после подстановки 4.7.5 #32 (R175.K5)"
+  (rdet-fresh)
+  (rubi::rubi-ensure)
+  ; точное тождество: x^2·(a+b·x^-2+c·x^-4)^(-1/2) = x^4·(c+b·x^2+a·x^4)^(-1/2)
+  (assert-equal '(* (^ x 4) (^ (+ c (* a (^ x 4)) (* b (^ x 2))) -1/2))
+                (rubi::rubi-pull-x-power '(* (^ x 2) (^ (+ a (* b (^ x -2)) (* c (^ x -4))) -1/2)) 'x))
+  ; p*emin нечётный — вынос неточен по знаку, форма остаётся
+  (let ((u '(* (^ x -1) (^ (+ 1 (^ x -2)) 1/2))))
+    (assert-equal u (rubi::rubi-pull-x-power u 'x)))
+  ; задача класса берётся целиком (ответ без integrate)
+  (let ((r (rubi-integrate-within
+            (math-read "tanh(x)/sqrt(a + b*tanh(x)^2 + c*tanh(x)^4)") 'x 20)))
+    (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
+
+
+; R175.K5.2: 4.7.5 #58 (подстановка tan v → x) в источнике идёт раньше #65; CATCHALL уводил его в конец,
+; и для sec^m/(i a sin + a cos)^n первым срабатывал #65 с вырожденной правой частью 4.7.7 #20.
+(deftest "rubi-order: 4.7.5 #58 раньше #65 (R175.K5.2)"
+  (rdet-fresh)
+  (rubi::rubi-ensure)
+  (let ((r58 (let loop ((l rubi::*rubi-rules*))
+               (cond ((null? l) #f)
+                     ((equal? (nth (car l) 1) "Rubi 4.7.5 #58") (car l))
+                     (else (loop (cdr l)))))))
+    (assert-true r58)
+    (assert-true (not (rubi::rubi-catchall-rule? r58))))
+  (let* ((ne (rubi::rubi-norm-input
+              (math-read "sec(c + d*x)/(%i*a*sin(c + d*x) + a*cos(c + d*x))") 'x))
+         (ids (map (lambda (r) (nth r 1))
+                   (rubi::rubi-candidates ne (rubi::rubi-expr-heads ne '()))))
+         (pos (lambda (p) (let loop ((l ids) (i 0))
+                            (cond ((null? l) #f)
+                                  ((equal? (car l) p) i)
+                                  (else (loop (cdr l) (+ i 1))))))))
+    (assert-true (< (pos "Rubi 4.7.5 #58") (pos "Rubi 4.7.5 #65")))
+    (assert-true (< (pos "Rubi 4.7.5 #65") (pos "Rubi 4.1.0.1 #1"))))
+  (let ((r (rubi-integrate-within
+            (math-read "sec(c + d*x)/(%i*a*sin(c + d*x) + a*cos(c + d*x))") 'x 20)))
+    (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))

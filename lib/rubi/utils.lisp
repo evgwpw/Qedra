@@ -967,7 +967,59 @@
       (let* ((d (car more)))                            ; (w v u x)
         ; IUF.m:5977: SimplifyIntegrand[w*SubstFor[v,u,x],x]. Приведение — в SimplifyIntegrand
         ; (NormalizeIntegrandAux, IUF.m:1999-2047), как в источнике; точечной правки FF.14 больше нет.
-        (rubi-simplify-integrand (list '* a (rubi-subst-for-main b c d)) d))))
+        (rubi-pull-x-power (rubi-simplify-integrand (list '* a (rubi-subst-for-main b c d)) d) d))))
+
+; Simplify источника (IUF.m:2148, SimplifyIntegrand = Simplify + NormalizeIntegrand) выносит общий x^min
+; из степени суммы; наш simplify этого не делает, и после подстановки 4.7.5 #32 в 6.3.x остаётся форма
+; x^k*(a + b*x^-2 + c*x^-4)^p, которой нет ни у одного правила. Переписываем
+;   x^k * (Bas)^p -> x^(k + p*emin) * (Bas/x^emin)^p
+; по точному тождеству: (x^emin)^p = x^(p*emin), если p целое, либо emin чётное и p*emin чётное —
+; тогда обе части положительны при любом знаке x (дробная степень берётся по главной ветви).
+(define (rubi-pull-x-power u x)
+  (define (x-power-of f)
+    (and (rubi-powerq f) (equal? (cadr f) x) (not (contains-sym? (caddr f) x)) (caddr f)))
+  ; есть ли в основании отрицательная степень x — только тогда стоит раскрывать сумму
+  (define (neg-power-in? e)
+    (cond ((not (pair? e)) #f)
+          ((and (equal? (car e) '^) (equal? (cadr e) x) (number? (caddr e)) (< (caddr e) 0)) #t)
+          (else (any? neg-power-in? (cdr e)))))
+  ; Bas -> (сдвиг . Bas/x^emin) или #f, если вынос неприменим
+  (define (pull-factor bas p)
+    (and (neg-power-in? bas)
+         (let ((e (try (rubi-expand-to-sum bas x) (lambda (err) bas))))
+           (and (rubi-sumq e)
+                (let* ((ts (cdr e))
+                       (ps (map (lambda (t) (rubi-bp-term t x)) ts))
+                       (emin (and (every? (lambda (q) q) ps)
+                                  (apply min (map car ps))))
+                       (m (and emin (simplify (list '* emin p)))))
+                  (and emin (not (equal? emin 0)) (integer? emin)
+                       (or (integer? p)
+                           (and (even? emin) (integer? m) (even? m)))
+                       (cons m
+                             (simplify (list '^
+                                             (simplify (cons '+ (map (lambda (t)
+                                                                       (simplify (list '* t (list '^ x (- emin)))))
+                                                                     ts)))
+                                             p)))))))))
+  (define (pull-product fs)
+    (let loop ((l fs) (k 0) (kept '()) (changed #f))
+      (if (null? l)
+          (if (not changed)
+              (simplify (cons '* (reverse kept)))
+              (simplify (cons '* (cons (list '^ x k) (reverse kept)))))
+          (let* ((f (car l))
+                 (xp (x-power-of f))
+                 (pp (and (not xp) (rubi-powerq f) (not (contains-sym? (caddr f) x)) (caddr f)))
+                 (pl (and pp (pull-factor (cadr f) pp))))
+            (cond (xp (loop (cdr l) (simplify (list '+ k xp)) kept #t))
+                  (pl (loop (cdr l) (simplify (list '+ k (car pl))) (cons (cdr pl) kept) #t))
+                  (else (loop (cdr l) k (cons f kept) changed)))))))
+  (define (walk e)
+    (cond ((not (pair? e)) e)
+          ((equal? (car e) '*) (pull-product (map walk (cdr e))))
+          (else (cons (car e) (map walk (cdr e))))))
+  (walk u))
 
 
 (define (rubi-sqrt1m x) (list '^ (list '- 1 (list '^ x 2)) 1/2))    ; Sqrt[1-x^2]
