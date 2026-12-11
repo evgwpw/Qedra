@@ -59,9 +59,11 @@
          (bare (filter rubi::rubi-catchall-rule? c)))
     ; RUBI.ORDER.CATCHALL: общие образцы Int[u_, x_] — последними; внутри каждой из двух групп номер растёт
     (assert-true (rord-ascending? spec))
-    (assert-true (rord-ascending? bare))
+    ; R206.LOSSES: блок «шлюз, 4.7.5 #58» стоит на месте #58 в порядке файла, остальные общие — последними
+    (assert-true (rord-ascending? (filter (lambda (r) (not (rubi::rubi-after-gateway-rule? r))) bare)))
     (assert-true (equal? (length c) (+ (length spec) (length bare))))
-    (assert-true (>= (pos "Rubi 4.1.0.1 #1") (length spec)))
+    (assert-true (< (pos "Rubi 4.1.0.1 #1") (pos "Rubi 4.7.5 #58")))
+    (assert-true (< (pos "Rubi 4.7.5 #58") (pos "Rubi 4.7.5 #21")))
     (assert-true (< (pos "Rubi 1.1.1.1 #1") (pos "Rubi 1.1.2.5 #11")))
     (assert-true (< (pos "Rubi 1.1.2.5 #11") (pos "Rubi 9.3 #17")))
     ; R175.K4.INERT: класс образца из регистра голов источника есть в данных
@@ -107,7 +109,7 @@
                      ((equal? (nth (car l) 1) "Rubi 4.7.5 #58") (car l))
                      (else (loop (cdr l)))))))
     (assert-true r58)
-    (assert-true (not (rubi::rubi-catchall-rule? r58))))
+    (assert-true (rubi::rubi-after-gateway-rule? r58)))
   (let* ((ne (rubi::rubi-norm-input
               (math-read "sec(c + d*x)/(%i*a*sin(c + d*x) + a*cos(c + d*x))") 'x))
          (ids (map (lambda (r) (nth r 1))
@@ -116,8 +118,19 @@
                             (cond ((null? l) #f)
                                   ((equal? (car l) p) i)
                                   (else (loop (cdr l) (+ i 1))))))))
-    (assert-true (< (pos "Rubi 4.7.5 #58") (pos "Rubi 4.7.5 #65")))
-    (assert-true (< (pos "Rubi 4.7.5 #65") (pos "Rubi 4.1.0.1 #1"))))
+    ; R206.LOSSES: шлюз (первое правило главы 4) -> #58 -> #65
+    (assert-true (< (pos "Rubi 4.1.0.1 #1") (pos "Rubi 4.7.5 #58")))
+    (assert-true (< (pos "Rubi 4.7.5 #58") (pos "Rubi 4.7.5 #65"))))
   (let ((r (rubi-integrate-within
             (math-read "sec(c + d*x)/(%i*a*sin(c + d*x) + a*cos(c + d*x))") 'x 20)))
     (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
+
+; R206.LOSSES: #58 не перехватывает то, что в источнике берут шлюз и 9.3 #59 — 1/(a + b cos^n), csc^3/(a cos + b sin),
+; log x · cos²: их вложенный Int без ответа окончателен.
+(deftest "rubi-order: шлюз до 4.7.5 #58 — 1/(a + b cos^6), csc^3/(a cos + b sin) берутся (R206.LOSSES)"
+  (rdet-fresh)
+  (for-each
+    (lambda (s)
+      (let ((r (rubi-integrate-within (math-read s) 'x 20)))
+        (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
+    (list "1/(a + b*cos(x)^6)" "1/(cos(x)^8 + 1)" "csc(x)^3/(a*cos(x) + b*sin(x))" "log(x)*cos(a + b*x)^2")))

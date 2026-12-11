@@ -972,15 +972,43 @@
 ; CATCHALL уводил #58 в конец, и для 4.7.2/153,167,178,180 первым срабатывало 4.7.5 #65, у которого правая часть
 ; 4.7.7 #20 вырождена (i·e·n + b·c·log E = 0 при log E = 1). С #58 на своём месте все четыре берутся;
 ; 4.5.7/200 и 4.7.7/74, 6.4.2/52,72,113 остаются взятыми (замер R175.K5.2).
+; R206.LOSSES: #58 всегда идёт ПОСЛЕ шлюза (rubi-promote-gateway: сразу за ним; rubi-catchall-last: блок «шлюз, #58»).
+; В источнике шлюз 4.1.0.1 #1 — первое правило главы 4 и стоит до 4.7.5 #58: при исключении «на своём месте»
+; (до шлюза и до 9.3 #59) #58 перехватывал 1/(a + b cos^n) (4.2.7/74…80), csc^3/(a cos + b sin) (4.7.2/13) и
+; log x · cos² (3.5/156), а его вложенный Int без ответа окончателен («первое правило окончательно»).
 (define rubi-catchall-exceptions (list "Rubi 4.7.5 #58"))
 (define (rubi-catchall-rule? r)
-  (and (symbol? (nth r 2))
-       (not (member? (nth r 1) rubi-catchall-exceptions))))
+  (symbol? (nth r 2)))
+(define (rubi-after-gateway-rule? r)
+  (member? (nth r 1) rubi-catchall-exceptions))
 (define (rubi-rule-class r) (if (> (length r) 11) (nth r 11) 'neutral))
+; (до-правила исключение после-правила) или #f
+(define (rubi-split-at-exception l)
+  (let loop ((rest l) (acc '()))
+    (cond ((null? rest) #f)
+          ((rubi-after-gateway-rule? (car rest)) (list (reverse acc) (car rest) (cdr rest)))
+          (else (loop (cdr rest) (cons (car rest) acc))))))
+; Без исключения — обычный CATCHALL. С исключением (4.7.5 #58 среди кандидатов): частные правила до #58, затем общие
+; по порядку файла до шлюза включительно, затем #58, затем частные правила после #58 (в их числе 4.7.5 #65), затем
+; остальные общие. Так шлюз (первое правило главы 4) идёт до #58, а #58 — до #65 (R175.K5.2).
+; общие правила по порядку файла до шлюза включительно (шлюза нет среди кандидатов — пусто)
+(define (rubi-bares-through-gateway bares)
+  (if (not (any? rubi-gateway-rule? bares))
+      '()
+      (let loop ((l bares) (acc '()))
+        (cond ((null? l) (reverse acc))
+              ((rubi-gateway-rule? (car l)) (reverse (cons (car l) acc)))
+              (else (loop (cdr l) (cons (car l) acc)))))))
 (define (rubi-catchall-last l)
   (if (any? rubi-catchall-rule? l)
-      (append (filter (lambda (r) (not (rubi-catchall-rule? r))) l)
-              (filter rubi-catchall-rule? l))
+      (let ((sp (rubi-split-at-exception l))
+            (nb (lambda (xs) (filter (lambda (r) (not (rubi-catchall-rule? r))) xs))))
+        (if (not sp)
+            (append (nb l) (filter rubi-catchall-rule? l))
+            (let* ((bares (filter (lambda (r) (and (rubi-catchall-rule? r) (not (rubi-after-gateway-rule? r)))) l))
+                   (upto (rubi-bares-through-gateway bares))
+                   (rest (filter (lambda (r) (not (member? r upto))) bares)))
+              (append (nb (car sp)) upto (list (cadr sp)) (nb (caddr sp)) rest))))
       l))
 ; R175.K4.INERT: головы активных и инертных глав источника не пересекаются (Sin ≠ sin), поэтому в активной фазе
 ; инертные правила не участвуют, а в фазе DeactivateTrig — активные; внутри фазы — обычный CATCHALL (общие u_ последними).
@@ -1651,13 +1679,28 @@
   (let* ((u (cdr key)) (hyp (equal? (car key) 'hyp))
          (sn (if hyp 'sinh 'sin)) (cn (if hyp 'cosh 'cos)) (sec (if hyp 'sech 'sec)) (csc (if hyp 'csch 'csc))
          (tn (if hyp 'tanh 'tan)) (ct (if hyp 'coth 'cot)))
-    (cond ((and (> s 0) (< c 0))
+    (cond ; CONVEYOR.6.7.1.D: автовычисление языка правил источника сводит взаимно обратные функции одного
+          ; аргумента и тогда, когда второй головы семейства нет: Cosh^a*Sech^b -> Cosh^(a-b) / Sech^(b-a),
+          ; Sinh^a*Csch^b -> Sinh^(a-b) / Csch^(b-a) (в т.ч. Cosh*Sech -> 1, Cos*Sec -> 1). Раньше ветви
+          ; требовали s и c РАЗНЫХ знаков (свёртка в Tan/Cot), поэтому форма после 6.7.6 #31 не узнавалась.
+          ((= s 0)
+           (cond ((= c 0) '(1))
+                 ((> c 0) (rubi-sc-power cn u c))
+                 (else (rubi-sc-power sec u (- 0 c)))))
+          ((= c 0)
+           (if (> s 0) (rubi-sc-power sn u s) (rubi-sc-power csc u (- 0 s))))
+          ((and (> s 0) (< c 0))
            (let ((k (min s (- 0 c))))
              (append (rubi-sc-power tn u k) (rubi-sc-power sn u (- s k)) (rubi-sc-power sec u (- 0 (+ c k))))))
           ((and (< s 0) (> c 0))
            (let ((k (min c (- 0 s))))
              (append (rubi-sc-power ct u k) (rubi-sc-power cn u (- c k)) (rubi-sc-power csc u (- 0 (+ s k))))))
-          (else #f))))
+          ; C671D: Tanh/Coth — пара Sinh/Cosh с показателями (1,-1)/(-1,1), поэтому произведение с Cosh^a
+          ; (Cosh^a*Tanh -> Cosh^(a-1)*Sinh) система источника тоже держит свёрнутым: возвращаем чистую
+          ; пару Sinh^s*Cosh^c (s,c одного знака — множители не взаимно обратны, значение то же).
+          (else
+           (append (rubi-sc-power (if (> s 0) sn csc) u (if (> s 0) s (- 0 s)))
+                   (rubi-sc-power (if (> c 0) cn sec) u (if (> c 0) c (- 0 c))))))))
 (define (rubi-tan-merge fs)
   (let* ((info (map rubi-trig-sc-exps fs))
          (keys (rubi-unique (map car (filter (lambda (i) i) info)) '()))
@@ -1905,9 +1948,10 @@
                        (bare? rubi-catchall-rule?)
                        (inert? (lambda (r) (equal? (rubi-rule-class r) 'inert)))
                        (left (filter (lambda (r) (not (or (bare? r) (inert? r)))) rest))
+                       (afters (filter rubi-after-gateway-rule? rest))
                        (iners (filter (lambda (r) (and (not (bare? r)) (inert? r))) rest))
-                       (bares (filter bare? rest)))
-                  (append left (list gw) iners bares)))))))
+                       (bares (filter (lambda (r) (and (bare? r) (not (rubi-after-gateway-rule? r)))) rest)))
+                  (append left (list gw) afters iners bares)))))))
 
 (define (rubi-gateway ne x)
   (if (hash-ref *rubi-gw-seen* ne #f)
