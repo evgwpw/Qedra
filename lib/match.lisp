@@ -273,11 +273,23 @@
     (let* ((items (sort (map ac-compile (filter (lambda (a) (not (ac-segment-var? a))) (cdr p)))
                         (lambda (a b) (< (ac-rank a) (ac-rank b)))))
            (op (car p)))
+      (if (and (equal? op '+) (any? ac-plus-group-item? items))
+          ; CONVEYOR.2.3: шестой элемент 'plus — узел Plus с множителем b_.*v_ (ac-try-group-plus); F#-ядро его не разбирает
+          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items) 'plus)
       (if (and (equal? op '*) (any? ac-pow-group-item? items))
           ; CONVEYOR.FAST.MIX: шестой элемент 'pow — узел требует группировки под степень (ac-try-group-pow); F#-ядро такой
           ; узел не разбирает (parse требует ровно пять элементов, ac-native-ok? даёт #f) — образец идёт Lisp-путём
           (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items) 'pow)
-          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items))))))
+          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items)))))))
+
+; CONVEYOR.2.3: образец a_. + b_.*v_ (2.3 #38, источник 2.3:38: F_^(a_.+b_.*v_)) — Plus плоский, и множитель b_.*v_
+; (Times из необязательной b_. и обязательной v_) может сопоставиться с СУММОЙ нескольких слагаемых: b = 1, v = сумма,
+; a_. получает 0. Так v_ = a^3 + 3a^2 b x + 3a b^2 x^2 + b^3 x^3 целиком (PowerOfLinearQ[v, x]).
+(define (ac-plus-group-item? f)
+  (and (equal? (car f) 'A) (equal? (cadr f) '*) (not (nth f 3))
+       (every? (lambda (g) (equal? (car g) 'V)) (caddr f))
+       (= (length (filter (lambda (g) (not (ac-node-optional? g))) (caddr f))) 1)
+       (any? ac-node-optional? (caddr f))))
 
 ; CONVEYOR.FAST.MIX: образец e_.*(f_.*(a_.+b_.*x_)^p_.*(c_.+d_.*x_)^q_.)^r_. (3.2.3, 3.2.1…) — множитель (^ (* …) ?r.)
 ; с необязательным показателем: у источника при r = 1 степень вырождается, Times плоский, и произведение (a+bx)·(c+dx)^-1
@@ -469,6 +481,14 @@
            (equal? (car p) (quote V)) (pair? (cdr before)) (null? rest) (not seg) (not (vref ctx 2))
            (ac-bind (cadr p) (ac-build op (reverse before)) binds
                     (lambda (b) (let ((r (k b))) (if r (set! ac-group-used #t)) r))))
+      ; CONVEYOR.2.3: множитель b_.*v_ в Plus берёт ВСЕ оставшиеся слагаемые как их сумму (Plus плоский); остальные
+      ; необязательные переменные узла (a_.) получают нейтральный элемент
+      (and (equal? op '+) (ac-plus-group-item? p) (pair? (cdr before)) (not seg) (not (vref ctx 2))
+           (ac-mt p (ac-build op (reverse before)) binds ctx
+                  (lambda (b)
+                    (ac-fixed op rest '() seg b ctx
+                              (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r))
+                              #f))))
       ; CONVEYOR.FAST.MIX: (^ (* …) ?r.) с r = 1 берёт ВСЕ оставшиеся множители как их произведение (Times плоский),
       ; остальные необязательные переменные узла получают единицу
       (and (equal? op '*) (ac-pow-group-item? p) (pair? (cdr before)) (not seg) (not (vref ctx 2))

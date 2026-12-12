@@ -134,3 +134,53 @@
       (let ((r (rubi-integrate-within (math-read s) 'x 20)))
         (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
     (list "1/(a + b*cos(x)^6)" "1/(cos(x)^8 + 1)" "csc(x)^3/(a*cos(x) + b*sin(x))" "log(x)*cos(a + b*x)^2")))
+
+; R175.K5.4: SubstForTrig раскрывает кратный аргумент: частное углов (2a+2bx)/(a+bx) считается
+; TogetherSimplify (Simplify источника, IUF.m:6030), а не simplify, который его не сокращает.
+(deftest "rubi-subst: кратный аргумент в SubstForTrig — 4.7.7/605 берётся (R175.K5.4)"
+  (rdet-fresh)
+  (rubi::rubi-ensure)
+  (let* ((q '(+ (* 2 a) (* 2 b x)))
+         (sin (list '/ 'x (rubi::rubi-sqrt1p 'x)))
+         (cos (list '/ 1 (rubi::rubi-sqrt1p 'x)))
+         (r (rubi::rubi-subst-for-trig (list 'cos q) sin cos '(+ a (* b x)) 'x)))
+    ; Cos[2v] раскрыт (не остался прежним узлом)
+    (assert-true (not (equal? r (list 'cos q)))))
+  (let ((r (rubi-integrate-within
+            (math-read "sqrt(c*tan(a + b*x)*tan(2*a + 2*b*x))*cos(2*a + 2*b*x)^2") 'x 20)))
+    (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
+
+
+; R175.K5.5: PolynomialQuotient/Remainder источника на лорановском входе (1.2.2.4 #92, m<0) —
+; деление по словарю степень->коэффициент с сокращением нижнего конца; остаток ровно f + g*x^2.
+(deftest "rubi-subst: лорановское деление — 6.1.7/261 берётся (R175.K5.5)"
+  (rdet-fresh)
+  (rubi::rubi-ensure)
+  (let* ((Q '(+ a (* b (^ x 2)) (* c (^ x 4))))
+         (W '(* (^ x -2) (^ (+ 1 (^ x 2)) 6)))
+         (rem (rubi::rubi-polynomial-remainder W Q 'x))
+         (quo (rubi::rubi-polynomial-quotient W Q 'x))
+         (f (rubi::rubi-coeff rem 'x 0))
+         (g (rubi::rubi-coeff rem 'x 2))
+         (ident (simplify (list '- W (list '+ (list '* quo Q) f (list '* g (list '^ 'x 2))))))
+         (num (eval-num (simplify (subst (list (list 'x 1/2) (list 'a 2) (list 'b 4) (list 'c -2)) ident)))))
+    (assert-true (< (abs num) 1e-9)))
+  (let ((r (rubi-integrate-within
+            (math-read "csch(c + d*x)^2/(a - b*sinh(c + d*x)^4)^3") 'x 20)))
+    (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))
+
+
+; R175.K5.6: SubstForHyperbolic при кратном аргументе рекурсивно мапит гиперболически (IUF.m:6033),
+; поэтому Cosh[5x] -> многочлен от Cosh x и Cosh x -> x; без этого 6.7.1/212 уходил в дробь степени 10.
+(deftest "rubi-subst: SubstForHyperbolic для кратного аргумента — 6.7.1/212 берётся (R175.K5.6)"
+  (rdet-fresh)
+  (rubi::rubi-ensure)
+  (let* ((r (rubi::rubi-subst-for 1 '(cosh x) '(^ (cosh (* 5 x)) -1) 'x))
+         (имеет? (lambda (e)
+                   (if (pair? e)
+                       (or (member? (car e) '(cosh sinh))
+                           (any? (lambda (q) (if (pair? q) (member? (car q) '(cosh sinh)) #f)) (cdr e)))
+                       #f))))
+    (assert-true (and (pair? r) (not (имеет? r)))))
+  (let ((r (rubi-integrate-within (math-read "sinh(x)*sech(5*x)") 'x 20)))
+    (assert-true (and (pair? r) (not (contains-sym? r 'integrate))))))

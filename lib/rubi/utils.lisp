@@ -633,7 +633,24 @@
                              (else (loop (cdr l) (+ k 1)
                                          (cons (if (equal? k 0) (car l) (list '* (car l) (if (equal? k 1) x (list '^ x k)))) acc))))))
             x)))
+        ; IUF.m:3346-3349: не многочлен, но двучлен a + b x^n / трёхчлен a + b x^n + c x^(2n) (n не целое или символ):
+        ; слагаемые с одной степенью x собираются: b x^n + d x^n -> (b + d) x^n (E^(a + c + b x^n + d x^n), 2.3/764)
+        ((and (symbol? x) (rubi-sumq u) (rubi-binomial-parts u x))
+         (let ((ps (rubi-binomial-parts u x)))
+           (rubi-expand-to-sum-terms (nth ps 0) (list (cons (nth ps 1) (nth ps 2))) x)))
+        ((and (symbol? x) (rubi-sumq u) (rubi-trinomial-parts u x))
+         (let ((ps (rubi-trinomial-parts u x)))
+           (rubi-expand-to-sum-terms (nth ps 0) (list (cons (nth ps 1) (nth ps 3))
+                                                      (cons (nth ps 2) (simplify (list '* 2 (nth ps 3)))))
+                                     x)))
         (else (expand u))))
+; a + Σ c_i x^n_i: свободный член-сумма — слагаемые (Plus плоский), нулевой пропускается
+(define (rubi-expand-to-sum-terms a cn x)
+  (rubi-simp
+   (cons '+ (append (cond ((rubi-eqq a 0) '()) ((rubi-sumq a) (cdr a)) (else (list a)))
+                    (map (lambda (p) (if (equal? (cdr p) 1) (list '* (car p) x) (list '* (car p) (list '^ x (cdr p)))))
+                         cn)))
+   x))
 ; IntPart/FracPart (IntegrationUtilityFunctions.m, RUBI.S12): число — целая/дробная часть с усечением к нулю
 ; (IntPart[-3/2] = -1, FracPart[-3/2] = -1/2); сумма — по слагаемым; иначе IntPart = 0, FracPart = u.
 ; Раньше был floor (IntPart[-3/2] = -2), символьные выражения давали FracPart = 0.
@@ -781,11 +798,23 @@
 ; ядра E^(-v) знаменателем не считает, и сумма с отрицательными показателями оставалась в знаменателе.
 ; Здесь: S^n (n целое < 0, S — сумма констант и c·E^p с p, содержащими x, показатели кратны общему v, есть
 ; отрицательные) = E^(n·kmin·v) · (P(E^v) факторизован)^n, kmin — наименьшая кратность.
-(define (rubi-ecd-term tm x)
+; CONV.2.3: основание bs — общее для всех показательных слагаемых (E, f, 2, …); у источника Together/Factor
+; так же считают F^(c+dx) и F^(2c+2dx) степенями одного F^(c+dx)
+(define (rubi-ecd-find-base s x)
+  (let loop ((ts (cdr s)))
+    (if (null? ts)
+        #f
+        (let* ((tm (car ts))
+               (fs (if (and (pair? tm) (equal? (car tm) '*)) (cdr tm) (list tm)))
+               (hit (filter (lambda (f) (and (pair? f) (equal? (car f) '^) (= (length f) 3)
+                                             (rubi-freeq (cadr f) x) (not (rubi-freeq (caddr f) x))))
+                            fs)))
+          (if (pair? hit) (cadr (car hit)) (loop (cdr ts)))))))
+(define (rubi-ecd-term tm x bs)
   (cond ((rubi-freeq tm x) (cons tm #f))
-        ((and (pair? tm) (equal? (car tm) '^) (= (length tm) 3) (equal? (cadr tm) 'E)) (cons 1 (caddr tm)))
+        ((and (pair? tm) (equal? (car tm) '^) (= (length tm) 3) (equal? (cadr tm) bs)) (cons 1 (caddr tm)))
         ((and (pair? tm) (equal? (car tm) '*))
-         (let* ((ex (filter (lambda (f) (and (pair? f) (equal? (car f) '^) (= (length f) 3) (equal? (cadr f) 'E)
+         (let* ((ex (filter (lambda (f) (and (pair? f) (equal? (car f) '^) (= (length f) 3) (equal? (cadr f) bs)
                                              (not (rubi-freeq f x))))
                             (cdr tm)))
                 (rest (filter (lambda (f) (not (member? f ex))) (cdr tm))))
@@ -813,13 +842,14 @@
             ((every? (lambda (p) (let ((r (rubi-ecd-ratio p (car l)))) (and (integer? r) (not (= r 0))))) ps) (car l))
             (else (loop (cdr l)))))))
 (define (rubi-ecd-power s n x)
-  (let ((parts (map (lambda (tm) (rubi-ecd-term tm x)) (cdr s))))
+  (let* ((bs (rubi-ecd-find-base s x))
+         (parts (if bs (map (lambda (tm) (rubi-ecd-term tm x bs)) (cdr s)) '(#f))))
     (and (every? (lambda (p) p) parts)
          (let ((v (rubi-ecd-base parts)))
            (and v
                 (let* ((ks (map (lambda (pr) (if (cdr pr) (rubi-ecd-ratio (cdr pr) v) 0)) parts))
                        (kmin (apply min ks)))
-                  (and (< kmin 0)
+                  (and (<= kmin 0)
                        (let* ((sv 'rubi-ecd-s)
                               (poly (cons '+ (let loop ((ps parts) (kk ks))
                                                (if (null? ps)
@@ -829,13 +859,19 @@
                                                          (loop (cdr ps) (cdr kk)))))))
                               (pf (try (factor (expand poly)) (lambda (err) #f))))
                          (and pf
-                              (list '* (list '^ 'E (simplify (list '* n kmin v)))
-                                    (list '^ (subst (list (list sv (list '^ 'E v))) pf) n)))))))))))
+                              (let ((res (list '* (list '^ bs (simplify (list '* n kmin v)))
+                                               (list '^ (subst (list (list sv (list '^ bs v))) pf) n))))
+                                ; kmin = 0 (нет отрицательных показателей): Simplify источника (IUF.m:2150)
+                                ; берёт наименьшую по LeafCount форму — (1 + E^x)^2 вместо 1 + 2 E^x + E^(2x);
+                                ; разложение принимается, только если форма проще
+                                (if (< kmin 0)
+                                    res
+                                    (let ((r2 (simplify res)))
+                                      (and (< (rubi-form-size r2) (rubi-form-size (list '^ s n))) r2)))))))))))))
 (define (rubi-exp-clear-den e x)
   (cond ((not (pair? e)) e)
         ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e)) (< (caddr e) 0)
-              (pair? (cadr e)) (equal? (car (cadr e)) '+) (not (rubi-freeq (cadr e) x))
-              (contains-sym? (cadr e) 'E))
+              (pair? (cadr e)) (equal? (car (cadr e)) '+) (not (rubi-freeq (cadr e) x)))
          (or (rubi-ecd-power (cadr e) (caddr e) x) e))
         (else (cons (car e) (map (lambda (a) (rubi-exp-clear-den a x)) (cdr e))))))
 (define (rubi-simplify-integrand u x)
@@ -969,12 +1005,77 @@
                     (let ((c (simplify (list '/ (car ra) (car rb)))))
                       (loop (cdr (rubi-pd-sub ra rb c))
                             (cons (cons (- (length ra) (length rb)) c) q)))))))))
+(define (rubi-laurent-min-exp a x)
+  ; Expon[a,x,Min] источника для лорановского многочлена: min степень по раскрытым членам (bp-term знает x^-k)
+  (let ((s (try (rubi-expand-to-sum a x) (lambda (err) a))))
+    (try (if (rubi-sumq s)
+             (apply min (map (lambda (t) (car (rubi-bp-term t x))) (cdr s)))
+             (car (rubi-bp-term s x)))
+         (lambda (err) 0))))
+(define (rubi-laurent-q a x)
+  (let ((m (rubi-laurent-min-exp a x)))
+    (and (number? m) (< m 0))))
+; R175.K5.5: PolynomialQuotient/Remainder источника допускают лорановский вход (1.2.2.4 #92 делит
+; x^m*(d+e x^2)^q при m<0) и дают остаток-многочлен: длинное деление по словарю степень->коэффициент,
+; с сокращением и нижнего конца по свободному члену b, чтобы остаток был ровно f + g*x^2.
+(define (rubi-lp-terms e x)
+  (let ((s (try (rubi-expand-to-sum e x) (lambda (err) e))))
+    (if (rubi-sumq s)
+        (apply append (map (lambda (t) (rubi-lp-term t x)) (cdr s)))
+        (rubi-lp-term s x))))
+(define (rubi-lp-term t x)
+  (let ((bt (try (rubi-bp-term t x) (lambda (err) #f))))
+    (if bt (list (cons (car bt) (cdr bt))) '())))
+(define (rubi-lp-add acc e dc)          ; прибавить dc к коэффициенту при x^e
+  (let* ((p (assoc e acc))
+         (nc (simplify (list '+ (if p (cdr p) 0) dc))))
+    (cond ((rubi-zero? nc) (filter (lambda (q) (not (equal? (car q) e))) acc))
+          (p (map (lambda (q) (if (equal? (car q) e) (cons e nc) q)) acc))
+          (else (cons (cons e nc) acc)))))
+(define (rubi-lp-fold ts)               ; список (e . c) с повторами -> словарь
+  (let loop ((l ts) (acc '()))
+    (if (null? l) acc (loop (cdr l) (rubi-lp-add acc (car (car l)) (cdr (car l)))))))
+(define (rubi-lp-sub-shift acc b d k)   ; acc - k*x^d*b
+  (let loop ((l b) (acc acc))
+    (if (null? l) acc
+        (let* ((p (car l))
+               (dc (simplify (list '* -1 k (cdr p)))))
+          (loop (cdr l) (rubi-lp-add acc (+ (car p) d) dc))))))
+(define (rubi-lp-expr l x)
+  (if (null? l) 0
+      (simplify (cons '+ (map (lambda (p) (list '* (cdr p) (list '^ x (car p)))) l)))))
+(define (rubi-laurent-divide a b x)     ; (quo . rem), остаток без отрицательных степеней
+  (let* ((A (rubi-lp-fold (rubi-lp-terms a x)))
+         (B (rubi-lp-fold (rubi-lp-terms b x)))
+         (bc (let ((p (assoc 0 B))) (if p (cdr p) 0))))
+    (if (or (null? A) (null? B) (rubi-zero? bc))
+        #f
+        (let ((bmax (apply max (map car B))))
+          (let loop ((A A) (Q '()) (n 0))
+            (cond
+              ((null? A) (cons (rubi-lp-expr Q x) 0))
+              ((> n 400) (cons (rubi-lp-expr Q x) (rubi-lp-expr A x)))
+              ((>= (apply max (map car A)) bmax)
+               (let* ((amax (apply max (map car A)))
+                      (k (simplify (list '/ (cdr (assoc amax A)) (cdr (assoc bmax B))))))
+                 (loop (rubi-lp-sub-shift A B (- amax bmax) k) (rubi-lp-add Q (- amax bmax) k) (+ n 1))))
+              ((< (apply min (map car A)) 0)
+               (let* ((amin (apply min (map car A)))
+                      (k (simplify (list '/ (cdr (assoc amin A)) bc))))
+                 (if (rubi-zero? k)
+                     (cons (rubi-lp-expr Q x) (rubi-lp-expr A x))
+                     (loop (rubi-lp-sub-shift A B amin k) (rubi-lp-add Q amin k) (+ n 1)))))
+              (else (cons (rubi-lp-expr Q x) (rubi-lp-expr A x)))))))))
 (define (rubi-polynomial-remainder a b x)
   (let ((g (lambda () (let ((r (try (rubi-poly-divide-generic a b x) (lambda (err) #f)))) (if r (cdr r) 0)))))
-    (if (rubi-poly2? a b) (try (poly-remainder a b x) (lambda (err) (g))) (g))))
+    (if (rubi-laurent-q a x)
+        (let ((r (try (rubi-laurent-divide a b x) (lambda (err) #f)))) (if r (cdr r) 0))
+        (if (rubi-poly2? a b) (try (poly-remainder a b x) (lambda (err) (g))) (g)))))
 (define (rubi-polynomial-quotient a b x)
   (let ((g (lambda () (let ((r (try (rubi-poly-divide-generic a b x) (lambda (err) #f)))) (if r (car r) 1)))))
-    (if (rubi-poly2? a b) (try (poly-quotient a b x) (lambda (err) (g))) (g))))
+    (if (rubi-laurent-q a x)
+        (let ((r (try (rubi-laurent-divide a b x) (lambda (err) #f)))) (if r (car r) 1))
+        (if (rubi-poly2? a b) (try (poly-quotient a b x) (lambda (err) (g))) (g)))))
 ; RUBI.RULE a: PolynomialDivide[u,v,x] = quo + free*monomial*rem/ExpandToSum[v,x] (IUF.m:3298-3310) —
 ; это СУММА (квоциент плюс остаток, делённый на v), как описано в usage (IUF.m:3296). Раньше возвращалась
 ; пара (quotient remainder): правило Int[PolynomialDivide[...],x] получало список и интеграл не брался
@@ -1212,7 +1313,12 @@
                    ((equal? h 'cot) (list '/ cos sin))
                    ((equal? h 'sec) (list '/ 1 cos))
                    (else (list '/ 1 sin)))
-             (let* ((qv (try (simplify (list '/ q v)) (lambda (err) (list '/ q v))))
+             ; IUF.m:6030: Simplify[u[[1]]/v] — Simplify источника сокращает (2a+2bx)/(a+bx) до 2;
+             ; наш simplify частное не сокращает (оставлял (2a+2bx)*(a+bx)^-1), и кратный аргумент
+             ; (Cos[2v], Tan[2v]) не раскрывался — 4.7.7/605 уходил в 100 млн шагов. TogetherSimplify
+             ; источника (IUF.m:2155) даёт целое.
+             (let* ((qv (try (rubi-together-simplify (list '/ q v))
+                             (lambda (err) (simplify (list '/ q v)))))
                     (w (rubi-subst-for-expand h qv)))
                (if w
                    (rubi-subst-for-trig-map (try (subst (list (list 'x v)) w) (lambda (err) w))
@@ -1232,6 +1338,11 @@
 
 ; SubstForHyperbolic[u,sinh,cosh,v,x] (IUF.m:6039-6049): то же для Sinh..Csch[v]
 ; -> sinh, cosh, sinh/cosh, cosh/sinh, 1/cosh, 1/sinh.
+; Map[SubstForHyperbolic[#,sinh,cosh,v,x]&, w] (IUF.m:6033)
+(define (rubi-subst-for-hyperbolic-map w sinh cosh v x)
+  (if (pair? w)
+      (cons (car w) (map (lambda (e) (rubi-subst-for-hyperbolic e sinh cosh v x)) (cdr w)))
+      w))
 (define (rubi-subst-for-hyperbolic u sinh cosh v x)
   (cond
     ((not (pair? u)) u)
@@ -1247,8 +1358,10 @@
            (let* ((qv (try (simplify (list '/ (cadr u) v)) (lambda (err) (list '/ (cadr u) v))))
                   (w (rubi-subst-for-expand h qv)))
              (if w
-                 (rubi-subst-for-trig-map (try (subst (list (list 'x v)) w) (lambda (err) w))
-                                          sinh cosh v x)
+                 ; IUF.m:6033: Map[SubstForHyperbolic[#,sinh,cosh,v,x]] — рекурсия гиперболическая,
+                 ; не тригонометрическая (иначе cosh x/sinh x остаются в результате)
+                 (rubi-subst-for-hyperbolic-map (try (subst (list (list 'x v)) w) (lambda (err) w))
+                                                sinh cosh v x)
                  (cons (car u) (map (lambda (e) (rubi-subst-for-hyperbolic e sinh cosh v x)) (cdr u))))))))
     ((and (rubi-productq u) (>= (length u) 3)
           (pair? (cadr u)) (pair? (caddr u)) (= (length (cadr u)) 2) (= (length (caddr u)) 2)
