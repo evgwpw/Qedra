@@ -5,7 +5,8 @@
 ; решений может быть несколько, порядок слагаемых/множителей и длина не важны.
 ;
 ;   ?x       обычная (обязательная) переменная: ровно один аргумент (под + и *) или любое подвыражение (в других местах);
-;            отсутствующую часть не заменяет
+;            отсутствующую часть не заменяет. Исключение — Flat (MATCH.FLAT, образец с ?x. или ac-match-prepared): там
+;            любая переменная и составной образец под + и * могут взять ГРУППУ из ≥ 2 аргументов, см. ac-try-group
 ;   ?x.      необязательная переменная (RUBI.MATCH, как Optional в исходнике Rubi): если части нет — значение по умолчанию
 ;            головы (0 в +, 1 в *, 1 в показателе степени). Связанное имя — без точки (?x), поэтому условия и правые
 ;            части правил пишут ?x. В образцах без точек (написаны вручную, шаг AC.2) поведение прежнее: при
@@ -26,7 +27,7 @@
 ;                    выражения): взять его может одна переменная, остальные должны быть необязательными (?x.);
 ;   :where условие — условие на привязки, проверяется на каждом кандидате; принимается только #t, unknown фиксируется;
 ;   :limit n или просто число — лимит перебора.
-; Внутренний образец: ('K выражение) константа, ('V ?x) переменная, ('N голова п...) позиционный узел,
+; Внутренний образец: ('K выражение) константа, ('V ?x опц?) переменная, ('N голова п...) позиционный узел,
 ; ('A оп фиксированные ?r...|#f) AC-узел; сопоставитель идёт в стиле продолжений: (k привязки) → #f = искать дальше.
 
 (module match (export ac-match ac-match-all ac-subst ac-pattern-var? ac-opt-var? ac-segment-var?
@@ -204,101 +205,15 @@
         (else (cons 'N (cons (car p) (map ac-compile (cdr p)))))))
 
 ; жёсткие аргументы (константы, затем составные) первыми — они находят пару среди аргументов выражения быстро;
-; обычные переменные после; сегментная — последней (берёт остаток)
-; RUBI.C11: пятый элемент — флаг Flat-группировки (см. ac-try-group): он ставится на этапе компиляции,
-; чтобы лишние решения ($Px$ = произведение) появлялись только у образцов «P(x) × (степень суммы)»,
-; а не у тригонометрических произведений глав 4–7 (замер: срез 1.2 — +19/−13 задач, но 655 задач из 843
-; общих замедлились; без флага замедление давало −2..−3 задачи на 60-задачной выборке главы 4).
-(define (ac-group-ok? op items)
-  (or (ac-group-ok-2? op items) (ac-log-log-group? op items)))
-
-; CONVEYOR.FAST.MIX: образцы 3.2.3 u_*Log[v_]*Log[…]^s_. и v_*Log[…]*Log[…]^s_. — три множителя: переменная и две
-; логарифмические головы; Times плоский, переменная берёт все остальные множители (в 3.2.3/68: 1/((a+bx)(c+dx)))
-(define (ac-log-ish? f)
-  (and (equal? (car f) 'N)
-       (or (equal? (cadr f) 'log) (equal? (cadr f) 'polylog)
-           (and (equal? (cadr f) '^) (pair? (caddr f)) (equal? (car (caddr f)) 'N) (equal? (cadr (caddr f)) 'log)))))
-(define (ac-log-log-group? op items)
-  (and (equal? op '*) (= (length items) 3)
-       (= (length (filter (lambda (f) (equal? (car f) 'V)) items)) 1)
-       (= (length (filter ac-log-ish? items)) 2)))
-
-(define (ac-group-ok-2? op items)
-  (and (equal? op '*)
-       (= (length items) 2)
-       (any? (lambda (f) (equal? (car f) 'V)) items)
-       (or (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
-                                  (pair? (caddr f)) (equal? (car (caddr f)) 'A)
-                                  (equal? (cadr (caddr f)) '+)))
-                 items)
-           ; CONVEYOR.1.3.2+2.3: образец u_*x_^m_. (9.3 #36, источник 9.3:294) — u берёт ВСЕ остальные множители (Times плоский):
-           ; x*E^(x^2)/(1+E^(2*x^2)) иначе не совпадало, и подстановка x^2 не пробовалась.
-           (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
-                                  (equal? (caddr f) '(K x))))
-                 items)
-           ; Конвейер h31: образец u_.*E^(n*ArcCoth[a*x]) (7.3.6 #45) — u берёт ВСЕ остальные множители
-           ; (Times плоский): x*Sqrt[c-a^2 c x^2]*E^(-2 ArcCoth[a x]) иначе не совпадает.
-           (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) '^)
-                                  (equal? (caddr f) '(K E))))
-                 items)
-           ; CONVEYOR.FAST.MIX: образец u_*PolyLog[n_, v_] (8.8 #25, источник 8.8:30) — u берёт ВСЕ остальные множители
-           ; (Times плоский): polylog(2,v)/((a+bx)(c+dx)) иначе не совпадало, и DerivativeDivides[v, u·v] не пробовалась.
-           (any? (lambda (f) (and (equal? (car f) 'N) (equal? (cadr f) 'polylog))) items)
-           ; RUBI.CASE.3.1: образец Times[c_, (d_+e_.*x_)] — в исходнике Rubi Times плоский, и c_ берёт
-           ; ВСЕ оставшиеся множители. Без этого Log[d*(...)^(-1)*(a+b*x)] не совпадал с
-           ; Log[c_.*(d_+e_.*x_)]: правила 3.3 #5/#6 не срабатывали, и t_3_3/289 крутился в #6.
-           (any? (lambda (f) (and (equal? (car f) 'A) (equal? (cadr f) '+))) items)
-           ; RUBI.UNITS: у источника мнимая единица — числовой атом (`-I`), у нас — символ %i, поэтому
-           ; коэффициент `-I` приходит ДВУМЯ множителями: `(* -1 %i (sin …))` и `(+ (* %i a) (* %i b x))`.
-           ; Times у источника плоский, и необязательная переменная забирает весь коэффициент —
-           ; без этого образец 4.1.0.1 «(a sin)^m (b trg)^n» (строка 9 файла) не сопоставлялся (6.7.1/54).
-           (any? (lambda (f) (and (equal? (car f) 'V) (equal? (nth f 2) #t))) items)
-           ; RUBI.CH4.SLOW: образец u_*(c_.*sec[a_.+b_.*x_])^m_. (нормализующие правила 4.7.1 #9–#13, 4.7.3 #9–#13: источник
-           ; 4.7.1/4.7.3 .m, строки 10–13) — u берёт ВСЕ остальные множители (Times плоский); KnownSineIntegrandQ[u, x] /
-           ; KnownSecantIntegrandQ[u, x] сама отсекает лишнее. Без группы (A + C cos²) sec^(5/2) (a + b cos)^-2 (три множителя)
-           ; не совпадало с 4.7.1 #9 и шло по запасным правилам до лимита шагов (4.2.4.2/1394).
-           (any? ac-trig-power-item? items))))
-(define (ac-trig-head-node? f)
-  (and (pair? f) (equal? (car f) 'N) (member? (cadr f) '(sin cos tan cot sec csc))))
-; (^ (* ?c. trig[...]) ?m.) или (^ trig[...] ?m.)
-(define (ac-trig-power-item? f)
-  (and (pair? f) (equal? (car f) 'N) (equal? (cadr f) '^)
-       (pair? (cddr f)) (pair? (caddr f))
-       (or (ac-trig-head-node? (caddr f))
-           (and (equal? (car (caddr f)) 'A) (equal? (cadr (caddr f)) '*)
-                (any? ac-trig-head-node? (caddr (caddr f)))))))
+; обычные переменные после; сегментная — последней (берёт остаток). Flat (MATCH.FLAT) — общий, флагов на узле нет:
+; любой образец узла может взять группу аргументов (см. ac-try-group).
 (define (ac-compile-node p)
   (let ((segs (filter ac-segment-var? (cdr p))))
     (if (> (length segs) 1) (error "ac-match: две сегментные переменные в одном узле:" p))
     (let* ((items (sort (map ac-compile (filter (lambda (a) (not (ac-segment-var? a))) (cdr p)))
                         (lambda (a b) (< (ac-rank a) (ac-rank b)))))
            (op (car p)))
-      (if (and (equal? op '+) (any? ac-plus-group-item? items))
-          ; CONVEYOR.2.3: шестой элемент 'plus — узел Plus с множителем b_.*v_ (ac-try-group-plus); F#-ядро его не разбирает
-          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items) 'plus)
-      (if (and (equal? op '*) (any? ac-pow-group-item? items))
-          ; CONVEYOR.FAST.MIX: шестой элемент 'pow — узел требует группировки под степень (ac-try-group-pow); F#-ядро такой
-          ; узел не разбирает (parse требует ровно пять элементов, ac-native-ok? даёт #f) — образец идёт Lisp-путём
-          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items) 'pow)
-          (list 'A op items (if (null? segs) #f (car segs)) (ac-group-ok? op items)))))))
-
-; CONVEYOR.2.3: образец a_. + b_.*v_ (2.3 #38, источник 2.3:38: F_^(a_.+b_.*v_)) — Plus плоский, и множитель b_.*v_
-; (Times из необязательной b_. и обязательной v_) может сопоставиться с СУММОЙ нескольких слагаемых: b = 1, v = сумма,
-; a_. получает 0. Так v_ = a^3 + 3a^2 b x + 3a b^2 x^2 + b^3 x^3 целиком (PowerOfLinearQ[v, x]).
-(define (ac-plus-group-item? f)
-  (and (equal? (car f) 'A) (equal? (cadr f) '*) (not (nth f 3))
-       (every? (lambda (g) (equal? (car g) 'V)) (caddr f))
-       (= (length (filter (lambda (g) (not (ac-node-optional? g))) (caddr f))) 1)
-       (any? ac-node-optional? (caddr f))))
-
-; CONVEYOR.FAST.MIX: образец e_.*(f_.*(a_.+b_.*x_)^p_.*(c_.+d_.*x_)^q_.)^r_. (3.2.3, 3.2.1…) — множитель (^ (* …) ?r.)
-; с необязательным показателем: у источника при r = 1 степень вырождается, Times плоский, и произведение (a+bx)·(c+dx)^-1
-; без внешней степени — это (f·P^p·Q^q)^1
-(define (ac-pow-group-item? f)
-  (and (equal? (car f) 'N) (equal? (cadr f) '^) (= (length (cddr f)) 2)
-       (let ((b (nth (cddr f) 0)) (e (nth (cddr f) 1)))
-         (and (pair? b) (equal? (car b) 'A) (equal? (cadr b) '*)
-              (equal? (car e) 'V) (equal? (nth e 2) #t)))))
+      (list 'A op items (if (null? segs) #f (car segs))))))
 
 ; --- Сопоставление ---
 ; ctx — вектор #(счётчик лимит превышен?)
@@ -421,19 +336,20 @@
 ; AC-узел: выражение, не являющееся узлом той же операции, — мультимножество из одного аргумента (тогда сегментная
 ; переменная пуста, а при ровно одном фиксированном аргументе узел вырожден)
 (define (ac-mt-ac ip e binds ctx k)
-  (let ((op (cadr ip)) (fixed (caddr ip)) (seg (nth ip 3)) (grp (nth ip 4)))
+  (let ((op (cadr ip)) (fixed (caddr ip)) (seg (nth ip 3)))
     (let ((items (if (and (pair? e) (equal? (car e) op)) (cdr e) (list e))))
       (if (if (and (vref ctx 5) (not (ac-one-ok? op fixed e)))
               #t
               (if (ac-identities? ctx)
                   ; с единицами необязательные переменные могут остаться без аргумента: хватает аргументов для обязательных
                   (or (< (length items) (length (filter (lambda (f) (not (ac-skippable? ctx f op))) fixed)))
-                      ; RUBI.CASE.2.3: ?w. в Plus может забрать несколько лишних слагаемых (Plus — Flat).
-                      (and (not seg) (> (length items) (length fixed)) (not grp)
-                           (not (and (equal? op '+) (any? ac-node-optional? fixed)))))
+                      ; MATCH.FLAT: лишние аргументы без сегментной переменной берёт группа (Plus/Times — Flat); нет образца,
+                      ; способного взять группу, — совпадения нет
+                      (and (not seg) (> (length items) (length fixed))
+                           (not (any? (lambda (f) (ac-flat-can? f ctx)) fixed))))
                   (if seg (< (length items) (length fixed)) (not (= (length items) (length fixed))))))
           #f
-          (ac-fixed op fixed items seg binds ctx k grp)))))
+          (ac-fixed op fixed items seg binds ctx k)))))
 
 ; единицы: аргументов не осталось — оставшиеся необязательные переменные получают нейтральный элемент (0 для +, 1 для *);
 ; обязательная переменная без аргумента — неудача
@@ -444,7 +360,7 @@
            (ac-bind (cadr (car fixed)) (ac-build op '()) binds
                     (lambda (b) (ac-bind-identities op (cdr fixed) seg b ctx k))))))
 
-(define (ac-fixed op fixed items seg binds ctx k grp)
+(define (ac-fixed op fixed items seg binds ctx k)
   (cond ((null? fixed)
          (cond (seg (ac-bind seg (ac-build op items) binds k))
                ((null? items) (k binds))
@@ -453,7 +369,7 @@
          (and (every? (lambda (f) (ac-skippable? ctx f op)) fixed)
               (ac-bind-identities op fixed seg binds ctx k)))
         ((and (not (ac-identities? ctx)) (< (length items) (length fixed))) #f)
-        (else (ac-try op (car fixed) (cdr fixed) '() items seg binds ctx k grp))))
+        (else (ac-try op (car fixed) (cdr fixed) '() items items seg binds ctx k))))
 
 ; before — уже перебранные аргументы выражения (в обратном порядке), after — ещё не перебранные;
 ; равный уже пробованному аргумент пропускается (нет дублей решений)
@@ -461,12 +377,14 @@
 ; одного множителя даёт и (?a=u, ?v=1), и (?a=1, ?v=u). Второй вариант включается флагом ac-id-skip (по умолчанию #f —
 ; результаты ac-match для прочих пользователей не меняются) и пробуется после перебора всех аргументов.
 (define ac-id-skip #f)
-; RUBI.C11: в исходнике Rubi `Times` и `Plus` — Flat, поэтому ОДНА переменная образца может взять несколько
-; аргументов: образец `Px_*(a_+b_.*x_^2)^p_` связывает Px с произведением `(A + B x)*(d + e x)` (на этом
-; держатся правила «P(x)*(квадратичный двучлен)^p»). Без групповой привязки такие правила не срабатывают, и
-; файл 1.1.2.9 отвечает своим последним правилом `Unintegrable` (задача 1.2.1.3/1341 из loss-12: все 106
-; правил файла либо не совпали, либо провалили условие). Группа пробуется ПОСЛЕ одиночных привязок, только
-; для последнего аргумента образца и только если компиляция пометила узел флагом grp (см. ac-group-ok?).
+; MATCH.FLAT: в исходнике Rubi `Plus` и `Times` — Flat и Orderless, поэтому любой образец узла может взять не один
+; аргумент, а ГРУППУ из ≥ 2 аргументов (значение — (+ …)/(* …)): `Px_*(a_+b_.*x_^2)^p_` связывает Px с произведением,
+; `a_ + b_.*v_` берёт на v_ сумму нескольких слагаемых, `(f_.*P^p_.)^r_.` при r = 1 — несколько множителей. Одна
+; семантика для всех узлов (списка частных случаев нет): после перебора одиночных аргументов образец пробует группы —
+; по размеру 2, 3, …, затем по порядку аргументов; остальные образцы узла получают остаток (каждому, кроме ?x., нужен свой
+; аргумент). Группы действуют в режиме явной разметки Optional (образец с ?x. и ac-match-prepared — язык правил Rubi), как
+; и сами необязательные переменные; обычный ac-match (в том числе :identities) считает аргументы строго по числу.
+; Лимит перебора (счётчик попыток) прежний.
 ; RUBI.C11.2: признак «решение получено групповой привязкой» (ac-try-group). Движок Rubi по нему НЕ применяет
 ; «первое правило окончательно»: правило, совпавшее только группировкой (u_. в Times = произведение множителей),
 ; может увести в тупик, а следующее правило файла — дать ответ (4.1.7 #8 vs #30: задачи 4.1.7/454, 4.1.7/466,
@@ -474,44 +392,70 @@
 ; вернуло истину), и сбрасывается в начале каждого ac-search.
 (define ac-group-used #f)
 (define (ac-group-used?) ac-group-used)
-(define (ac-try-group op p rest before seg binds ctx k grp)
-  ; RUBI.CASE.2.3: Optional в Plus может взять несколько оставшихся слагаемых (Plus — Flat):
-  ; ?w. при двух/трёх остатках связывается с их суммой, а при нуле — с Default 0.
-  (or (and (or grp (and (equal? op '+) (ac-node-optional? p)))
-           (equal? (car p) (quote V)) (pair? (cdr before)) (null? rest) (not seg) (not (vref ctx 2))
-           (ac-bind (cadr p) (ac-build op (reverse before)) binds
-                    (lambda (b) (let ((r (k b))) (if r (set! ac-group-used #t)) r))))
-      ; CONVEYOR.2.3: множитель b_.*v_ в Plus берёт ВСЕ оставшиеся слагаемые как их сумму (Plus плоский); остальные
-      ; необязательные переменные узла (a_.) получают нейтральный элемент
-      (and (equal? op '+) (ac-plus-group-item? p) (pair? (cdr before)) (not seg) (not (vref ctx 2))
-           (ac-mt p (ac-build op (reverse before)) binds ctx
-                  (lambda (b)
-                    (ac-fixed op rest '() seg b ctx
-                              (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r))
-                              #f))))
-      ; CONVEYOR.FAST.MIX: (^ (* …) ?r.) с r = 1 берёт ВСЕ оставшиеся множители как их произведение (Times плоский),
-      ; остальные необязательные переменные узла получают единицу
-      (and (equal? op '*) (ac-pow-group-item? p) (pair? (cdr before)) (not seg) (not (vref ctx 2))
-           (ac-mt p (ac-build op (reverse before)) binds ctx
-                  (lambda (b)
-                    (ac-fixed op rest '() seg b ctx
-                              (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r))
-                              #f))))))
-(define (ac-try-skip op p rest before seg binds ctx k)
-  (and ac-id-skip (equal? (car p) (quote V)) (ac-skippable? ctx p op) (not (vref ctx 2))
-       (ac-bind (cadr p) (ac-build op (quote ())) binds
-                (lambda (b) (ac-fixed op rest (reverse before) seg b ctx k #f)))))
 
-(define (ac-try op p rest before after seg binds ctx k grp)
+; может ли образец p взять значение-группу (op …): переменная; AC-узел (его аргументы разберутся внутри группы);
+; степень с необязательным показателем ((^ P ?r.) при r = 1 — P^1, то есть P целиком)
+(define (ac-flat-can? p ctx)
+  (and (ac-explicit? ctx)
+       (let ((tag (car p)))
+         (cond ((equal? tag 'V) #t)
+               ((equal? tag 'A) #t)
+               ((equal? tag 'N) (and (equal? (cadr p) '^) (= (length (cddr p)) 2)
+                                     (ac-skippable? ctx (nth (cddr p) 1) '^)))
+               (else #f)))))
+
+; все выборки по k элементов из items (в порядке аргументов): (f выбранные остальные) → #f — искать дальше
+(define (ac-each-choice items k chosen rest f ctx)
+  (cond ((vref ctx 2) #f)
+        ((= k 0) (f (reverse chosen) (append (reverse rest) items)))
+        ((< (length items) k) #f)
+        (else (or (ac-each-choice (cdr items) (- k 1) (cons (car items) chosen) rest f ctx)
+                  (ac-each-choice (cdr items) k chosen (cons (car items) rest) f ctx)))))
+
+; all — все оставшиеся аргументы узла (до выбора p); p берёт группу из k ≥ 2 из них, остальное — остаток для rest и seg
+(define (ac-try-group op p rest all seg binds ctx k)
+  (and (ac-flat-can? p ctx) (pair? all) (pair? (cdr all)) (not (vref ctx 2))
+       ; остаток группы: каждому образцу, кроме необязательной переменной (?x. — Default), нужен свой аргумент
+       ; (в источнике a_ против пустой подпоследовательности не совпадает; вырожденные обязательные — путь одиночных)
+       (let* ((need (length (filter (lambda (f) (not (ac-node-optional? f))) rest)))
+              (n (length all))
+              ; без сегментной переменной и образцов дальше группа берёт всё
+              (kmin (if (and (null? rest) (not seg)) n 2))
+              (kmax (- n need)))
+         (let loop ((m kmin))
+           (and (<= m kmax) (not (vref ctx 2))
+                (or (ac-each-choice all m '() '()
+                      (lambda (grp left)
+                        (ac-mt p (ac-build op grp) binds ctx
+                               (lambda (b)
+                                 (ac-fixed op rest left seg b ctx
+                                           (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r))))))
+                      ctx)
+                    (loop (+ m 1))))))))
+
+(define (ac-try-skip op p rest before seg binds ctx k)
+  ; в режиме точной семантики OneIdentity (:one-identity, таблицы инертных клауз) пропускается только необязательная
+  ; переменная: обязательная получает ≥ 1 аргумента (иначе вместе с группой (* ?a ?u) совпадало бы как a = 1, u = все)
+  (and ac-id-skip (equal? (car p) (quote V)) (not (vref ctx 2))
+       (if (vref ctx 5) (ac-node-optional? p) (ac-skippable? ctx p op))
+       (ac-bind (cadr p) (ac-build op (quote ())) binds
+                (lambda (b) (ac-fixed op rest (reverse before) seg b ctx k)))))
+
+; before — уже перебранные аргументы выражения (в обратном порядке), after — ещё не перебранные, all — все аргументы;
+; равный уже пробованному аргумент пропускается (нет дублей решений)
+; RUBI.S7: при :identities необязательная переменная может остаться без аргумента не только в хвосте: (* ?a. ?v.) против
+; одного множителя даёт и (?a=u, ?v=1), и (?a=1, ?v=u). Второй вариант включается флагом ac-id-skip (по умолчанию #f —
+; результаты ac-match для прочих пользователей не меняются) и пробуется после перебора всех аргументов.
+(define (ac-try op p rest before after all seg binds ctx k)
   (cond ((null? after)
          (or (ac-try-skip op p rest before seg binds ctx k)
-             (ac-try-group op p rest before seg binds ctx k grp)))
-        ((member? (car after) before) (ac-try op p rest before (cdr after) seg binds ctx k grp))
+             (ac-try-group op p rest all seg binds ctx k)))
+        ((member? (car after) before) (ac-try op p rest before (cdr after) all seg binds ctx k))
         (else
          (or (ac-mt p (car after) binds ctx
-                    (lambda (b) (ac-fixed op rest (append (reverse before) (cdr after)) seg b ctx k grp)))
+                    (lambda (b) (ac-fixed op rest (append (reverse before) (cdr after)) seg b ctx k)))
              (and (not (vref ctx 2))
-                  (ac-try op p rest (cons (car after) before) (cdr after) seg binds ctx k grp))))))
+                  (ac-try op p rest (cons (car after) before) (cdr after) all seg binds ctx k))))))
 
 (define (ac-order vars binds) (map (lambda (v) (assoc v binds)) vars))
 

@@ -86,3 +86,29 @@
   ; явный режим (движок Rubi) на образце без разметки: размечать нечего — обязательны все
   (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) '((?a 0) (?b 1)))
   (assert-equal (mo-match '(+ ?a (* ?b. (sin x))) '(+ 5 (sin x))) '((?a 5) (?b 1))))
+
+; MATCH.FLAT: Plus и Times — Flat (источник): образец узла берёт ГРУППУ из >= 2 аргументов; одна семантика, F#-ядро и Lisp-путь
+(define (mo-both f)
+  (let ((a (f)) (b (begin (set! match::*ac-native* #f) (f))))
+    (set! match::*ac-native* #t)
+    (assert-equal a b)
+    a))
+
+(deftest "match-optional: Flat — ?u в Plus берёт сумму слагаемых, ?u в Times — произведение (оба пути)"
+  ; 1.3.3 #14-#16: (+ ?u (* ?f. (^ ?v 1/2))) против (+ d x (* f sqrt)) — t_1_3_2/344, 354, 350, 345
+  (assert-equal (mo-both (lambda () (mo-match (quote (+ ?u (* ?f. (^ ?v 1/2)))) (quote (+ d x (* f (^ y 1/2)))))))
+                (quote ((?u (+ d x)) (?f f) (?v y))))
+  (assert-equal (mo-both (lambda () (mo-match (quote (* ?u (log ?v))) (quote (* a b (log x))))))
+                (quote ((?u (* a b)) (?v x))))
+  ; (^ (* ...) ?r.) при r = 1 берёт произведение оставшихся множителей
+  (assert-equal (mo-both (lambda () (mo-match (quote (* ?e. (^ (* ?f. (^ (+ ?a. (* ?b. x)) ?p.) (^ (+ ?c. (* ?d. x)) ?q.)) ?r.)))
+                                              (quote (* (+ a (* b x)) (^ (+ c (* d x)) -1))))))
+                (quote ((?e 1) (?f 1) (?a a) (?b b) (?p 1) (?c c) (?d d) (?q -1) (?r 1)))))
+
+(deftest "match-optional: Flat — группе нужен остаток для обязательных образцов, обычный ac-match считает аргументы строго"
+  ; a_ без точки не совпадает с пустой подпоследовательностью: ни одно решение не отдаёт a = 0 при двух слагаемых
+  (let ((all (mo-both (lambda () (ac-match-prepared (ac-build-prepared (quote (+ ?a (* ?b. ?v)))) (ac-strip-units (ac-norm (quote (+ f (* g x))))) #f #f #t)))))
+    (assert-true (pair? all))
+    (assert-true (not (any? (lambda (s) (equal? (cadr (assoc (quote ?a) s)) 0)) all))))
+  (assert-equal (ac-match (quote (+ ?a ?b)) (quote (+ x y z))) #f)
+  (assert-equal (ac-match (quote (+ ?a ?b)) (quote (+ x y z)) :identities #t) #f))

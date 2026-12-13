@@ -18,7 +18,7 @@ type MNode =
     | NK of LispValue
     | NV of name: string * opt: bool
     | NN of head: LispValue * args: MNode[]
-    | NA of op: string * fixedItems: MNode list * seg: string * grp: bool
+    | NA of op: string * fixedItems: MNode list * seg: string
     | NBad
 
 type Ctx(count: int64, limit: double, exceeded: bool, ident: bool, expl: bool, idSkip: bool, one: bool) =
@@ -54,9 +54,9 @@ let rec private parse (ip: LispValue) : MNode =
     | LispList (LispSym "K" :: [ x ]) -> NK x
     | LispList [ LispSym "V"; n; o ] -> NV (symName n, (match o with LispBool true -> true | _ -> false))
     | LispList (LispSym "N" :: head :: args) -> NN (head, args |> List.map parse |> Array.ofList)
-    | LispList [ LispSym "A"; op; fixedItems; seg; grp ] ->
+    | LispList [ LispSym "A"; op; fixedItems; seg ] ->
         let s = match seg with LispBool false -> null | LispSym n -> n | _ -> raise BadIp
-        NA (symName op, listOf fixedItems |> List.map parse, s, (match grp with LispBool false -> false | _ -> true))
+        NA (symName op, listOf fixedItems |> List.map parse, s)
     | _ -> raise BadIp
 
 let private table = ConditionalWeakTable<LispValue, MNode>()
@@ -116,7 +116,28 @@ let private oneOk (c: Ctx) (op: string) (fixedItems: MNode list) (e: LispValue) 
             let n = List.length fixedItems
             n <= 1 || (fixedItems |> List.filter nodeOptional |> List.length) >= n - 1
 
-let rec private mt (c: Ctx) (ip: MNode) (e: LispValue) (binds: (string * LispValue) list) (k: K) : LispValue =
+// MATCH.FLAT: может ли образец p взять значение-группу (op …) — см. lib/match.lisp ac-flat-can?
+let private flatCan (c: Ctx) (p: MNode) : bool =
+    c.Expl
+    && (match p with
+        | NV _ | NA _ -> true
+        | NN (LispSym "^", args) -> args.Length = 2 && skippable c args.[1] "^"
+        | _ -> false)
+
+// все выборки по k элементов из items (n — их число) в порядке аргументов; f выбранные остальные — истина останавливает
+let rec private eachChoice (c: Ctx) (items: LispValue list) (n: int) (k: int) (chosen: LispValue list) (rest: LispValue list)
+                           (f: LispValue list -> LispValue list -> LispValue) : LispValue =
+    if c.Exceeded then fls
+    elif k = 0 then f (List.rev chosen) (List.append (List.rev rest) items)
+    elif n < k then fls
+    else
+        match items with
+        | [] -> fls
+        | h :: t ->
+            let r = eachChoice c t (n - 1) (k - 1) (h :: chosen) rest f
+            if isTruthy r || c.Exceeded then r else eachChoice c t (n - 1) k chosen (h :: rest) f
+
+let rec private mt (c: Ctx)(ip: MNode) (e: LispValue) (binds: (string * LispValue) list) (k: K) : LispValue =
     if not (tick c) then fls
     else
         match ip with
@@ -131,7 +152,7 @@ let rec private mt (c: Ctx) (ip: MNode) (e: LispValue) (binds: (string * LispVal
                     let r2 = mtRecipPow c head args e binds k
                     if isTruthy r2 || c.Exceeded then r2 else mtDegOne c head args e binds k
             | _ -> mtDegOne c head args e binds k
-        | NA (op, fixedItems, seg, grp) -> mtAc c op fixedItems seg grp e binds k
+        | NA (op, fixedItems, seg) -> mtAc c op fixedItems seg e binds k
         | NBad -> fls
 
 // RUBI.FF.6: единица степени — образец (^ P ?n.) при ?n = 1 даёт P^1, а P^1 в языке правил сворачивается
@@ -141,7 +162,7 @@ and private mtDegOne (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue) b
     if c.Ident && (match head with LispSym "^" -> true | _ -> false) && args.Length = 2
        && skippable c args.[1] "^"
        && (match e with
-           | LispList (LispSym "^" :: _) -> (match args.[0] with NN (LispSym "^", _) | NA ("+", _, _, _) -> true | _ -> false)
+           | LispList (LispSym "^" :: _) -> (match args.[0] with NN (LispSym "^", _) | NA ("+", _, _) -> true | _ -> false)
            | _ -> true)
     then mtSeq c args 0 [ e; LispInteger 1I ] binds k
     else fls
@@ -155,8 +176,8 @@ and private mtRecipPow (c: Ctx) (head: LispValue) (args: MNode[]) (e: LispValue)
         let rb =
             match baseN with
             | NN (LispSym "^", [| b; one |]) when isM1 one -> Some (b, null)
-            | NA ("*", [ NV (d, true); NN (LispSym "^", [| b; one |]) ], null, _) when isM1 one -> Some (b, d)
-            | NA ("*", [ NN (LispSym "^", [| b; one |]); NV (d, true) ], null, _) when isM1 one -> Some (b, d)
+            | NA ("*", [ NV (d, true); NN (LispSym "^", [| b; one |]) ], null) when isM1 one -> Some (b, d)
+            | NA ("*", [ NN (LispSym "^", [| b; one |]); NV (d, true) ], null) when isM1 one -> Some (b, d)
             | _ -> None
         match rb with
         | None -> fls
@@ -179,7 +200,7 @@ and private mtSeq (c: Ctx) (args: MNode[]) (i: int) (es: LispValue list) binds (
         | e :: rest -> mt c args.[i] e binds (fun b -> mtSeq c args (i + 1) rest b k)
         | [] -> fls
 
-and private mtAc (c: Ctx) (op: string) (fixedItems: MNode list) (seg: string) (grp: bool) (e: LispValue) binds (k: K) : LispValue =
+and private mtAc (c: Ctx) (op: string) (fixedItems: MNode list) (seg: string) (e: LispValue) binds (k: K) : LispValue =
     let items =
         match e with
         | LispList (LispSym h :: t) when h = op -> t
@@ -190,11 +211,10 @@ and private mtAc (c: Ctx) (op: string) (fixedItems: MNode list) (seg: string) (g
         (not (oneOk c op fixedItems e))
         || (if c.Ident then
                 nitems < (fixedItems |> List.filter (fun f -> not (skippable c f op)) |> List.length)
-                || (isNull seg && nitems > nfixed && not grp
-                    && not (op = "+" && fixedItems |> List.exists nodeOptional))
+                || (isNull seg && nitems > nfixed && not (fixedItems |> List.exists (flatCan c)))
             elif not (isNull seg) then nitems < nfixed
             else nitems <> nfixed)
-    if bad then fls else fixedF c op fixedItems items seg binds k grp
+    if bad then fls else fixedF c op fixedItems items seg binds k
 
 and private bindIdent (c: Ctx) (op: string) (fixedItems: MNode list) (seg: string) binds (k: K) : LispValue =
     match fixedItems with
@@ -206,7 +226,7 @@ and private bindIdent (c: Ctx) (op: string) (fixedItems: MNode list) (seg: strin
             | _ -> fls
         else fls
 
-and private fixedF (c: Ctx) (op: string) (fixedItems: MNode list) (items: LispValue list) (seg: string) binds (k: K) (grp: bool) : LispValue =
+and private fixedF (c: Ctx) (op: string) (fixedItems: MNode list) (items: LispValue list) (seg: string) binds (k: K) : LispValue =
     match fixedItems with
     | [] ->
         if not (isNull seg) then bind seg (build op items) binds k
@@ -216,11 +236,11 @@ and private fixedF (c: Ctx) (op: string) (fixedItems: MNode list) (items: LispVa
         if items.IsEmpty && c.Ident then
             if fixedItems |> List.forall (fun x -> skippable c x op) then bindIdent c op fixedItems seg binds k else fls
         elif (not c.Ident) && List.length items < List.length fixedItems then fls
-        else tryF c op f rest [] items seg binds k grp
+        else tryF c op f rest [] items items seg binds k
 
-// before — уже перебранные аргументы (в обратном порядке), after — ещё не перебранные
+// before — уже перебранные аргументы (в обратном порядке), after — ещё не перебранные, all — все аргументы узла
 and private tryF (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before0: LispValue list) (after0: LispValue list)
-                 (seg: string) binds (k: K) (grp: bool) : LispValue =
+                 (all: LispValue list) (seg: string) binds (k: K) : LispValue =
     let mutable before = before0
     let mutable after = after0
     let mutable result = fls
@@ -229,13 +249,13 @@ and private tryF (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before0: L
         match after with
         | [] ->
             let r = trySkip c op p rest before seg binds k
-            result <- (if isTruthy r then r else tryGroup c op p rest before seg binds k grp)
+            result <- (if isTruthy r then r else tryGroup c op p rest all seg binds k)
             fin <- true
         | a :: tl ->
             if List.exists (fun x -> structEqual a x) before then after <- tl
             else
                 let bf = before
-                let r = mt c p a binds (fun b -> fixedF c op rest (List.append (List.rev bf) tl) seg b k grp)
+                let r = mt c p a binds (fun b -> fixedF c op rest (List.append (List.rev bf) tl) seg b k)
                 if isTruthy r then
                     result <- r
                     fin <- true
@@ -249,19 +269,36 @@ and private tryF (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before0: L
 
 and private trySkip (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before: LispValue list) (seg: string) binds (k: K) : LispValue =
     match p with
-    | NV (n, _) when c.IdSkip && skippable c p op && not c.Exceeded ->
-        bind n (build op []) binds (fun b -> fixedF c op rest (List.rev before) seg b k false)
+    | NV (n, opt) when c.IdSkip && not c.Exceeded && (if c.One then opt else skippable c p op) ->
+        bind n (build op []) binds (fun b -> fixedF c op rest (List.rev before) seg b k)
     | _ -> fls
 
-and private tryGroup (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before: LispValue list) (seg: string) binds (k: K) (grp: bool) : LispValue =
-    match p with
-    | NV (n, _) when (grp || (op = "+" && nodeOptional p)) && (match before with _ :: _ :: _ -> true | _ -> false) && rest.IsEmpty && isNull seg && not c.Exceeded ->
-        bind n (build op (List.rev before)) binds
-            (fun b ->
-                let r = k b
-                if isTruthy r then groupUsed <- true
-                r)
-    | _ -> fls
+// MATCH.FLAT: образец p берёт группу из m ≥ 2 аргументов (размеры по возрастанию, затем по порядку аргументов);
+// остальные образцы узла и сегментная переменная получают остаток. См. lib/match.lisp ac-try-group
+and private tryGroup (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (all: LispValue list) (seg: string) binds (k: K) : LispValue =
+    if flatCan c p && (match all with _ :: _ :: _ -> true | _ -> false) && not c.Exceeded then
+        // каждому образцу остатка, кроме необязательной переменной, нужен свой аргумент (как в lib/match.lisp)
+        let need = rest |> List.filter (fun f -> not (nodeOptional f)) |> List.length
+        let n = List.length all
+        let kmin = if rest.IsEmpty && isNull seg then n else 2
+        let kmax = n - need
+        let mutable m = kmin
+        let mutable result = fls
+        let mutable fin = false
+        while not fin && m <= kmax && not c.Exceeded do
+            let r =
+                eachChoice c all n m [] [] (fun grp left ->
+                    mt c p (build op grp) binds (fun b ->
+                        fixedF c op rest left seg b (fun b2 ->
+                            let r2 = k b2
+                            if isTruthy r2 then groupUsed <- true
+                            r2)))
+            if isTruthy r then
+                result <- r
+                fin <- true
+            else m <- m + 1
+        result
+    else fls
 
 let private toLimit (v: LispValue) : double =
     match v with
