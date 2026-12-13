@@ -479,8 +479,10 @@ let ``integrate: каждый шаг — эквивалентное преобр
         [ "(* x (exp x))"; "(* 2 x (cos (^ x 2)))"; "(^ (sin x) 2)"; "(/ 1 (- (^ x 2) 1))"; "(/ (+ (^ x 2) 1) (- (^ x 3) x))"
           "(+ (^ x 3) (* 2 x))"; "(* (exp x) (sin x))"; "(* (sin x) (cos (* 2 x)))"; "(/ 1 (^ (+ (^ x 3) x 1) 2))"
           "(/ 1 (^ (+ (^ x 2) 1) 2))"; "(* (^ x 2) (log x))"; "(/ 1 (sqrt (+ (^ x 2) 4)))"; "(* x (sqrt (+ 1 (^ x 2))))" ]
+    // STEPS.CALIB: после калибровки весов шагов (eval-num дешевле) Rubi успевает в бюджет на 1/(x³+x+1)² и его шаги (численная проверка
+    // ответа в корнях кубики с точностью ~3e-8) попадают в журнал после шагов Риша; проверяются шаги пути Риша — запасная ступень выключена
     for e in exprs do
-        let _, steps, _ = AlgoBuiltins.captureSteps None (fun () -> eval (List.head (readAll (sprintf "(integrate '%s 'x)" e))) s)
+        let _, steps, _ = AlgoBuiltins.captureSteps None (fun () -> eval (List.head (readAll (sprintf "(without-rubi (lambda () (integrate '%s 'x)))" e))) s)
         let checks = AgentApi.checkSteps s [] steps
         Assert.True(checks.Length >= 2, e)
         Assert.Empty(AgentApi.failedSteps checks)

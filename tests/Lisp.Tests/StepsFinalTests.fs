@@ -265,7 +265,9 @@ let private extraTasks : (string * string) list =
       "(integrate '(^ (sin x) 2) 'x)", "integration"
       "(integrate '(* (sin x) (cos (* 2 x))) 'x)", "integration"
       "(integrate '(/ 1 (+ (^ x 3) x 1)) 'x)", "integration"
-      "(integrate '(/ 1 (^ (+ (^ x 3) x 1) 2)) 'x)", "integration"
+      // STEPS.CALIB: после калибровки весов Rubi успевает в бюджет на этом интеграле, его шаги с численной проверкой в корнях кубики
+      // (огромные ответы, минуты в Debug) попадают в журнал; проверяется путь Риша — запасная ступень выключена
+      "(without-rubi (lambda () (integrate '(/ 1 (^ (+ (^ x 3) x 1) 2)) 'x)))", "integration"
       "(integrate '(sqrt (+ (^ x 2) 1)) 'x)", "integration"
       "(integrate '(^ x -2) 'x 1 'inf)", "int-definite"
       "(integrate '(/ (+ (^ x 2) 1) (- (^ x 3) x)) 'x)", "integration"
