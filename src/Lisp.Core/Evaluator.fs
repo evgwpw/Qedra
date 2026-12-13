@@ -212,8 +212,21 @@ let private heavyNames : Set<string> =
     set [ "together"; "cancel"; "numer"; "denom"; "apart"; "poly-gcd"; "poly-lcm"; "poly-quotient"; "poly-remainder"; "simplify"
           "expand"; "factor"; "diff"; "sqfree"; "factor-list"; "eval-num"; "subst"; "nroots"; "real-roots"; "coeff"; "groebner-basis-raw" ]
 
-// Вес одного узла аргумента, в шагах: подгонка по 195 задачам (research/tests/STEPS.md): ≈ 2,7 мкс на узел против ≈ 0,06 мкс на шаг → ≈ 45
+// Вес одного узла аргумента по умолчанию, в шагах: подгонка по 195 задачам (research/tests/STEPS.md): ≈ 2,7 мкс на узел против ≈ 0,06 мкс на шаг → ≈ 45
 let private weightPerNode = 45L
+
+// Шаг STEPS.CALIB: вес узла аргумента — свой у каждой функции: (мкс на узел функции) / (мкс на базовый шаг вычислителя 0,0747),
+// по профилю 500 задач r209 (research/tests/STEPS-CALIB.md; режим замера — LISP_STEP_PROFILE, см. ниже). Функции без данных
+// профиля (factor-list, poly-lcm, nroots, real-roots, groebner-basis-raw) остаются на прежних 45 (weightPerNode).
+let private nodeWeights : Map<string, int64> =
+    Map.ofList [ "together", 130L; "simplify", 28L; "diff", 123L; "expand", 46L; "eval-num", 2L; "numer", 110L; "denom", 91L
+                 "coeff", 38L; "subst", 31L; "poly-quotient", 54L; "factor", 260L; "poly-remainder", 59L; "cancel", 156L
+                 "apart", 559L; "poly-gcd", 61L; "sqfree", 494L ]
+
+let private nodeWeight (name: string) : int64 =
+    match nodeWeights.TryFind name with
+    | Some w -> w
+    | None -> weightPerNode
 
 // Обход с явным стеком: глубокие выражения (тест «простое выражение в simplify на глубине») рекурсией переполняют системный стек
 let private nodeCount (v: LispValue) : int64 =
@@ -228,18 +241,55 @@ let private nodeCount (v: LispValue) : int64 =
         | _ -> ()
     n
 
+// Режим замера (STEPS.CALIB; как трассировка — не флаг поведения): переменная окружения LISP_STEP_PROFILE (любое значение)
+// включает учёт по каждой тяжёлой функции: вызовы, узлы аргументов, собственное (без вложенных тяжёлых) время в тиках.
+// Результат — builtin step-profile (регистрируется только в этом режиме); счётчики шагов от режима не зависят.
+let private profOn : bool = not (System.String.IsNullOrEmpty (System.Environment.GetEnvironmentVariable "LISP_STEP_PROFILE"))
+let private profStats = System.Collections.Generic.Dictionary<string, int64[]>()
+let mutable private profChild = 0L
+
+let private profAdd (name: string) (n: int64) (excl: int64) =
+    let s =
+        match profStats.TryGetValue name with
+        | true, s -> s
+        | _ -> (let s = Array.zeroCreate 3 in profStats.[name] <- s; s)
+    s.[0] <- s.[0] + 1L
+    s.[1] <- s.[1] + n
+    s.[2] <- s.[2] + excl
+
+let private profileBuiltins : (string * LispValue) list =
+    if not profOn then []
+    else
+        let us (ticks: int64) = ticks * 1000000L / System.Diagnostics.Stopwatch.Frequency
+        [ "step-profile-reset!", LispBuiltin (Builtin (fun _ -> profStats.Clear(); profChild <- 0L; LispBool true))
+          // (step-profile) → ((имя вызовов узлов мкс) ...)
+          "step-profile", LispBuiltin (Builtin (fun _ ->
+              LispList [ for kv in profStats ->
+                           LispList [ LispSym kv.Key; LispInteger (bigint kv.Value.[0]); LispInteger (bigint kv.Value.[1]); LispInteger (bigint (us kv.Value.[2])) ] ])) ]
+
 let private weighted (name: string, v: LispValue) : string * LispValue =
     match v with
     | LispBuiltin (Builtin f) when heavyNames.Contains name ->
+        let w = nodeWeight name
         name, LispBuiltin (Builtin (fun args ->
             let n = List.fold (fun a x -> a + nodeCount x) 0L args
-            Debug.stepWeight <- Debug.stepWeight + weightPerNode * n
-            f args))
+            Debug.stepWeight <- Debug.stepWeight + w * n
+            if profOn then
+                let saved = profChild
+                profChild <- 0L
+                let t0 = System.Diagnostics.Stopwatch.GetTimestamp()
+                try f args
+                finally
+                    let dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0
+                    profAdd name n (dt - profChild)
+                    profChild <- saved + dt
+            else f args))
     | _ -> name, v
 
 let private allBuiltinsList : (string * LispValue) list =
     (allBuiltins @ ObjectBuiltins.objectBuiltins @ DebugBuiltins.debugBuiltins @ CasBuiltins.all @ PolyBuiltins.all @ ModLinBuiltins.all @ AlgoBuiltins.all @ MathLangBuiltins.all @ ListBuiltins.all @ AcMatchBuiltins.all)
     |> List.map weighted
+    |> fun l -> l @ profileBuiltins
 
 // Шаг 21h'': имена всех builtin окружения (включая определяемые в newEnv) — для проверки справочника docs\lisp-library-guide.md
 let builtinNames : string list =

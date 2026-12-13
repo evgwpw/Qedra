@@ -13,8 +13,10 @@
 (define stp-tors7 (list '/ '(- 28 (* 5 x)) (list '* 'x (list '^ stp-P 1/2))))
 (define stp-nonel (list '/ 1 (list '* 'x (list '^ stp-P 1/2))))
 
+; STEPS.CALIB: после калибровки весов шагов (eval-num дешевле) Rubi успевает в бюджет 100 млн шагов на этом интеграле и его шаги
+; попадают в журнал после шагов Риша; ключевые шаги Риша проверяются без Rubi (как в тесте про неэлементарный dx/(x√P) ниже)
 (deftest "шаги Риша: кручение 7 — brief показывает кривую, Эрмит, вычеты ±7, B = 7, главность и сертификат"
-  (let ((s (stp-text (lambda () (integrate stp-tors7 'x)) 'brief)))
+  (let ((s (stp-text (lambda () (without-rubi (lambda () (integrate stp-tors7 'x)))) 'brief)))
     (assert-true (stp-has? s "Кривая подынтегрального выражения"))
     (assert-true (stp-has? s "род кривой g = 1"))
     (assert-true (stp-has? s "Редукция Эрмита"))
@@ -29,7 +31,7 @@
     (assert-true (not (stp-has? s "Упрощение результата")))))
 
 (deftest "шаги Риша: кручение 7 — полное дерево без шума diff/simplify, ключевые шаги в порядке алгоритма"
-  (let ((rs (stp-rules (lambda () (integrate stp-tors7 'x)))))
+  (let ((rs (stp-rules (lambda () (without-rubi (lambda () (integrate stp-tors7 'x)))))))
     (assert-equal rs '(integration simplify-integrand alg-integration alg-curve alg-hermite alg-residues alg-torsion-bound
                        alg-principal alg-certificate))))
 
