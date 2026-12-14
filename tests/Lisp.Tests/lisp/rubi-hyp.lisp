@@ -35,28 +35,30 @@
 
 (deftest "rubi-hyp/1: DeactivateTrigAux — шесть голов, все клаузы 6213-6218"
   ; sinh z -> -I sin[I z], cosh z -> cos[I z], tanh z -> -I tan[I z],
-  ; coth z -> I cot[I z], sech z -> sec[I z], csch z -> I csc[I z]
-  (assert-same (rubi::rubi-deactivate-trig-aux '(sinh x) 'x) '(* -1 %i (sin (* %i x))))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(cosh x) 'x) '(cos (* %i x)))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(tanh x) 'x) '(* -1 %i (tan (* %i x))))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(coth x) 'x) '(* %i (cot (* %i x))))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(sech x) 'x) '(sec (* %i x)))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(csch x) 'x) '(* %i (csc (* %i x)))))
+  ; coth z -> I cot[I z], sech z -> sec[I z], csch z -> I csc[I z].
+  ; RUBI.INERT.HEADS: sin/cos/… инертной записи источника — отдельные символы порта (i-sin…i-csc),
+  ; поэтому клаузы 6213-6218 дают i-имена: гиперболическая голова сводится сразу в инертную запись.
+  (assert-same (rubi::rubi-deactivate-trig-aux '(sinh x) 'x) '(* -1 %i (i-sin (* %i x))))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(cosh x) 'x) '(i-cos (* %i x)))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(tanh x) 'x) '(* -1 %i (i-tan (* %i x))))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(coth x) 'x) '(* %i (i-cot (* %i x))))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(sech x) 'x) '(i-sec (* %i x)))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(csch x) 'x) '(* %i (i-csc (* %i x)))))
 
 (deftest "rubi-hyp/1: DeactivateTrigAux — линейный аргумент a+b*x, v = ExpandToSum[I*z] (6211)"
-  ; expand распределяет I по сумме, как ExpandToSum в исходнике
+  ; expand распределяет I по сумме, как ExpandToSum в исходнике; голова — инертная (RUBI.INERT.HEADS)
   (assert-same (rubi::rubi-deactivate-trig-aux '(sinh (+ a (* b x))) 'x)
-                '(* -1 %i (sin (+ (* %i a) (* %i b x)))))
-  (assert-true (rubi::rubi-has-head? (rubi::rubi-deactivate-trig-aux '(cosh (+ c (* d x))) 'x) 'cos)))
+                '(* -1 %i (i-sin (+ (* %i a) (* %i b x)))))
+  (assert-true (rubi::rubi-has-head? (rubi::rubi-deactivate-trig-aux '(cosh (+ c (* d x))) 'x) 'i-cos)))
 
 (deftest "rubi-hyp/1: DeactivateTrigAux — подделки: нелинейный аргумент и обычная тригонометрия"
   ; LinearQ[u[[1]],x] ложно для x^2 — гиперболическая клауза не применяется (6210)
   (assert-same (rubi::rubi-deactivate-trig-aux '(sinh (^ x 2)) 'x) '(sinh (^ x 2)))
   ; тригонометрическая клауза 6201 к гиперболическим головам не применяется (иначе подмена на sec/csc)
-  (assert-true (not (rubi::rubi-has-head? (rubi::rubi-deactivate-trig-aux '(tanh a) 'x) 'sec)))
-  ; обычная тригонометрия идёт прежним путём: фаза Pi у tan снимается
-  (assert-same (rubi::rubi-deactivate-trig-aux '(sin (+ a (* b x))) 'x) '(sin (+ a (* b x))))
-  (assert-same (rubi::rubi-deactivate-trig-aux '(tan (+ pi (* 2 x))) 'x) '(tan (* 2 x))))
+  (assert-true (not (rubi::rubi-has-head? (rubi::rubi-deactivate-trig-aux '(tanh a) 'x) 'i-sec)))
+  ; обычная тригонометрия идёт прежним путём: фаза Pi у tan снимается, голова переименовывается (6180)
+  (assert-same (rubi::rubi-deactivate-trig-aux '(sin (+ a (* b x))) 'x) '(i-sin (+ a (* b x))))
+  (assert-same (rubi::rubi-deactivate-trig-aux '(tan (+ pi (* 2 x))) 'x) '(i-tan (* 2 x))))
 
 
 ; --- 2) rubi-simplify-inert: гиперболические входы (точка нормализации, engine.lisp) ---

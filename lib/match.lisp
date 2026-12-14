@@ -159,8 +159,13 @@
 ; RUBI.CH4: головы csc/cot/sec (образцы Rubi, 905/528/400 вхождений) — это обратные sin/tan/cos у выражения:
 ; упрощатель порта переписывает Csc[x] -> 1/Sin[x], Cot[x] -> 1/Tan[x], Sec[x] -> 1/Cos[x]. Приводим обе
 ; стороны сопоставления к одной форме степенями (тождество точное, новых совпадений по смыслу не даёт).
+; RUBI.INERT.HEADS: инертные головы (i-csc…i-sec) — отдельные символы порта; в старой форме они сводятся
+; так же, к степеням i-sin/i-tan/i-cos (в источнике инертные csc/sec ведут себя как обычные).
 (define (ac-trig-reciprocal-of h)
-  (cond ((equal? h 'csc) 'sin) ((equal? h 'cot) 'tan) ((equal? h 'sec) 'cos) (else #f)))
+  (cond ((or (equal? h 'csc) (equal? h 'i-csc)) (if (equal? h 'i-csc) 'i-sin 'sin))
+        ((or (equal? h 'cot) (equal? h 'i-cot)) (if (equal? h 'i-cot) 'i-tan 'tan))
+        ((or (equal? h 'sec) (equal? h 'i-sec)) (if (equal? h 'i-sec) 'i-cos 'cos))
+        (else #f)))
 (define (ac-norm-collapse-pow e)
   ; (^ (^ x a) b) -> (^ x (* a b)) при числовых a и ЦЕЛОМ b (иначе — как есть): при дробном b свёртка неверна для x < 0
   ; ((u²)^(1/2) = |u|, а не u; (1/s)^(1/2) ≠ s^(−1/2)) — пилот c1b8d62: ∫√((5x+3)²) давал (5x+3)²/10 через правило 1.1.1.1 #4

@@ -4,7 +4,7 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Отличия единой формы: ("id" образец головы мин-множителей показатели класс); образцы уже нормализованы (rubi-nf, tools/rubi/precompute.mjs). Файл читается всегда.
 (rubi-rules-nf-data '(
-  ("Rubi 4.5.9 #5" (^ (+ ?a. (* ?b. (^ (sec (+ ?d. (* ?e. x))) ?n.)) (* ?c. (^ (sec (+ ?d. (* ?e. x))) ?n2.))) -1) (sec sec +) 0 (-1) inert)
-  ("Rubi 4.5.9 #6" (^ (+ ?a. (* ?b. (^ (csc (+ ?d. (* ?e. x))) ?n.)) (* ?c. (^ (csc (+ ?d. (* ?e. x))) ?n2.))) -1) (csc csc +) 0 (-1) inert)
-  ("Rubi 4.5.9 #25" (* (+ ?A (* ?B. (sec (+ ?d. (* ?e. x))))) (^ (+ ?a. (* ?b. (sec (+ ?d. (* ?e. x)))) (* ?c. (^ (sec (+ ?d. (* ?e. x))) 2))) -1)) (sec sec + sec +) 2 (2 -1) inert)
-  ("Rubi 4.5.9 #26" (* (+ ?A (* ?B. (csc (+ ?d. (* ?e. x))))) (^ (+ ?a. (* ?b. (csc (+ ?d. (* ?e. x)))) (* ?c. (^ (csc (+ ?d. (* ?e. x))) 2))) -1)) (csc csc + csc +) 2 (2 -1) inert)))
+  ("Rubi 4.5.9 #5" (^ (+ ?a. (* ?b. (^ (i-sec (+ ?d. (* ?e. x))) ?n.)) (* ?c. (^ (i-sec (+ ?d. (* ?e. x))) ?n2.))) -1) (i-sec i-sec +) 0 (-1) inert)
+  ("Rubi 4.5.9 #6" (^ (+ ?a. (* ?b. (^ (i-csc (+ ?d. (* ?e. x))) ?n.)) (* ?c. (^ (i-csc (+ ?d. (* ?e. x))) ?n2.))) -1) (i-csc i-csc +) 0 (-1) inert)
+  ("Rubi 4.5.9 #25" (* (+ ?A (* ?B. (i-sec (+ ?d. (* ?e. x))))) (^ (+ ?a. (* ?b. (i-sec (+ ?d. (* ?e. x)))) (* ?c. (^ (i-sec (+ ?d. (* ?e. x))) 2))) -1)) (i-sec i-sec + i-sec +) 2 (2 -1) inert)
+  ("Rubi 4.5.9 #26" (* (+ ?A (* ?B. (i-csc (+ ?d. (* ?e. x))))) (^ (+ ?a. (* ?b. (i-csc (+ ?d. (* ?e. x)))) (* ?c. (^ (i-csc (+ ?d. (* ?e. x))) 2))) -1)) (i-csc i-csc + i-csc +) 2 (2 -1) inert)))

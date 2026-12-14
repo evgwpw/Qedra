@@ -4,5 +4,5 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Отличия единой формы: ("id" образец головы мин-множителей показатели класс); образцы уже нормализованы (rubi-nf, tools/rubi/precompute.mjs). Файл читается всегда.
 (rubi-rules-nf-data '(
-  ("Rubi 4.5.4.1 #10" (* (+ ?A. (* ?B. (csc (+ ?e. (* ?f. x)))) (* ?C. (^ (csc (+ ?e. (* ?f. x))) 2))) (^ (+ ?a (* ?b. (csc (+ ?e. (* ?f. x))))) -1)) (csc + csc csc +) 2 (-1 2) inert)
-  ("Rubi 4.5.4.1 #11" (* (+ ?A. (* ?C. (^ (csc (+ ?e. (* ?f. x))) 2))) (^ (+ ?a (* ?b. (csc (+ ?e. (* ?f. x))))) -1)) (csc + csc) 2 (-1 2) inert)))
+  ("Rubi 4.5.4.1 #10" (* (+ ?A. (* ?B. (i-csc (+ ?e. (* ?f. x)))) (* ?C. (^ (i-csc (+ ?e. (* ?f. x))) 2))) (^ (+ ?a (* ?b. (i-csc (+ ?e. (* ?f. x))))) -1)) (i-csc + i-csc i-csc +) 2 (-1 2) inert)
+  ("Rubi 4.5.4.1 #11" (* (+ ?A. (* ?C. (^ (i-csc (+ ?e. (* ?f. x))) 2))) (^ (+ ?a (* ?b. (i-csc (+ ?e. (* ?f. x))))) -1)) (i-csc + i-csc) 2 (-1 2) inert)))

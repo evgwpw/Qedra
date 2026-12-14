@@ -7,31 +7,35 @@
 
 (deftest "rubi-r175: Unify не трогает произведение двух x-зависимых множителей (IUF.m:7294)"
   ; cos[v]^-4 рядом с (a+b sin[v])^m остаётся cos: источник не обходит аргументы произведения (правило 4.1.1.2)
+  ; RUBI.INERT.HEADS: вход активный — Unify его не меняет (инертные клаузы работают с инертной записью),
+  ; поэтому и ответ в активной записи; инертную даёт rubi-inert-normalize-trig (вторая проверка).
   (assert-equal '(* (^ (+ a (* b (sin x))) -2) (^ (cos x) -4))
                 (rubi::rubi-unify-inert-trig-function '(* (^ (+ a (* b (sin x))) -2) (^ (cos x) -4)) 'x))
-  (assert-equal '(* (^ (+ a (* b (sin x))) -2) (+ e (* f x)) (cos x))
+  (assert-equal '(* (^ (+ a (* b (i-sin x))) -2) (+ e (* f x)) (i-cos x))
                 (rubi::rubi-inert-normalize-trig '(* (^ (+ a (* b (sin x))) -2) (+ e (* f x)) (cos x)) 'x)))
 
 (deftest "rubi-r175: первая клауза DeactivateTrig — (c+dx)^m (a+b trig[e+fx])^n (IUF.m:6189-6191)"
-  (assert-equal '(* (^ x -1) (sin (+ (* 1/2 pi) x)))
+  (assert-equal '(* (^ x -1) (i-sin (+ (* 1/2 pi) x)))
                 (rubi::rubi-inert-normalize-trig '(* (^ x -1) (cos x)) 'x))
-  (assert-equal '(* (^ (+ 1 x) 2) (^ (+ a (* b (sin (+ (* 1/2 pi) x)))) -1))
+  (assert-equal '(* (^ (+ 1 x) 2) (^ (+ a (* b (i-sin (+ (* 1/2 pi) x)))) -1))
                 (rubi::rubi-inert-normalize-trig '(* (^ (+ 1 x) 2) (^ (+ a (* b (cos x))) -1)) 'x))
   ; база не линейна — клауза не подходит
   (assert-equal #f (rubi::rubi-deactivate-trig-lin '(* (^ (^ x 2) -1) (cos x)) 'x)))
 
 (deftest "rubi-r175: Fix сводит sec/csc рядом с суммой по sin/cos (IUF.m:6376-6446)"
-  (assert-equal '(* (^ (+ a (* b (sin x))) -5/2) (^ (cos x) -4))
+  ; RUBI.INERT.HEADS: правило записано в инертных головах источника — ответ в инертной записи,
+  ; порядок множителей — как у клаузы (сумма, затем cos).
+  (assert-equal '(* (^ (+ a (* b (i-sin x))) -5/2) (^ (i-cos x) -4))
                 (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 4) (^ (+ a (* b (sin x))) -5/2)) 'x))
   ; слагаемое b·sin² в (a+b sin²)^p — PowerOfInertTrigSumQ (6488): раньше не узнавалось
   (assert-equal #t (rubi::rubi-power-of-inert-trig-sumq '(^ (+ a (* b (^ (sin x) 2))) -1/2) 'sin 'x))
-  (assert-equal '(* (^ (+ a (* b (^ (sin x) 2))) -1/2) (^ (sin x) -2))
+  (assert-equal '(* (^ (+ a (* b (^ (i-sin x) 2))) -1/2) (^ (i-sin x) -2))
                 (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (+ a (* b (^ (sin x) 2))) -1/2)) 'x)))
 
 (deftest "rubi-r175: правая часть клаузы не вычисляет tan/sec ядром (инертные головы, IUF.m:6393)"
   ; cos[v]^5 рядом с (a+b tan)^p: sec[v]^(-5) и tan[v] остаются головами, а не sin·cos^-1 / cos^5
   (rubi-warm-up)   ; единая форма (ac-norm не переписывает tan/sec) выставляется первым вызовом движка
-  (assert-equal '(* (^ (+ a (* %i a (tan x))) 3/2) (^ (sec x) -5))
+  (assert-equal '(* (^ (+ a (* %i a (i-tan x))) 3/2) (^ (i-sec x) -5))
                 (rubi::rubi-fix-inert-trig-function '(* (^ (+ a (* %i a (tan x))) 3/2) (^ (cos x) 5)) 'x)))
 
 (deftest "rubi-r175: (a+a tan)^(3/2) cos^5 берётся (4.3.1.2)"

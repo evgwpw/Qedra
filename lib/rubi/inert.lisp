@@ -147,9 +147,22 @@
 (define (rubi-ih-off e) (rubi-ih-walk e rubi-ih-off-alist))
 (define (rubi-fix-inert-opaque u x) (rubi-ih-on (rubi-fix-inert-trig-function (rubi-ih-off u) x)))
 (define (rubi-unify-inert-opaque u x) (rubi-ih-on (rubi-unify-inert-trig-function (rubi-ih-off u) x)))
+; RUBI.INERT.HEADS: вычисление правой части клаузы (eval) требует, чтобы голова была определена; инертные
+; i-имена ядру неизвестны, поэтому узел (i-sin a) превращается в (list (quote i-sin) a): голова остаётся
+; головой, аргументы вычисляются. До этого шага головы инертной записи совпадали с активными (sin), и eval
+; работал сам; на отдельных символах он падал «Неизвестный символ: i-sin», клауза возвращала вход
+; (так не срабатывали 7139 на одиночной sec, 6588 на сумме с cos и 6266 на cos*csc).
+(define (rubi-inert-quote-heads e)
+  (cond ((not (pair? e)) e)
+        ((and (symbol? (car e)) (member? (car e) (rubi-inert-trig-heads)))
+         (cons 'list (cons (list 'quote (car e))
+                           (map rubi-inert-quote-heads (cdr e)))))
+        (else (cons (car e) (map rubi-inert-quote-heads (cdr e))))))
+
 (define (rubi-inert-eval-rhs binds x expr)
   (rubi-ih-off
-   (rubi-inert-eval (map (lambda (b) (list (car b) (rubi-ih-on (cadr b)))) binds) x (rubi-ih-on expr))))
+   (rubi-inert-eval (map (lambda (b) (list (car b) (rubi-ih-on (cadr b)))) binds) x
+                    (rubi-inert-quote-heads (rubi-ih-on expr)))))
 
 (define rubi-inert-depth 0)
 (define rubi-inert-depth-max 48)
@@ -172,22 +185,34 @@
 
 (define (rubi-inert-first-binds prep ne x cnd)
   (let ((b (ac-match-prepared prep ne #f #t)))
-    (cond ((not b) #f)
-          ((and (rubi-inert-x-ok? b x) (rubi-inert-cond-ok? b x cnd)) b)
-          (else
-           ; перебор всех решений: с ac-id-skip необязательная переменная может остаться без аргумента
-           ; не только в хвосте, поэтому один элемент попадает в разные переменные образца
-           ; (исходник Rubi перебирает и так: (* ?f. ?x) против x даёт и (?f x, ?x 1), и (?f 1, ?x x))
-           (let ((old match::ac-id-skip))
-             (set! match::ac-id-skip #t)
-             (let* ((all (try (ac-match-prepared prep ne #f #t #t) (lambda (e) #f)))
-                    (hit (let loop ((bs all))
-                           (cond ((not (pair? bs)) #f)
-                                 ((and (rubi-inert-x-ok? (car bs) x) (rubi-inert-cond-ok? (car bs) x cnd))
-                                  (car bs))
-                                 (else (loop (cdr bs)))))))
-               (set! match::ac-id-skip old)
-               hit))))))
+    (if b
+        (rubi-inert-binds-check prep b ne x cnd)
+        ; RUBI.INERT.HEADS: клаузы написаны инертными головами источника (i-sin…i-csc). Пока головы были
+        ; одним символом, образец совпадал и с активной записью напрямую; теперь активный вход
+        ; сопоставляется с переименованной записью (только имена — без сдвига фазы и без Fix/Unify).
+        (let ((al2 (rubi-inert-alias ne)))
+          (if al2
+              (let ((b2 (ac-match-prepared prep al2 #f #t)))
+                (and b2 (rubi-inert-binds-check prep b2 al2 x cnd)))
+              #f)))))
+
+; решение образца b (на выражении ne) проходит проверку ?x и условия клаузы; иначе — перебор всех решений
+(define (rubi-inert-binds-check prep b ne x cnd)
+  (cond ((and (rubi-inert-x-ok? b x) (rubi-inert-cond-ok? b x cnd)) b)
+        (else
+         ; перебор всех решений: с ac-id-skip необязательная переменная может остаться без аргумента
+         ; не только в хвосте, поэтому один элемент попадает в разные переменные образца
+         ; (исходник Rubi перебирает и так: (* ?f. ?x) против x даёт и (?f x, ?x 1), и (?f 1, ?x x))
+         (let ((old match::ac-id-skip))
+           (set! match::ac-id-skip #t)
+           (let* ((all (try (ac-match-prepared prep ne #f #t #t) (lambda (e) #f)))
+                  (hit (let loop ((bs all))
+                         (cond ((not (pair? bs)) #f)
+                               ((and (rubi-inert-x-ok? (car bs) x) (rubi-inert-cond-ok? (car bs) x cnd))
+                                (car bs))
+                               (else (loop (cdr bs)))))))
+             (set! match::ac-id-skip old)
+             hit)))))
 
 
 ; Применяет первую подходящую клаузу таблицы (порядок — как в IUF.m). Это переписывание ОДНОГО узла:

@@ -4,4 +4,4 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Отличия единой формы: ("id" образец головы мин-множителей показатели класс); образцы уже нормализованы (rubi-nf, tools/rubi/precompute.mjs). Файл читается всегда.
 (rubi-rules-nf-data '(
-  ("Rubi 4.3.1.1 #12" (^ (+ ?a (* ?b. (tan (+ ?c. (* ?d. x))))) -1) (tan +) 0 (-1) inert)))
+  ("Rubi 4.3.1.1 #12" (^ (+ ?a (* ?b. (i-tan (+ ?c. (* ?d. x))))) -1) (i-tan +) 0 (-1) inert)))

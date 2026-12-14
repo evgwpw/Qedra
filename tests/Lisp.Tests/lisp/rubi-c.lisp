@@ -181,26 +181,30 @@
   (assert-equal '(cos (+ (* 1/4 pi) u)) (rubi::rubi-reduce-inert-trig 'cos 1/4 'u)))
 
 (deftest "rubi-c: DeactivateTrigAux сводит фазу только у линейного аргумента (IUF.m:6198-6219)"
-  (assert-equal '(- (sin x)) (rubi::rubi-deactivate-trig-aux '(sin (+ x pi)) 'x))
-  (assert-equal '(cos (* 2 x)) (rubi::rubi-deactivate-trig-aux '(cos (* 2 x)) 'x))
-  ; нелинейный аргумент не трогаем (6201: TrigQ && LinearQ)
+  ; RUBI.INERT.HEADS: активная голова линейного аргумента сначала переименовывается в инертный символ
+  ; (DeactivateTrig, IUF.m:6180), и фаза сводится уже у него: (- (i-sin x)), а не (- (sin x)).
+  (assert-equal '(- (i-sin x)) (rubi::rubi-deactivate-trig-aux '(sin (+ x pi)) 'x))
+  (assert-equal '(i-cos (* 2 x)) (rubi::rubi-deactivate-trig-aux '(cos (* 2 x)) 'x))
+  ; нелинейный аргумент не трогаем (6201: TrigQ && LinearQ) — голова остаётся активной
   (assert-equal '(sin (^ x 2)) (rubi::rubi-deactivate-trig-aux '(sin (^ x 2)) 'x)))
 
 (deftest "rubi-c: UnifyInertTrigFunction — cos/cot/csc в sin/tan/sec (IUF.m:6549-7362)"
-  ; Единая форма: клаузы работают на инертных головах — cot и sec^2 переписываются сдвигом фазы,
-  ; csc^4 сводится к степени sin обходом аргументов (RUBI.SYM.5)
+  ; RUBI.INERT.HEADS: таблица клауз написана в инертных именах источника (строчные sin…csc = i-sin…i-csc),
+  ; поэтому вход — инертная запись; активную к ней приводит DeactivateTrig (переименование, затем Fix/Unify).
+  ; Единая форма (with-form #t): ac-norm инертные головы не переписывает.
   (with-form #t
    (lambda ()
-     (assert-equal '(sin (+ (* 1/2 pi) x)) (rubi::rubi-unify-inert-trig-function '(cos x) 'x))
-     (assert-equal '(^ (sin (+ (* 1/2 pi) x)) 3) (rubi::rubi-unify-inert-trig-function '(^ (cos x) 3) 'x))
+     (assert-equal '(i-sin (+ (* 1/2 pi) x)) (rubi::rubi-unify-inert-trig-function '(i-cos x) 'x))
+     (assert-equal '(^ (i-sin (+ (* 1/2 pi) x)) 3) (rubi::rubi-unify-inert-trig-function '(^ (i-cos x) 3) 'x))
      ; R175.LOSS: инертные головы tan/cot/sec/csc в правой части клаузы не вычисляются ядром (IUF.m: cot[v] -> -tan[v+Pi/2])
-     (assert-equal '(* -1 (tan (+ (* 1/2 pi) x)))
-                   (rubi::rubi-unify-inert-trig-function '(cot x) 'x))
+     (assert-equal '(* -1 (i-tan (+ (* 1/2 pi) x)))
+                   (rubi::rubi-unify-inert-trig-function '(i-cot x) 'x))
      ; RUBI.SYM.5: обход аргументов в Unify доводит клаузу csc^m -> sin^-m и до голой степени —
-     ; (^ (csc x) 4) -> (^ (sin x) -4)
-     (assert-equal '(^ (sin x) -4) (rubi::rubi-unify-inert-trig-function '(^ (csc x) 4) 'x))
-     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 2) (rubi::rubi-unify-inert-trig-function '(^ (sec x) 2) 'x))
-     (assert-equal '(* a (sin (+ (* 1/2 pi) x))) (rubi::rubi-unify-inert-trig-function '(* a (cos x)) 'x)))))
+     ; (^ (i-csc x) 4) -> (^ (i-sin x) -4)
+     (assert-equal '(^ (i-sin x) -4) (rubi::rubi-unify-inert-trig-function '(^ (i-csc x) 4) 'x))
+     ; 7139: (a+b sec)^n -> csc[v+Pi/2]^n; голый sec — вырожденный случай a=0, b=1
+     (assert-equal '(^ (i-csc (+ (* 1/2 pi) x)) 2) (rubi::rubi-unify-inert-trig-function '(^ (i-sec x) 2) 'x))
+     (assert-equal '(* a (i-sin (+ (* 1/2 pi) x))) (rubi::rubi-unify-inert-trig-function '(* a (i-cos x)) 'x)))))
 
 (deftest "rubi-c: вход в единой форме не упрощается (rubi-nf), sec^2 остаётся головой"
   ; RUBI.FLAGS.A: маскировка инертных голов вокруг simplify удалена вместе с прежней формой входа.
@@ -218,7 +222,7 @@
      (assert-equal '(^ (cos x) 3) (rubi::rubi-simplify-inert '(^ (cos x) 3) 'x))
      (assert-equal '(* (^ (sin x) 4) (^ (cos x) 3))
                    (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (^ (cos x) 3)) 'x))
-     ; sec остаётся головой (как в исходнике Rubi)
-     (assert-equal '(* (^ (sin x) 4) (sec x)) (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (sec x)) 'x))
+     ; RUBI.RHS.SOURCE-FORM §1: m = 4, n = −1 → k = min(4, 1) = 1, т. е. Tan·Sin³ (в autoeval.md: Sin^n·Cos^-1 имеет 5 входов и 0 ответов)
+     (assert-equal '(* (tan x) (^ (sin x) 3)) (rubi::rubi-simplify-inert '(* (^ (sin x) 4) (sec x)) 'x))
      ; rubi-nf приводит √u к степени 1/2, cos-форма при этом сохраняется
      (assert-equal '(^ (* a (^ (cos x) 2)) 1/2) (rubi::rubi-simplify-inert '(sqrt (* a (^ (cos x) 2))) 'x)))))
