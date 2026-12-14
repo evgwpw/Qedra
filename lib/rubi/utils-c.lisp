@@ -5,23 +5,27 @@
 ; TrigSimplifyQ) определены в utils.lisp и здесь не переопределяются.
 (module rubi)
 
-; Есть ли в выражении голова тригонометрии. В порте инертных голов нет (rubi-sin строит обычный sin),
-; поэтому «инертная тригонометрия» и обычная — одно и то же.
+; Есть ли в выражении голова тригонометрии (активной: sin…csc, sinh…csch). Инертные головы порта —
+; отдельные символы i-sin…i-csc (RUBI.INERT.HEADS), их проверяют rubi-inert-trig-free-q и rubi-inert-head-q.
 (define (rubi-has-trig-head? u)
   (cond ((not (pair? u)) #f)
         ((member? (car u) (rubi-trig-heads)) #t)
         (else (any? rubi-has-trig-head? (cdr u)))))
 
-; InertTrigFreeQ[u] — IUF.m:6173: u свободно от (инертных) тригонометрических функций.
-(define (rubi-inert-trig-free-q u) (not (rubi-has-trig-head? u)))
+; InertTrigFreeQ[u] — IUF.m:6173: u свободно от инертных тригонометрических функций (шесть строчных голов).
+; Индексы выражений на пути бывают в обеих записях: правые части правил дают активные головы, а подзадача
+; проходит шлюз DeactivateTrig и уже инертна. Поэтому «свободно» = нет ни инертных, ни активных голов.
+(define (rubi-inert-trig-free-q u)
+  (not (or (rubi-inert-head-present? u) (rubi-has-trig-head? u))))
 
 ; Правило 4.7.5 #70 (ExpandTrig, IUF.m:6148) в источнике срабатывает только на инертную тригонометрию
-; (условие Not[InertTrigFreeQ[u]] проверяет головы sin/cos/tan/cot/sec/csc — строчные, не Sin/Cos):
-; активные Sin/Cos его не запускают. В порте инертных голов нет, их роль играют оставленные головами
-; sec/csc/tan/cot (RUBI.FLAGS.A), поэтому для раскрытия проверяем наличие такой головы — иначе
-; раскрытие шло и на активном cos/(a+b sin)^n (класс K3: форму (a+b sin)^-2 терял 4.7.6 #19).
+; (условие Not[InertTrigFreeQ[u]] — шесть строчных голов); активные Sin/Cos его не запускают. В порте
+; инертные головы — символы i-sin…i-csc; к ним добавлены оставленные головами sec/csc/tan/cot активной
+; записи (RUBI.FLAGS.A) — иначе раскрытие шло бы и на активном cos/(a+b sin)^n (класс K3: форму
+; (a+b sin)^-2 терял 4.7.6 #19).
 (define (rubi-inert-head-q u)
   (cond ((not (pair? u)) #f)
+        ((member? (car u) (rubi-inert-trig-heads)) #t)
         ((member? (car u) (list 'sec 'csc 'tan 'cot)) #t)
         (else (any? rubi-inert-head-q (cdr u)))))
 

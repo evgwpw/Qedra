@@ -38,6 +38,15 @@
 
 
 
+; RUBI.RHS.SOURCE-FORM (P0): в форму входит автовычисление §1 research/rubi/autoeval.md — множители
+; F[u]^e с ЦЕЛЫМ e (Sin..Csc, Sinh..Csch) одного аргумента сводятся к Sin^m·Cos^n и выдаются по таблице
+; знаков (Sin·Sec → Tan, Cos·Csc → Cot, Sin²·Cos^-1 → Tan·Sin, Csc^-1 → Sin …); руки голов не раскрываются.
+; §3 того же документа (чётность по знаку аргумента, сдвиг на k·Pi/2) в форму НЕ включён: в порте активная и
+; инертная головы — один символ (inert.lisp:5-7), и сдвиг переписывает инертные формы правил (4.3.10 #5
+; ждёт Tan[Pi/2 + %i x], после сдвига получает Cot[%i x] и задача перестаёт браться). Различение активных
+; и инертных голов — отдельный шаг (research/rubi/crutch-audit.md § 2.3(5)).
+; 2^(1/2) · 2^(1/2) = 2 и т. п. — см. ниже.
+
 ; ---------- мелочи ----------
 (define (nf-neg x)
   (if (number? x) (- 0 x) (nf-times (list -1 x))))
@@ -210,6 +219,12 @@
           ((equal? c2 1) (if (null? (cdr rs)) (car rs) (cons '* rs)))
           (else (cons '* (cons c2 rs))))))
 
+; −1·(a+b) → −a−b (autoeval.md §3: ровно произведение −1 на сумму); иначе #f
+(define (nf-neg-of-sum c rs)
+  (if (and (equal? c -1) (= (length rs) 1) (pair? (car rs)) (equal? (car (car rs)) '+))
+      (nf-plus (map (lambda (t) (nf-times (list -1 t))) (cdr (car rs))))
+      #f))
+
 (define (nf-times fs)
   (let* ((fs (nf-flatten-in '* fs '()))
          (coef (foldl * 1 (filter number? fs)))
@@ -217,10 +232,15 @@
     (if (equal? coef 0)
         0
         (let* ((merged (if (null? rest) '() (nf-merge-bases rest)))
-               (flat (nf-flatten-in '* merged '())))
-          (if (equal? flat merged)
-              (nf-times-fin coef merged)
-              (nf-times (cons coef flat)))))))
+               (folded (nf-pair-fold (nf-pair-fold merged nf-tri-grades nf-tri-names)
+                                     nf-hyp-grades nf-hyp-names))
+               (flat (nf-flatten-in '* folded '()))
+               (ns (nf-neg-of-sum coef flat)))
+          (cond (ns ns)
+                ((equal? flat folded)
+                 (let ((t (nf-times-fin coef folded)))
+                   (if (equal? t 0) 0 t)))
+                (else (nf-times (cons coef flat))))))))
 
 ; ---------- степени ----------
 (define (nf-rep b n) (if (< n 1) '() (cons b (nf-rep b (- n 1)))))
@@ -273,6 +293,13 @@
               (number? (cadr b)) (nf-exact? (cadr b)) (> (cadr b) 0) (not (equal? (cadr b) 1)))
          (nf-times (list (nf-num-pow (cadr b) e)
                          (nf-pow (if (null? (cdddr b)) (caddr b) (cons '* (cddr b))) e))))
+        ; целая степень одной тригонометрической/гиперболической головы — по таблице §1 (Sec^-1 → Cos,
+        ; Csc^-1 → Sin, Tan^-1 → Cot, Cosh^2·Sech^-1 → …); иначе степень остаётся как есть (Tan^n не раскрывается)
+        ((and (integer? e) (pair? b) (= (length b) 2)
+              (or (nf-grade (car b) nf-tri-grades) (nf-grade (car b) nf-hyp-grades)))
+         (let ((fs (nf-pair-fold (nf-pair-fold (list (list '^ b e)) nf-tri-grades nf-tri-names)
+                                 nf-hyp-grades nf-hyp-names)))
+           (if (null? fs) 1 (nf-times fs))))
         ; (u^a)^n = u^(a n) при целом n (верно на любой ветви и при символьном a); результат — снова степень (u^(a n))
         ((and (pair? b) (equal? (car b) '^) (= (length b) 3) (integer? e))
          (nf-pow (cadr b) (nf-times (list (caddr b) e))))
@@ -281,7 +308,88 @@
          (nf-times (map (lambda (f) (nf-pow f e)) (cdr b))))
         (else (list '^ b e))))
 
+; ---------- автовычисления §1 и §3 (research/rubi/autoeval.md) ----------
+; §1: для каждого аргумента u множители F[u]^e с ЦЕЛЫМ e (F из Sin..Csc; отдельно Sinh..Csch) сводятся
+; к Sin^m·Cos^n и выдаются по таблице знаков. Дробные и символьные показатели не участвуют и голов не меняют (Т).
+; (голова dM dN): вклад множителя F[u]^e в m,n (m += dM·e, n += dN·e)
+(define nf-tri-grades '((sin 1 0) (cos 0 1) (tan 1 -1) (cot -1 1) (sec 0 -1) (csc -1 0)))
+(define nf-hyp-grades '((sinh 1 0) (cosh 0 1) (tanh 1 -1) (coth -1 1) (sech 0 -1) (csch -1 0)))
+(define nf-tri-names '(sin cos tan cot sec csc))
+(define nf-hyp-names '(sinh cosh tanh coth sech csch))
+
+(define (nf-grade h grades)
+  (let ((r (assoc h grades)))
+    (if r (cons (cadr r) (caddr r)) #f)))
+
+(define (nf-emit-pow base e)
+  (cond ((equal? e 0) '())
+        ((equal? e 1) (list base))
+        (else (list (list '^ base e)))))
+
+; выдача по таблице знаков autoeval.md §1; names = (sin cos tan cot sec csc), arg — общий аргумент
+(define (nf-grades-emit names m n arg)
+  (let* ((h1 (car names)) (h2 (cadr names)) (h3 (caddr names))
+         (h4 (cadddr names)) (h5 (car (cddddr names))) (h6 (cadr (cddddr names)))
+         (p1 (list h1 arg)) (p2 (list h2 arg)) (p3 (list h3 arg))
+         (p4 (list h4 arg)) (p5 (list h5 arg)) (p6 (list h6 arg)))
+    (cond ((and (> m 0) (< n 0))
+           (let ((k (min m (- 0 n))))
+             (append (nf-emit-pow p3 k) (nf-emit-pow p1 (- m k)) (nf-emit-pow p5 (- (- 0 n) k)))))
+          ((and (< m 0) (> n 0))
+           (let ((k (min (- 0 m) n)))
+             (append (nf-emit-pow p4 k) (nf-emit-pow p6 (- (- 0 m) k)) (nf-emit-pow p2 (- n k)))))
+          ((and (>= m 0) (>= n 0)) (append (nf-emit-pow p1 m) (nf-emit-pow p2 n)))
+          (else (append (nf-emit-pow p6 (- 0 m)) (nf-emit-pow p5 (- 0 n)))))))
+
+; множитель -> (аргумент голова показатель) для голов семейства с целым показателем, иначе #f
+(define (nf-pair-key f grades)
+  (let* ((pow? (and (pair? f) (equal? (car f) '^) (= (length f) 3)))
+         (b (if pow? (cadr f) f))
+         (e (if pow? (caddr f) 1)))
+    (if (and (pair? b) (= (length b) 2) (nf-grade (car b) grades) (integer? e))
+        (list (cadr b) (car b) e)
+        #f)))
+
+(define (nf-pair-args fs grades acc)
+  (if (null? fs)
+      acc
+      (let ((k (nf-pair-key (car fs) grades)))
+        (nf-pair-args (cdr fs) grades (if (and k (not (member? (car k) acc))) (append acc (list (car k))) acc)))))
+
+(define (nf-pair-sum fs grades arg)
+  (foldl (lambda (acc f)
+           (let ((k (nf-pair-key f grades)))
+             (if (and k (equal? (car k) arg))
+                 (let ((g (nf-grade (cadr k) grades)) (e (caddr k)))
+                   (cons (+ (car acc) (* (car g) e)) (+ (cdr acc) (* (cdr g) e))))
+                 acc)))
+         (cons 0 0) fs))
+
+(define (nf-pair-drop fs grades arg)
+  (filter (lambda (f) (let ((k (nf-pair-key f grades))) (not (and k (equal? (car k) arg))))) fs))
+
+; вставка выдачи на место первого множителя группы (порядок остальных сохраняется)
+(define (nf-pair-insert fs grades arg em)
+  (cond ((null? fs) '())
+        (else
+         (let ((k (nf-pair-key (car fs) grades)))
+           (if (and k (equal? (car k) arg))
+               (append em (nf-pair-drop (cdr fs) grades arg))
+               (cons (car fs) (nf-pair-insert (cdr fs) grades arg em)))))))
+
+; один проход по аргументам: группа заменяется выдачей (она — неподвижная точка таблицы)
+(define (nf-pair-fold fs grades names)
+  (let ((args (nf-pair-args fs grades '())))
+    (let loop ((as args) (out fs))
+      (if (null? as)
+          out
+          (let* ((arg (car as))
+                 (mn (nf-pair-sum out grades arg))
+                 (em (nf-grades-emit names (car mn) (cdr mn) arg)))
+            (loop (cdr as) (nf-pair-insert out grades arg em)))))))
+
 ; ---------- вход ----------
+; аргумент «отрицательного вида»: число < 0, коэффициент первого слагаемого суммы < 0, произведение с c < 0
 (define (nf-ex e)
   (cond ((number? e) e)
         ((symbol? e) (if (equal? e 'I) '%i e))
@@ -305,6 +413,9 @@
                  ((equal? h '+) (nf-plus (map nf-ex (cdr e))))
                  ((equal? h '*) (nf-times (map nf-ex (cdr e))))
                  ((and (equal? h '^) (= (length e) 3)) (nf-pow (nf-ex (cadr e)) (nf-ex (caddr e))))
+                 ; §3 autoeval.md (чётность, сдвиг на k·Pi/2) в форму НЕ включён: в порте активная и инертная
+                 ; головы — один символ (inert.lisp:5-7), и сдвиг переписывает инертные формы правил
+                 ; (4.3.10 #5 ждёт Tan[Pi/2 + %i x]); различение голов — отдельный шаг (crutch-audit § 2.3(5)).
                  (else (cons h (map nf-ex (cdr e)))))))))
 
 ; Нормальная форма выражения: автовычисление языка правил Rubi без тождеств и без общего simplify.

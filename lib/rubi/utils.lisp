@@ -911,7 +911,36 @@
       (let ((fs (filter (lambda (f) (not (rubi-freeq f x))) (cdr u))))
         (cond ((null? fs) 1) ((null? (cdr fs)) (car fs)) (else (cons '* fs))))
       (if (rubi-freeq u x) 1 u)))
-(define (rubi-activate-trig u) u)
+; RUBI.INERT.HEADS: инертные головы тригонометрии — отдельные символы порта (i-sin…i-csc). В источнике это
+; неопределённые символы, которые создаёт DeactivateTrig переименованием шести имён (IUF.m:6180), а
+; ActivateTrig возвращает обратно. Пока головы были одним символом, автовычисление формы источника и
+; арифметика ядра переписывали инертные формы, на которые рассчитаны правила главы 4.
+(define *rubi-inert-head-alist*
+  '((sin . i-sin) (cos . i-cos) (tan . i-tan) (cot . i-cot) (sec . i-sec) (csc . i-csc)))
+(define *rubi-active-head-alist*
+  '((i-sin . sin) (i-cos . cos) (i-tan . tan) (i-cot . cot) (i-sec . sec) (i-csc . csc)))
+(define (rubi-inert-head h) (let ((p (assoc h *rubi-inert-head-alist*))) (if p (cdr p) h)))
+(define (rubi-active-head h) (let ((p (assoc h *rubi-active-head-alist*))) (if p (cdr p) h)))
+(define (rubi-rename-trig-heads u alist)
+  (cond ((not (pair? u)) u)
+        ((and (symbol? (car u)) (assoc (car u) alist))
+         (cons (cdr (assoc (car u) alist))
+               (map (lambda (a) (rubi-rename-trig-heads a alist)) (cdr u))))
+        (else (cons (car u) (map (lambda (a) (rubi-rename-trig-heads a alist)) (cdr u))))))
+; RUBI.INERT.HEADS: запись выражения «как в образцах инертных глав» — шесть голов переименованы
+; (sin -> i-sin, …), без сдвига фазы и без Fix/Unify. Ею пользуются движок (префильтр/индекс/матч
+; инертных правил) и таблица клауз (inert.lisp): пока головы были одним символом, образец совпадал
+; с активной записью напрямую. #f — если переименовывать нечего.
+(define (rubi-inert-alias u)
+  (let ((al (try (rubi-rename-trig-heads u *rubi-inert-head-alist*) (lambda (err) #f))))
+    (and al (not (equal? al u)) al)))
+; ActivateTrig[u] — IUF.m:6180: шесть инертных имён возвращаются к активным.
+(define (rubi-activate-trig u) (rubi-rename-trig-heads u *rubi-active-head-alist*))
+; Есть ли в выражении инертная голова (i-sin…i-csc) — нужно границам активации (проверка ответа, печать).
+(define (rubi-inert-head-present? u)
+  (cond ((not (pair? u)) #f)
+        ((member? (car u) (rubi-inert-trig-heads)) #t)
+        (else (any? rubi-inert-head-present? (cdr u)))))
 (define (rubi-expand-trig-reduce u x) (expand u))
 ; InertTrigQ[f] — IUF.m:6160: f — одна из шести (инертных) тригонометрических голов.
 ; InertTrigQ[f,g] — IUF.m:6162: f и g совпадают либо взаимно обратны (InertReciprocalQ, IUF.m:6170);
@@ -2605,7 +2634,14 @@
 (define (rubi-inert-phase m u) (if (equal? m 0) u (list '+ (list '* m 'pi) u)))
 ; 6514-6519: при m<0 для этих функций знак меняется (cos и sec — нет)
 (define (rubi-inert-sign-flips? func) (member? func '(sin tan cot csc)))
+; RUBI.INERT.HEADS: решения клауз — по активному имени головы (IUF.m:6509-6539), а результат возвращается
+; в той записи, в которой голова пришла: инертная голова порта (i-sin) остаётся инертной.
 (define (rubi-reduce-inert-trig func m u)
+  (let ((r (rubi-reduce-inert-trig-core (rubi-active-head func) m u)))
+    (if (member? func (rubi-inert-trig-heads))
+        (rubi-rename-trig-heads r *rubi-inert-head-alist*)
+        r)))
+(define (rubi-reduce-inert-trig-core func m u)
   (cond ((< m 0)
          (if (>= m -1/4)
              (list func (rubi-inert-phase m u))                                  ; 6511-6512: |m| мал — оставляем
@@ -2630,26 +2666,30 @@
 ; Остальное — рекурсия (6219). ReduceInertTrig на мнимой фазе — тождество: клауза 6500-6502 снимает
 ; только слагаемые m*I*Pi, а у аргумента гиперболической функции их нет.
 (define (rubi-hyperbolic-heads) '(sinh cosh tanh coth sech csch))
-(define (rubi-inert-trig-heads) '(sin cos tan cot sec csc))
+(define (rubi-inert-trig-heads) '(i-sin i-cos i-tan i-cot i-sec i-csc))
+; RUBI.INERT.HEADS: голова узла переводится в инертный символ (IUF.m:6180), затем фаза аргумента сводится.
+(define (rubi-deactivate-trig-head f arg x)
+  (let ((split (rubi-inert-phase-split arg x)))
+    (if split (rubi-reduce-inert-trig f (car split) (cdr split)) (list f arg))))
 (define (rubi-deactivate-trig-aux u x)
   (cond ((not (pair? u)) u)
+        ; активная голова шести имён становится инертным символом (DeactivateTrig, IUF.m:6180), дальше — как в 6201-6209
+        ((and (null? (cddr u)) (member? (car u) '(sin cos tan cot sec csc)) (rubi-linearq (cadr u) x))
+         (rubi-deactivate-trig-head (rubi-inert-head (car u)) (cadr u) x))
         ((and (null? (cddr u)) (member? (car u) (rubi-inert-trig-heads)) (rubi-linearq (cadr u) x))
-         (let ((split (rubi-inert-phase-split (cadr u) x)))
-           (if split
-               (rubi-reduce-inert-trig (car u) (car split) (cdr split))
-               u)))
+         (rubi-deactivate-trig-head (car u) (cadr u) x))
         ((and (null? (cddr u)) (member? (car u) (rubi-hyperbolic-heads)) (rubi-linearq (cadr u) x))
          (rubi-deactivate-hyperbolic (car u) (cadr u) x))
         (else (cons (car u) (map (lambda (a) (rubi-deactivate-trig-aux a x)) (cdr u))))))
 ; 6210-6218: гиперболическая голова линейного аргумента -> инертная тригонометрия мнимого аргумента
 (define (rubi-deactivate-hyperbolic f arg x)
   (let ((v (rubi-expand-to-sum (list '* '%i arg) x)))
-    (cond ((equal? f 'sinh) (list '* -1 '%i (list 'sin v)))
-          ((equal? f 'cosh) (list 'cos v))
-          ((equal? f 'tanh) (list '* -1 '%i (list 'tan v)))
-          ((equal? f 'coth) (list '* '%i (list 'cot v)))
-          ((equal? f 'sech) (list 'sec v))
-          (else (list '* '%i (list 'csc v))))))
+    (cond ((equal? f 'sinh) (list '* -1 '%i (list 'i-sin v)))
+          ((equal? f 'cosh) (list 'i-cos v))
+          ((equal? f 'tanh) (list '* -1 '%i (list 'i-tan v)))
+          ((equal? f 'coth) (list '* '%i (list 'i-cot v)))
+          ((equal? f 'sech) (list 'i-sec v))
+          (else (list '* '%i (list 'i-csc v))))))
 ; Обратный переход: его делает Simplify исходника Rubi на ответе (Rubi сам ответ не упрощает,
 ; пользователь видит Cosh, а не Cos[I x]). sin(I z) -> I sinh z, cos(I z) -> cosh z, tan(I z) -> I tanh z,
 ; cot(I z) -> -I coth z, sec(I z) -> sech z, csc(I z) -> -I csch z. Применяется к готовому ответу
@@ -2690,17 +2730,22 @@
 ; поэтому фаза в кратных Pi/2 при мнимом остатке снимается здесь тем же ReduceInertTrig (6509-6539), и лишь затем
 ; идёт переход к гиперболическим головам.
 (define (rubi-hyp-phase-reduce w)
-  (let ((split (and (member? (car w) (rubi-inert-trig-heads)) (= (length w) 2)
+  (let ((split (and (or (member? (car w) (rubi-inert-trig-heads)) (member? (car w) (rubi-trig-heads)))
+                    (= (length w) 2)
                     (rubi-inert-phase-split (cadr w) 'x))))
     (if (and split (rubi-integerq (* 2 (car split))) (rubi-imag-arg (cdr split)))
         (rubi-reduce-inert-trig (car w) (car split) (cdr split))
         #f)))
+; RUBI.INERT.HEADS: ответ к этому шагу приходит в обеих записях (правые части правил дают активные головы,
+; промежуточные формы — инертные), поэтому голова сравнивается по активному имени.
 (define (rubi-hyp-from-imag u)
   (if (not (pair? u))
       u
       (let ((w (cons (car u) (map rubi-hyp-from-imag (cdr u)))))
-        (if (and (member? (car w) (rubi-inert-trig-heads)) (= (length w) 2))
-            (let ((red (rubi-hyp-phase-reduce w)))
+        (if (and (or (member? (car w) (rubi-inert-trig-heads)) (member? (car w) (rubi-trig-heads)))
+                 (= (length w) 2))
+            (let ((h (rubi-active-head (car w)))
+                  (red (rubi-hyp-phase-reduce w)))
               (if red
                   (rubi-hyp-from-imag red)
                   (let ((z (rubi-imag-arg (cadr w))))
@@ -2709,11 +2754,11 @@
                         (let* ((neg (and (pair? z) (equal? (car z) '*) (= (length z) 3) (equal? (cadr z) -1)))
                                (zz (if neg (caddr z) z))
                                (s (if neg -1 1)))
-                          (cond ((equal? (car w) 'sin) (list '* s '%i (list 'sinh zz)))
-                                ((equal? (car w) 'cos) (list 'cosh zz))
-                                ((equal? (car w) 'tan) (list '* s '%i (list 'tanh zz)))
-                                ((equal? (car w) 'cot) (list '* (- 0 s) '%i (list 'coth zz)))
-                                ((equal? (car w) 'sec) (list 'sech zz))
+                          (cond ((equal? h 'sin) (list '* s '%i (list 'sinh zz)))
+                                ((equal? h 'cos) (list 'cosh zz))
+                                ((equal? h 'tan) (list '* s '%i (list 'tanh zz)))
+                                ((equal? h 'cot) (list '* (- 0 s) '%i (list 'coth zz)))
+                                ((equal? h 'sec) (list 'sech zz))
                                 (else (list '* (- 0 s) '%i (list 'csch zz)))))
                         w))))
             w))))
@@ -2782,10 +2827,10 @@
            (list '* (cadr u) (rubi-unify-inert-trig-function (rubi-inert-mul-of (cddr u)) x)))
           (pr pr)
           ((and (equal? (car u) '^) (= (length (cdr u)) 2) (pair? (cadr u))
-                (null? (cddr (cadr u))) (member? (car (cadr u)) (rubi-trig-heads))
+                (null? (cddr (cadr u))) (member? (car (cadr u)) (rubi-inert-trig-heads))
                 (rubi-linearq (cadr (cadr u)) x))
            (rubi-unify-trig-power (car (cadr u)) (cadr (cadr u)) (caddr u)))
-          ((and (member? (car u) (rubi-trig-heads)) (null? (cddr u)) (rubi-linearq (cadr u) x))
+          ((and (member? (car u) (rubi-inert-trig-heads)) (null? (cddr u)) (rubi-linearq (cadr u) x))
            (rubi-unify-trig-power (car u) (cadr u) 1))
           ; R175.LOSS: последняя клауза источника — UnifyInertTrigFunction[u_,x_] := u (IUF.m:7294): узел, к которому
           ; не подошла ни одна клауза (произведение двух x-зависимых множителей, сумма, функция от головы), остаётся
@@ -2850,15 +2895,15 @@
   (cond ((null? ts) 1) ((null? (cdr ts)) (car ts)) (else (cons '* ts))))
 (define (rubi-inert-neg n) (if (number? n) (- 0 n) (list '- n)))
 (define (rubi-unify-trig-power f v n)
-  (cond ((and (equal? f 'cos) (equal? n 1)) (list 'sin (list '+ v (list '/ 'pi 2))))
-        ((equal? f 'cos) (list '^ (list 'sin (list '+ v (list '/ 'pi 2))) n))
-        ((equal? f 'cot) (list '^ (list 'tan v) (rubi-inert-neg n)))
+  (cond ((and (equal? f 'i-cos) (equal? n 1)) (list 'i-sin (list '+ v (list '/ 'pi 2))))
+        ((equal? f 'i-cos) (list '^ (list 'i-sin (list '+ v (list '/ 'pi 2))) n))
+        ((equal? f 'i-cot) (list '^ (list 'i-tan v) (rubi-inert-neg n)))
         ; CONVEYOR.CH6.CSCH: одиночный csc[v] (n = 1) остаётся csc (IUF.m:7294, UnifyInertTrigFunction[u_,x_] := u:
         ; клауз для одиночного csc нет; Fix 6237 сводит csc[v]^m к sin[v]^(-m) только в произведении с (c sin[w])^n).
         ; Прежнее csc -> sin^(-1) превращало I*csc[I z] от Csch (DeactivateTrig, IUF.m:6218) в sin^-1, и 4.5.10 #12 (csc)
         ; не находилось. Степень csc^n (n != 1) прежняя (RUBI.SYM.5: тест rubi-c «cos/cot/csc в sin/tan/sec»).
-        ((and (equal? f 'csc) (equal? n 1)) (list f v))
-        ((equal? f 'csc) (list '^ (list 'sin v) (rubi-inert-neg n)))
+        ((and (equal? f 'i-csc) (equal? n 1)) (list f v))
+        ((equal? f 'i-csc) (list '^ (list 'i-sin v) (rubi-inert-neg n)))
         ((equal? n 1) (list f v))
         (else (list '^ (list f v) n))))
 
@@ -4062,11 +4107,13 @@
   (or (equal? u 1)
       (let ((k (rubi-trig-kernel-in u heads x)))
         (and k (rubi-known-trig-shape-q (rubi-subst-tree u k 'rubi-zz) 'rubi-zz x)))))
-; четыре обёртки — IUF.m:7368/7372/7376/7380
-(define (rubi-known-sine-integrand-q u x) (rubi-known-trig-integrand-q '(sin cos) u x))
-(define (rubi-known-tangent-integrand-q u x) (rubi-known-trig-integrand-q '(tan) u x))
-(define (rubi-known-cotangent-integrand-q u x) (rubi-known-trig-integrand-q '(cot) u x))
-(define (rubi-known-secant-integrand-q u x) (rubi-known-trig-integrand-q '(sec csc) u x))
+; четыре обёртки — IUF.m:7368/7372/7376/7380. В источнике списки голов — строчные (инертные) имена: эти
+; утилиты вызываются из клауз инертных глав (4.7.1 #9 и др.), т.е. на инертной записи. Индексы бывают в
+; обеих записях, поэтому наборы включают и активные имена (RUBI.INERT.HEADS).
+(define (rubi-known-sine-integrand-q u x) (rubi-known-trig-integrand-q '(sin cos i-sin i-cos) u x))
+(define (rubi-known-tangent-integrand-q u x) (rubi-known-trig-integrand-q '(tan i-tan) u x))
+(define (rubi-known-cotangent-integrand-q u x) (rubi-known-trig-integrand-q '(cot i-cot) u x))
+(define (rubi-known-secant-integrand-q u x) (rubi-known-trig-integrand-q '(sec csc i-sec i-csc) u x))
 ; EulerIntegrandQ[u,x] — IUF.m:5017-5039: True, если к u применима подстановка Эйлера.
 ; Было заглушкой: правила 9.3 #55-#57 отсеивались всегда, а в журнале глав 5-7 первым ложным конъюнктом
 ; шло именно rubi-euler-integrand-q (см. research/rubi/ch567-classes.md).

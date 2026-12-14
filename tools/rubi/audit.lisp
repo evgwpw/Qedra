@@ -109,6 +109,11 @@
 ; ---------- типы ----------
 (define au-trig-heads '(sin cos tan cot sec csc))
 (define au-fun-heads '(sin cos tan cot sec csc sinh cosh tanh coth sech csch log))
+; RUBI.INERT.HEADS: образцы правил главы 4 записаны инертными головами источника (i-sin…i-csc — отдельные
+; символы порта), поэтому сигнатура считается по активному имени головы.
+(define au-inert-heads '((i-sin . sin) (i-cos . cos) (i-tan . tan) (i-cot . cot) (i-sec . sec) (i-csc . csc)))
+(define (au-head-name h) (let ((p (assoc h au-inert-heads))) (if p (cdr p) h)))
+(define (au-fun-head? h) (member? (au-head-name h) au-fun-heads))
 
 ; (грубый-тип . члены) множителя без показателя: строка или raise
 (define (au-base-type b)
@@ -120,11 +125,11 @@
         ((symbol? b) (au-fail (string-append "символ " (au-sym-name b))))
         ((not (pair? b)) "K")
         ((equal? (car b) '+) (au-sum-type b))
-        ((and (symbol? (car b)) (member? (car b) au-fun-heads) (= (length b) 2))
+        ((and (symbol? (car b)) (au-fun-head? (car b)) (= (length b) 2))
          (let ((as (au-expr-sig (cadr b))))
            (if (or (equal? as "x") (equal? as "lin"))
-               (au-sym-name (car b))
-               (string-append (au-sym-name (car b)) "(" as ")"))))
+               (au-sym-name (au-head-name (car b)))
+               (string-append (au-sym-name (au-head-name (car b))) "(" as ")"))))
         ((and (symbol? (car b)) (au-pvar? (car b)))
          (au-fail (string-append "функция-переменная " (au-sym-name (car b)))))
         ((symbol? (car b)) (au-fail (string-append "голова " (au-sym-name (car b)))))

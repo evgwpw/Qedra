@@ -829,16 +829,29 @@
 ; считается выполненной, если в выражении есть соответствующая прямая голова. Фильтр только ослабляется
 ; (кандидатов больше), на корректность не влияет.
 (define (rubi-head-alias h)
-  (cond ((equal? h 'sin) '(sin csc))
-        ((equal? h 'tan) '(tan cot))
-        ((equal? h 'cos) '(cos sec))
+  (cond ((or (equal? h 'sin) (equal? h 'i-sin)) '(sin csc i-sin i-csc))
+        ((or (equal? h 'tan) (equal? h 'i-tan)) '(tan cot i-tan i-cot))
+        ((or (equal? h 'cos) (equal? h 'i-cos)) '(cos sec i-cos i-sec))
+        ; RUBI.INERT.HEADS: инертные головы — отдельные символы (i-sin…i-csc). Образцы инертных глав
+        ; источника требуют i-имена, а выражение может прийти в активной записи (и наоборот), поэтому
+        ; требование головы закрывается любой из двух записей. Фильтр только ослабляется.
+        ((or (equal? h 'sec) (equal? h 'i-sec)) '(sec cos i-sec i-cos))
+        ((or (equal? h 'csc) (equal? h 'i-csc)) '(csc sin i-csc i-sin))
+        ((or (equal? h 'cot) (equal? h 'i-cot)) '(cot tan i-cot i-tan))
         (else #f)))
 
 (define (rubi-expr-heads-list l acc)
   (if (null? l) acc (rubi-expr-heads-list (cdr l) (rubi-expr-heads (car l) acc))))
 
+; RUBI.INERT.HEADS: требование головы образца закрывается и синонимом (rubi-head-alias): образец инертной
+; главы требует i-sec/i-csc, а выражение приходит в активной записи и наоборот (sec ~ i-sec, csc ~ i-csc).
+; Фильтр только ослабляется — кандидатов больше, на корректность не влияет.
+(define (rubi-req-head-present? h heads)
+  (or (member? h heads)
+      (let ((al (rubi-head-alias h)))
+        (and al (any? (lambda (a) (member? a heads)) al)))))
 (define (rubi-prefilter? req heads)
-  (every? (lambda (h) (member? h heads)) req))
+  (every? (lambda (h) (rubi-req-head-present? h heads)) req))
 
 ; RUBI.SPEED: класс корня образца — дешёвый (O(1)) отсев кандидата до полного AC-поиска.
 ; Сопоставитель ac-mt проверяет корень образца первым узлом, поэтому несовпадение класса корня
@@ -1111,12 +1124,23 @@
 (define (rubi-pat-feats p) (rubi-pat-feats* p '() #t '()))
 
 ; Признаки выражения — набор всего, что в нём есть; путь каждого узла известен точно.
+; RUBI.INERT.HEADS: узел признака ставится и под головами-синонимами (rubi-head-alias: csc ~ i-csc,
+; sec ~ i-sec, …): образец инертной главы требует i-имя, а выражение может быть в активной записи.
+; Индекс только ослабляется (кандидатов больше) — на корректность не влияет.
+(define (rubi-feats-node fh path h arity)
+  (hash-set! fh (list '*node* path h arity) #t)
+  (hash-set! fh (list '*any* h arity) #t)
+  (let ((al (rubi-head-alias h)))
+    (if al
+        (for-each (lambda (a)
+                    (hash-set! fh (list '*node* path a arity) #t)
+                    (hash-set! fh (list '*any* a arity) #t))
+                  al)))
+  fh)
 (define (rubi-expr-feats* e path fh)
   (cond
     ((or (symbol? e) (not (pair? e)))
-     (hash-set! fh (list '*node* path e 0) #t)
-     (hash-set! fh (list '*any* e 0) #t)
-     fh)
+     (rubi-feats-node fh path e 0))
     (else
      (let ((h (car e)) (args (cdr e)))
        (cond
@@ -1128,8 +1152,7 @@
           (if (number? (cadr args)) (hash-set! fh (list '*pow* path (cadr args)) #t))
           (rubi-expr-feats-list args (cons '^ path) fh))
          (else
-          (hash-set! fh (list '*node* path h (length args)) #t)
-          (hash-set! fh (list '*any* h (length args)) #t)
+          (rubi-feats-node fh path h (length args))
           (rubi-expr-feats-list args (cons h path) fh)))))))
 
 (define (rubi-expr-feats-list l path fh)
@@ -1850,11 +1873,17 @@
   (let ((k (rubi-inert-key u x)))
     (list k (try (simplify (rubi-deactivate-trig k x)) (lambda (err) k)) u)))
 (define (rubi-inert-lookup ne x)
-  (let ((s (simplify ne)))
-    (let loop ((tab *rubi-inert-tab*))
-      (cond ((null? tab) #f)
-            ((or (equal? s (car (car tab))) (equal? s (cadr (car tab)))) (car (car tab)))
-            (else (loop (cdr tab)))))))
+  (let* ((s (simplify ne))
+         ; RUBI.INERT.HEADS: индексы бывают в обеих записях. Правая часть правила может собрать Int с
+         ; активной головой (в источнике там Sin/Cos), а ключ таблицы — в инертной (cos…); поэтому ключ и
+         ; вход сравниваются ещё и после переименования голов (только переименование, без сдвига фазы).
+         (di (try (rubi-rename-trig-heads s *rubi-inert-head-alist*) (lambda (err) #f)))
+         (ac (try (rubi-activate-trig s) (lambda (err) #f))))
+    (let ((same? (lambda (u) (or (equal? s u) (and di (equal? di u)) (and ac (equal? ac u))))))
+      (let loop ((tab *rubi-inert-tab*))
+        (cond ((null? tab) #f)
+              ((or (same? (car (car tab))) (same? (cadr (car tab)))) (car (car tab)))
+              (else (loop (cdr tab))))))))
 (define (rubi-sum-int-cancel terms x)
   (let* ((saved-memo *rubi-memo*) (saved-failed *rubi-failed*) (saved-seen *rubi-gw-seen*) (saved-tab *rubi-inert-tab*))
     (unwind-protect
@@ -1982,9 +2011,12 @@
 ; RUBI.GW.ORDER: локальные копии предикатов utils-c (файл главы 4 грузится лениво, а символы движка
 ; должны разрешаться при загрузке модуля — ModuleTests): «есть голова тригонометрии» и
 ; FunctionOfTrigOfLinearQ (IUF.m:4358).
+; RUBI.INERT.HEADS: инертные головы (i-sin…i-csc) — тоже тригонометрия: вход движка деактивируется
+; целиком, и без их учёта шлюз DeactivateTrig на инертной форме не вызывался бы вовсе (а он и делает
+; Fix: i-csc -> 1/i-sin, без чего промежуточные формы тел правил не находятся).
 (define (rubi-trig-head-local? u)
   (cond ((not (pair? u)) #f)
-        ((member? (car u) (rubi-trig-heads)) #t)
+        ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads))) #t)
         (else (any? rubi-trig-head-local? (cdr u)))))
 ; RUBI.FLAGS.B + C: шлюз DeactivateTrig — правило 4.1.0.1 #1 в общем переборе (B), тело — только переписывание
 ; DeactivateTrig, как в источнике (IUF.m:6189-6195); прежний перевод sec/csc/cot в степени партнёра и cos → sin(u+pi/2)
@@ -2086,7 +2118,24 @@
       (thunk)))
 
 
-; RUBI.WITH.BACKTRACK: следующее решение образца правила r на ne после отказа внутреннего условия правой части.
+; RUBI.INERT.HEADS: мост «инертная глава ↔ активная запись». Образцы инертных глав источника написаны
+; инертными головами (IUF.m: sin…csc, в порте отдельные символы i-sin…i-csc). Пока головы были одним
+; символом, такой образец совпадал с активной записью напрямую, и инертные главы служили продолжением
+; активных (4.1.0.3 #7 понижает csc^n у (sec)^p·(csc)^m — цепочка trig-losses D2). На отдельных символах
+; мост нужен явно: если образец инертной главы не совпал с выражением как есть, он сопоставляется с той же
+; записью после переименования шести голов (только имена — без сдвига фазы и без Fix/Unify: это дело шлюза
+; 4.1.0.1 #1 и rubi-inert-normalize-trig). rubi-inert-alias — в utils.lisp.
+(define (rubi-match-binds r ne)
+  (let ((b (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
+                (lambda (err) 'rubi-match-error))))
+    (if (and (not b) (equal? (rubi-rule-class r) 'inert))
+        (let ((al (rubi-inert-alias ne)))
+          (or (and al (try (ac-match-prepared (rubi-prepared r) al (rubi-cond-fn r))
+                           (lambda (err) 'rubi-match-error)))
+              b))
+        b)))
+
+
 ; sk — вектор из одного элемента: список уже испробованных решений и отвергнутых условием образца (повторно
 ; условие не считается); решения идут в том же порядке, что и при первом поиске. Предел — страховка от
 ; комбинаторного перебора, у источника предела нет.
@@ -2097,7 +2146,12 @@
               (cond ((member? b (vref sk 0)) #f)
                     ((or (not cf) (equal? (cf b) #t)) #t)
                     (else (vset! sk 0 (cons b (vref sk 0))) #f))))
-         (nb (try (ac-match-prepared (rubi-prepared r) ne w) (lambda (err) #f))))
+         (nb (try (ac-match-prepared (rubi-prepared r) ne w) (lambda (err) #f)))
+         ; RUBI.INERT.HEADS: тот же мост, что и в rubi-match-binds — перебор решений инертной главы
+         ; идёт по инертной записи выражения, если прямой образец не совпал с активной.
+         (nb (or nb
+                 (let ((al (if (equal? (rubi-rule-class r) 'inert) (rubi-inert-alias ne) #f)))
+                   (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f)))))))
     (if nb (vset! sk 0 (cons nb (vref sk 0))))
     nb))
 
@@ -2145,8 +2199,7 @@
            (set! *rubi-tries* (+ *rubi-tries* 1))
            (if *rubi-trace* (set! *rubi-trace-ne* ne))
            (let* ((tm (and *rubi-prof* (clock-us)))
-                  (binds0 (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
-                               (lambda (err) 'rubi-match-error)))
+                  (binds0 (rubi-match-binds r ne))
                   ; RUBI.C11.2: совпадение получено групповой привязкой (Flat Times, lib/match.lisp
                   ; ac-group-used?) — к нему «первое правило окончательно» не применяется: правило,
                   ; совпавшее только группировкой, может увести в тупик (rhs-fail «4.1.7 #8» на задаче
@@ -2345,7 +2398,12 @@
 (define (rubi-final-check-ok? f e x)
   (or (integrate::int-check-F-final-ok? f e x)
       (try (rubi-hyp2-fallback f e x) (lambda (err) #f))))
+; RUBI.INERT.HEADS: проверка ответа идёт в активной записи (у инертной головы нет производной).
 (define (rubi-int-check f e x)
+  (if (or (rubi-inert-head-present? f) (rubi-inert-head-present? e))
+      (rubi-int-check-plain (rubi-activate-trig f) (rubi-activate-trig e) x)
+      (rubi-int-check-plain f e x)))
+(define (rubi-int-check-plain f e x)
   (if *rubi-prof*
       (let ((how (try (int-check-rubi-how f e x) (lambda (err) 'err))))
         (hash-set! *rubi-chk-how* how (+ 1 (hash-ref *rubi-chk-how* how 0)))
@@ -2389,13 +2447,17 @@
 ; RUBI.CH3: условия, записанные численными вычислителями при проверке КАНДИДАТА (ряд 2F1 при z = 1 расходится и т. п.),
 ; к ответу не относятся — канал условий проверка не меняет (иначе li(x) получал чужое условие «Гаусс: Re(c−a−b) > 0»)
 (define (rubi-int-check-search f e x)
-  (car (capture-conditions (lambda ()
+  ; RUBI.INERT.HEADS: производной инертной головы в ядре нет (i-sin — не функция), поэтому проверка идёт в
+  ; активной записи: переименование шести имён (IUF.m:6180) значение не меняет.
+  (let ((f (if (rubi-inert-head-present? f) (rubi-activate-trig f) f))
+        (e (if (rubi-inert-head-present? e) (rubi-activate-trig e) e)))
+   (car (capture-conditions (lambda ()
     (or (rubi-int-check-search-1 f e x)
         ; RUBI.SYM.4: под единой формой E — символ, а int-diff/simplify порта понимают (exp u);
         ; ответ и вход сверяются в записи exp, если в входе есть E (см. REPORT-RUBI-SYM4.md).
         (and (contains-sym? e 'E)
              (let ((f2 (rubi-restore-e f)) (e2 (rubi-restore-e e)))
-               (and (not (equal? e2 e)) (rubi-int-check-search-1 f2 e2 x)))))))))
+               (and (not (equal? e2 e)) (rubi-int-check-search-1 f2 e2 x))))))))))
 (define (rubi-int-check-search-1 f e x)
   (let ((how (try (integrate::int-check-rubi-formal f e x) (lambda (err) 'err))))
     (if *rubi-prof* (hash-set! *rubi-chk-how* how (+ 1 (hash-ref *rubi-chk-how* how 0))))
@@ -2702,7 +2764,9 @@
                                (if (rubi-has-ell? r1) (rubi-ell-convert r1) r1)))
                         ; RUBI.HYP: гиперболические входы Rubi сводит к тригонометрии мнимого аргумента
                         ; (IUF.m:6210-6218); обратно — как Simplify исходника Rubi на ответе.
-                        (r2 (rubi-tidy-args (simplify (rubi-hyp-from-imag (rubi-sqrt-atom-to-pow (rubi-rename raw back)))))))
+                        ; RUBI.INERT.HEADS: ответ возвращается в активные головы (ActivateTrig, IUF.m:6180) —
+                        ; инертных имён наружу быть не должно (проверка ответа и печать шагов — в активной записи).
+                        (r2 (rubi-tidy-args (simplify (rubi-activate-trig (rubi-hyp-from-imag (rubi-sqrt-atom-to-pow (rubi-rename raw back))))))))
                    ; RUBI.SPEED: ответ уже проверен int-check в rubi-loop* — против того же ee = simplify(e)
                    ; (переменную не переименовывали), — и при восстановлении E/эллиптики и simplify не изменился.
                    ; Вторая проверка того же сравнения время только тратит (на ok-sample — целая проверка на задачу).

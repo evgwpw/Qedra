@@ -38,7 +38,8 @@
 
 (deftest "rubi-nf: деление и корни — как автовычисление, без упрощений"
   (nf-is '(/ 1 (* a b)) '(* (^ a -1) (^ b -1)))
-  (nf-is '(/ (sin x) (cos x)) '(* (sin x) (^ (cos x) -1)))
+  ; RUBI.RHS.SOURCE-FORM §1: Sin·Cos^-1 = Tan (автовычисление формы источника), а не произведение степеней
+  (nf-is '(/ (sin x) (cos x)) '(tan x))
   (nf-is '(sqrt 4) 2)
   (nf-is '(sqrt (* 4 x)) '(* 2 (^ x 1/2)))
   (nf-is '(sqrt (* a b)) '(^ (* a b) 1/2)))
@@ -50,7 +51,9 @@
   (nf-is '(sec x) '(sec x))
   (nf-is '(cot x) '(cot x))
   (nf-is '(csc x) '(csc x))
-  (nf-is '(* (tan x) (cos x)) '(* (tan x) (cos x)))
+  ; RUBI.RHS.SOURCE-FORM: пары голов одного аргумента — автовычисление §1 (research/rubi/autoeval.md):
+  ; Sin·Cos^-2 = Tan·Sec^-1 → Tan·Sec; сами головы при этом не раскрываются
+  (nf-is '(* (tan x) (cos x)) '(sin x))
   (nf-is '(^ (+ a b) 2) '(^ (+ a b) 2))
   ; ac-norm под единой формой тоже не переписывает sec/cot/csc
   (ac-trig-recip! #f)
@@ -136,7 +139,8 @@
 
 (deftest "rubi-nf/conf: расхождения, которые исходник Rubi тоже не сводит, остаются"
   ; нет тригонометрических тождеств; x (x y)^r с символьным произведением и 2^(2+u) против 4·2^u не склеиваются
-  (assert-true (not (equal? (rubi-nf '(sec x)) (rubi-nf '(/ 1 (cos x))))))
+  ; RUBI.RHS.SOURCE-FORM: Sec = 1/Cos — автовычисление §1 (Cos^-1 → Sec), это не тождество, а свёртка голов
+  (assert-true (equal? (rubi-nf '(sec x)) (rubi-nf '(/ 1 (cos x)))))
   (assert-true (not (equal? (rubi-nf '(* x y (^ (* x y) 1/2))) (rubi-nf '(^ (* x y) 3/2)))))
   (assert-true (not (equal? (rubi-nf '(^ 2 (+ 2 u))) (rubi-nf '(* 4 (^ 2 u)))))))
 
@@ -170,8 +174,9 @@
   ; (таблица написана на головах)
   ; RUBI.TRIG.4: csc^m теперь совпадает и со степенью sin (m = -k), поэтому таблица доводит произведение до конца:
   ; sin^-2 sin^3 -> sin (раньше результат оставался как после одной клаузы 6237)
+  ; RUBI.INERT.HEADS: клаузы пишут инертные имена источника (i-sin), поэтому ответ — (i-sin x).
   (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (sin x) 3)) 'x)
-                '(sin x))
+                '(i-sin x))
   (assert-equal (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 2) (^ (cos x) 2)) 'x)
                 1)
   ; терминальная клауза 6484: больше нечего переписывать — выражение остаётся собой
@@ -183,9 +188,10 @@
 (deftest "rubi-nf/flags-c: Fix с PowerOfInertTrigSumQ и линейным аргументом"
   (assert-true (rubi::rubi-power-of-inert-trig-sumq '(^ (+ a (* a (sin (+ c (* d x))))) 3/2) 'sin 'x))
   (assert-true (not (rubi::rubi-power-of-inert-trig-sumq '(^ (+ a (* a (sin (+ c (* d x))))) 3/2) 'cos 'x)))
+  ; RUBI.INERT.HEADS: ответ клаузы 6376 — в инертной записи источника (i-sin).
   (assert-equal (rubi::rubi-fix-inert-trig-function
                  '(* (^ (+ a (* a (sin (+ c (* d x))))) 3/2) (^ (csc (+ c (* d x))) 2)) 'x)
-                '(* (^ (+ a (* a (sin (+ c (* d x))))) 3/2) (^ (sin (+ c (* d x))) -2))))
+                '(* (^ (+ a (* a (i-sin (+ c (* d x))))) 3/2) (^ (i-sin (+ c (* d x))) -2))))
 
 (deftest "rubi-nf/4: prepared-образцы таблицы Unify кэшируются по форме (RUBI.SYM.4)"
   ; ac-build-prepared нормализует образец через ac-norm, а ac-norm смотрит *ac-trig-recip*: в старой

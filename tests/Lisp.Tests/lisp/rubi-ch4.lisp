@@ -82,10 +82,19 @@
 
 (deftest "rubi-ch4/5: фильтр движка — головы-синонимы и показатель с обратным знаком"
   ; sin в выражении закрывает требование головы csc (и так же tan/cot, cos/sec)
-  (assert-equal '(sin csc) (rubi::rubi-head-alias 'sin))
-  (assert-equal '(tan cot) (rubi::rubi-head-alias 'tan))
-  (assert-equal '(cos sec) (rubi::rubi-head-alias 'cos))
+  ; RUBI.INERT.HEADS: инертные головы — отдельные символы, поэтому синоним заодно закрывает и
+  ; инертную запись (i-sin ~ i-csc), и наоборот: образец инертной главы ищет i-sec у активного sec.
+  (assert-equal '(sin csc i-sin i-csc) (rubi::rubi-head-alias 'sin))
+  (assert-equal '(sin csc i-sin i-csc) (rubi::rubi-head-alias 'i-sin))
+  (assert-equal '(tan cot i-tan i-cot) (rubi::rubi-head-alias 'tan))
+  (assert-equal '(cos sec i-cos i-sec) (rubi::rubi-head-alias 'cos))
+  (assert-equal '(sec cos i-sec i-cos) (rubi::rubi-head-alias 'i-sec))
+  (assert-equal '(csc sin i-csc i-sin) (rubi::rubi-head-alias 'i-csc))
   (assert-true (not (rubi::rubi-head-alias 'exp)))
+  ; требование головы закрывается синонимом (префильтр движка, только ослабление)
+  (assert-true (rubi::rubi-req-head-present? 'i-sec '(sec)))
+  (assert-true (rubi::rubi-req-head-present? 'csc '(i-csc)))
+  (assert-true (not (rubi::rubi-req-head-present? 'i-sec '(sin))))
   ; образец с показателем 2 подходит к выражению со степенью -2 (sec^2 -> cos^-2)
   (assert-true (rubi::rubi-exps-subset? (list 2) (list -2)))
   (assert-true (rubi::rubi-exps-subset? (list 2) (list 2)))
@@ -152,34 +161,35 @@
 
 (deftest "rubi-ch4/10: DeactivateTrig/FixInertTrigFunction по исходнику (IUF.m:6189-6484)"
   ; RUBI.FLAGS.DEF: условия формы C0c сняты, поэтому и голый cos проходит таблицу Unify —
-  ; Cos[v] -> Sin[v+Pi/2] (IUF.m:6588-6590). Прежнее ожидание (cos x) охраняло портовскую
-  ; охрану формы, а не поведение источника. sin — уже канон, он не меняется.
-  (assert-equal '(sin (+ (* 1/2 pi) x)) (rubi::rubi-deactivate-trig '(cos x) 'x))
-  (assert-equal '(sin x) (rubi::rubi-deactivate-trig '(sin x) 'x))
-  ; FixInertTrigFunction: произведение двух голов сводится к одной (6237-6309, 6312-6318)
-  (assert-equal '(* (^ (cos x) -3) (^ (sin x) -1))
-                (rubi::rubi-fix-inert-trig-function '(* (^ (sec x) 3) (^ (sin x) -1)) 'x))
+  ; Cos[v] -> Sin[v+Pi/2] (IUF.m:6588-6590). RUBI.INERT.HEADS: результат в инертной записи (i-sin):
+  ; таблица клауз написана инертными именами источника (строчные sin…csc). sin — канон, он не меняется.
+  (assert-equal '(i-sin (+ (* 1/2 pi) x)) (rubi::rubi-deactivate-trig '(cos x) 'x))
+  (assert-equal '(i-sin x) (rubi::rubi-deactivate-trig '(sin x) 'x))
+  ; FixInertTrigFunction: произведение двух голов сводится к одной (6237-6309, 6312-6318);
+  ; вход и выход — инертная запись (активную к ней приводит DeactivateTrig)
+  (assert-equal '(* (^ (i-cos x) -3) (^ (i-sin x) -1))
+                (rubi::rubi-fix-inert-trig-function '(* (^ (i-sec x) 3) (^ (i-sin x) -1)) 'x))
   ; Единая форма (RUBI.FLAGS.A: прежняя форма с ручным портом клауз Fix удалена): ac-norm не сводит sec к
   ; cos^-1, поэтому DeactivateTrig видит инертную голову, а таблица Unify (inert.lisp) активна — форма меняется.
   ; Замена идёт клаузой Unify, а не FixInertTrigFunction, поэтому rubi-inert-trig-progress? (он мерит
   ; только шаг Fix) остаётся #f: изменение проверяем самим DeactivateTrig.
   (with-form #t
    (lambda ()
-     ; R175.LOSS: sec[v]^n -> csc[v+Pi/2]^n (клауза 7139 — инертные головы не вычисляются, sec^3 не превращается в cos^-3)
-     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 3)
+     ; R175.LOSS: sec[v]^n -> csc[v+Pi/2]^n (клауза 7139 — голый sec вырождается в a=0, b=1)
+     (assert-equal '(^ (i-csc (+ (* 1/2 pi) x)) 3)
                    (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x))
      (assert-true (not (rubi::rubi-inert-trig-progress? '(^ (sec x) 3) 'x)))
      (assert-true (not (equal? (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x) '(^ (sec x) 3))))
-     (assert-equal '(^ (+ a (* b (sin (+ (* 1/2 pi) x)))) 1/2)
+     (assert-equal '(^ (+ a (* b (i-sin (+ (* 1/2 pi) x)))) 1/2)
                    (rubi::rubi-deactivate-trig '(^ (+ a (* b (cos x))) 1/2) 'x))
      ; RUBI.SYM.4: prepared-образцы таблицы Unify кэшируются с учётом формы (inert.lisp: ключ включает
      ; флаг ac-norm), поэтому ожидания можно фиксировать точно — они больше не зависят от того, что
      ; успел скомпилировать процесс до этого блока.
-     (assert-equal '(^ (sin x) -5)
-                   (rubi::rubi-fix-inert-trig-function '(* (^ (csc x) 2) (^ (csc x) 3)) 'x))
+     (assert-equal '(^ (i-sin x) -5)
+                   (rubi::rubi-fix-inert-trig-function '(* (^ (i-csc x) 2) (^ (i-csc x) 3)) 'x))
      ; R175.LOSS: tan^2·cot = tan (инертные головы), а не sin·cos^-1 ядра
-     (assert-equal '(tan x)
-                   (rubi::rubi-fix-inert-trig-function '(* (^ (tan x) 2) (cot x)) 'x)))))
+     (assert-equal '(i-tan x)
+                   (rubi::rubi-fix-inert-trig-function '(* (^ (i-tan x) 2) (i-cot x)) 'x)))))
 
 
 
@@ -196,34 +206,39 @@
    (list "sqrt((a+b*x)/(c+d*x))" "1/sqrt((a+b*x)/(c+d*x))" "((a+b*x)/(c+d*x))^(1/3)")))
 
 (deftest "rubi-ch4/11: UnifyInertTrigFunction — произведения голов (IUF.m:6566-7361)"
-  ; cos*csc -> sin[x+Pi/2]*(-sec[x+Pi/2]) (6566-6568: (a Cos)^m (b Csc)^n)
-  (assert-equal (quote (* (sin (+ x (/ pi 2))) -1 (sec (+ x (/ pi 2)))))
-                (rubi::rubi-inert-unify-product (quote (* (cos x) (csc x))) (quote x)))
-  ; (g Csc)^p (a+b Cos)^m -> (g Sec[x-Pi/2])^p (a-b Sin[x-Pi/2])^m (6610-6612)
-  (assert-equal (quote (* (^ (sec (- x (/ pi 2))) 2) (+ a (* b -1 (sin (- x (/ pi 2)))))))
-                (rubi::rubi-inert-unify-product (quote (* (^ (csc x) 2) (+ a (* b (cos x))))) (quote x)))
-  ; (g Cot)^p (a+b Cos)^m -> (-g Tan[x-Pi/2])^p (a-b Sin[x-Pi/2])^m (6627-6631)
-  (assert-equal (quote (* -1 (tan (- x (/ pi 2))) (^ (+ a (* b -1 (sin (- x (/ pi 2))))) 3)))
-                (rubi::rubi-inert-unify-product (quote (* (cot x) (^ (+ a (* b (cos x))) 3))) (quote x)))
-  ; (a Cos)^m (b Cot)^n -> (a Sin[x+Pi/2])^m (-b Tan[x+Pi/2])^n (6878-6880)
-  (assert-equal (quote (* (sin (+ x (/ pi 2))) (^ (+ a (* b -1 (tan (+ x (/ pi 2))))) 2)))
-                (rubi::rubi-inert-unify-product (quote (* (cos x) (^ (+ a (* b (cot x))) 2))) (quote x)))
-  ; (a+b (c Cos)^n)^p -> sin-форма (6861-6863), внутренняя степень сохраняется
-  (assert-equal (quote (* (^ (+ a (* b (^ (sin (+ x (/ pi 2))) 2))) 3) (+ A (* B (^ (sin (+ x (/ pi 2))) 2)))))
-                (rubi::rubi-inert-unify-product
-                 (quote (* (^ (+ a (* b (^ (cos x) 2))) 3) (+ A (* B (^ (cos x) 2))))) (quote x)))
-  ; произведение сумм одной головы (a+b Tan)^m (c+d Tan)^n клаузой не покрыто — форма не меняется
-  (assert-true (not (rubi::rubi-inert-unify-product
-                     (quote (* (^ (+ a (* b (tan x))) 2) (^ (+ c (* d (tan x))) 3))) (quote x))))
-  ; входной шлюз: произведение двух голов нормализуется, Fix+Unify сводят его к одной голове;
-  ; в единой форме sec остаётся головой до DeactivateTrig.
+  ; RUBI.INERT.HEADS: клаузы таблицы написаны инертными именами источника (строчные), поэтому проверяем
+  ; шлюз DeactivateTrig целиком (переименование + Fix + Unify) на активном входе. Ожидаемые формы —
+  ; инертная запись; прежние ожидания (активные sin/cos/… ) закрепляли портовскую запись «инертная =
+  ; активная», которой больше нет.
+  ; Вся проверка — в единой форме (with-form #t, как у движка): вне неё результат зависит от глобального
+  ; флага ac-norm, который выставляют другие тестовые файлы в общем процессе.
   (with-form #t
    (lambda ()
-     ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
-     ; R175.LOSS: Fix (6266) сводит csc к sin^-1, а Unify произведение двух x-зависимых множителей не обходит
-     ; (IUF.m:7294 — узел без подходящей клаузы остаётся как есть): cos остаётся cos.
-     (assert-equal (quote (* (cos x) (^ (sin x) -1)))
-                   (rubi::rubi-deactivate-trig (quote (* (cos x) (csc x))) (quote x))))))
+  ; (a+b (c Cos)^n)^p с csc^2 -> sin/csc-форма со сдвигом -Pi/2 (6610-6612)
+  (assert-equal (quote (* (+ a (* -1 b (i-sin (+ (* -1/2 pi) x)))) (^ (i-sec (+ (* -1/2 pi) x)) 2)))
+                (rubi::rubi-deactivate-trig (quote (* (^ (csc x) 2) (+ a (* b (cos x))))) (quote x)))
+  ; (g Cot)^p (a+b Cos)^m -> cot через tan и sin со сдвигом -Pi/2 (6627-6631), затем Fix 6266
+  (assert-equal (quote (* -1 (^ (+ a (* -1 b (i-sin (+ (* -1/2 pi) x)))) 3)
+                         (^ (i-cos (+ (* -1/2 pi) x)) -1) (i-sin (+ (* -1/2 pi) x))))
+                (rubi::rubi-deactivate-trig (quote (* (cot x) (^ (+ a (* b (cos x))) 3))) (quote x)))
+  ; (a Cos)^m (b Cot)^n -> sin/tan-форма со сдвигом +Pi/2 (6878-6880)
+  (assert-equal (quote (* (^ (+ a (* -1 b (i-tan (+ (* 1/2 pi) x)))) 2) (i-sin (+ (* 1/2 pi) x))))
+                (rubi::rubi-deactivate-trig (quote (* (cos x) (^ (+ a (* b (cot x))) 2))) (quote x)))
+  ; (a+b (c Cos)^n)^p -> sin-форма (6861-6863), внутренняя степень сохраняется
+  (assert-equal (quote (* (+ A (* B (^ (i-sin (+ (* 1/2 pi) x)) 2)))
+                         (^ (+ a (* b (^ (i-sin (+ (* 1/2 pi) x)) 2))) 3)))
+                (rubi::rubi-deactivate-trig
+                 (quote (* (^ (+ a (* b (^ (cos x) 2))) 3) (+ A (* B (^ (cos x) 2))))) (quote x)))
+  ; произведение сумм одной головы (a+b Tan)^m (c+d Tan)^n клаузой не покрыто — форма не меняется
+  (assert-equal (quote (* (^ (+ a (* b (i-tan x))) 2) (^ (+ c (* d (i-tan x))) 3)))
+                (rubi::rubi-deactivate-trig
+                 (quote (* (^ (+ a (* b (tan x))) 2) (^ (+ c (* d (tan x))) 3))) (quote x)))
+  ; входной шлюз: произведение двух голов нормализуется, Fix+Unify сводят его к одной голове.
+  ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
+  ; Fix (6266) сводит csc к sin^-1; Unify клаузу с csc после этого не находит (IUF.m:6566-6568
+  ; требует именно Csc), поэтому остаётся произведение cos·sin^-1.
+  (assert-equal (quote (* (i-cos x) (^ (i-sin x) -1)))
+                (rubi::rubi-deactivate-trig (quote (* (cos x) (csc x))) (quote x))))))
 
 (deftest "rubi-ch4/15: UnifyInertTrigFunction обходит аргументы, когда клауза таблицы узел не меняет"
   ; RUBI.SYM.5: таблица клауз (inert-rules.lisp) переписывает узел целиком и не рекурсирует; ручной порт
@@ -232,38 +247,40 @@
   ; срабатывало — под единой формой ∫log x·sin x уходил в unknown (risch: R2.3).
   ; R175.LOSS: обход аргументов произведения/суммы удалён (IUF.m:7294), остались одиночная голова/степень и первая
   ; клауза DeactivateTrig (6189-6191); тест ниже проверяет то, что осталось (и вложенную степень внутри радикала).
-  ; Единая форма: таблица Unify активна, Pi/2 — произведение 1/2·Pi.
+  ; RUBI.INERT.HEADS: результат — инертная запись (i-sin…); прежние ожидания (активные имена) закрепляли
+  ; портовскую запись «инертная = активная». Единая форма: таблица Unify активна, Pi/2 — произведение 1/2·Pi.
   (with-form #t
    (lambda ()
      ; R175.LOSS: ∫cos(x)/x даёт первая клауза DeactivateTrig (IUF.m:6189-6191), а не обход аргументов Unify
-     (assert-equal '(* (^ x -1) (sin (+ (* 1/2 pi) x)))
+     (assert-equal '(* (^ x -1) (i-sin (+ (* 1/2 pi) x)))
                    (rubi::rubi-deactivate-trig '(* (cos x) (^ x -1)) 'x))
      ; рекурсия не подменяет клаузу: узел, который таблица переписывает целиком, остаётся её ответом
-     (assert-equal '(^ (csc (+ (* 1/2 pi) x)) 3)
+     (assert-equal '(^ (i-csc (+ (* 1/2 pi) x)) 3)
                    (rubi::rubi-deactivate-trig '(^ (sec x) 3) 'x))
      ; вложенная структура: обход аргументов теперь доходит и до степени cos внутри радикала — как в
      ; старой форме (там тоже sin-форма, см. ветку #f ниже)
-     (assert-equal '(^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) 2))) 1/2)
+     (assert-equal '(^ (+ a (* b (^ (i-sin (+ (* 1/2 pi) x)) 2))) 1/2)
                    (rubi::rubi-deactivate-trig '(^ (+ a (* b (^ (cos x) 2))) (/ 1 2)) 'x))
      ; RUBI.FLAGS.DEF: условия формы C0c сняты — сумма с ОТРИЦАТЕЛЬНОЙ степенью cos унифицируется
      ; так же, как с положительной (в источнике Unify знак степени не различает: 6798-6800 —
      ; (a+b (c Cos)^n)^p с любым n). Прежнее ожидание охраняло форму правила 4.5.7 #9; что
      ; ∫√(a+b sec²) при этом берётся, проверяет rubi-ch4/13.
-     (assert-equal '(^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) -2))) 1/2)
+     (assert-equal '(^ (+ a (* b (^ (i-sin (+ (* 1/2 pi) x)) -2))) 1/2)
                    (rubi::rubi-deactivate-trig '(^ (+ a (* b (^ (cos x) -2))) (/ 1 2)) 'x)))))
 
 (deftest "rubi-ch4/13: sqrt(a+b sec^2) — порядок нормализаций (RUBI.FLAGS.DEF)"
   ; RUBI.FLAGS.DEF: условия формы C0c сняты — DeactivateTrig применяет Fix и Unify безусловно
   ; (IUF.m:6194-6195), поэтому сумма с cos^-2 нормализуется в sin[x+Pi/2]^-2. Прежняя охрана
   ; (RUBI.CH4.5) защищала форму правила 4.5.7 #9, но интеграл берётся и без неё (проверка ниже).
-  (assert-equal (quote (^ (+ a (* b (^ (sin (+ (* 1/2 pi) x)) -2))) 1/2))
+  ; RUBI.INERT.HEADS: таблица пишет инертные имена источника, поэтому ответ в инертной записи.
+  (assert-equal (quote (^ (+ a (* b (^ (i-sin (+ (* 1/2 pi) x)) -2))) 1/2))
                 (rubi::rubi-deactivate-trig (quote (^ (+ a (* b (^ (cos x) -2))) (/ 1 2))) (quote x)))
   ; произведение голов (единая форма; прежняя форма удалена, RUBI.FLAGS.A)
   (with-form #t
    (lambda ()
      ; RUBI.SYM.4: значение устойчиво (prepared-кэш ключуется формой) — проверяется точно.
      ; R175.LOSS: произведение остаётся в форме Fix (cos^-2 · sin^-1), без сдвига фазы — как в источнике (7294)
-     (assert-equal (quote (* (^ (cos x) -2) (^ (sin x) -1)))
+     (assert-equal (quote (* (^ (i-cos x) -2) (^ (i-sin x) -1)))
                    (rubi::rubi-deactivate-trig (quote (* (^ (cos x) -2) (csc x))) (quote x)))))
   ; интеграл берётся (база 5f4e465: ok; ветка CH4.3/4.4: unknown). Бюджет поднят, как в rubi-ch4/6:
   ; rch4-fresh перезагружает правила внутри вызова, и загрузка съедает лимит 4 с.
