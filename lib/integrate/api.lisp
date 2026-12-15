@@ -1330,6 +1330,7 @@
                                    (int-nested-fallback f x)
                                    (int-heur-fallback f x)
                                    (int-invsub-fallback f x)
+                                   (int-trigalg-fallback f x)
                                    (int-ansatz-fallback f x)
                                    (int-partial-fallback f x)
                                    (begin (int-note-refusal-steps f x)
