@@ -4,9 +4,9 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Данные для индекса: ("id" образец есть-условие обязательные-головы мин-множителей показатели класс); образец нормализован (tools/rubi/precompute.mjs); условия и правые части - в <файл>.body.lisp.
 (rubi-rules-data "4.3.10" '(
-  ("Rubi 4.3.10 #1" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?k. pi) (* ?f. (Complex 0 ?fz) x)))) #t (Complex + i-tan) 2 () inert)
+  ("Rubi 4.3.10 #1" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?k. pi) (* ?f. %i ?fz x)))) #t (+ i-tan) 2 () inert)
   ("Rubi 4.3.10 #2" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?k. pi) (* ?f. x)))) #t (+ i-tan) 2 () inert)
-  ("Rubi 4.3.10 #3" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?f. (Complex 0 ?fz) x)))) #t (Complex i-tan) 2 () inert)
+  ("Rubi 4.3.10 #3" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?f. %i ?fz x)))) #t (i-tan) 2 () inert)
   ("Rubi 4.3.10 #4" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-tan (+ ?e. (* ?f. x)))) #t (i-tan) 2 () inert)
   ("Rubi 4.3.10 #5" (* (^ (+ ?c. (* ?d. x)) ?m.) (^ (* ?b. (i-tan (+ ?e. (* ?f. x)))) ?n)) #t (i-tan) 2 () inert)
   ("Rubi 4.3.10 #6" (* (^ (+ ?c. (* ?d. x)) ?m.) (^ (* ?b. (i-tan (+ ?e. (* ?f. x)))) ?n)) #t (i-tan) 2 () inert)

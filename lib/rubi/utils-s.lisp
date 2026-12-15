@@ -196,6 +196,10 @@
   (let ((pure (and (pair? more) (equal? (car more) #t))))
     (cond ((rubi-freeq u x) #f)
           ((not (pair? v)) #t)
+          ; IUF.m:4448-4449: u в инертной записи переводится в активную. Условие — «есть инертные головы»:
+          ; InertTrigFreeQ источника проверяет только строчные sin…csc, активные Sin его не касаются; наш
+          ; rubi-inert-trig-free-q считает и активные тоже, и по нему активация шла бы повторно, без конца.
+          ((rubi-inert-head-present? u) (rubi-functionofq v (rubi-activate-trig u) x pure))
           ((and (rubi-productq v) (not (rubi-eqq (rubi-free-factors v x) 1)))
            (rubi-functionofq (rubi-nonfree-factors v x) u x pure))
           (else

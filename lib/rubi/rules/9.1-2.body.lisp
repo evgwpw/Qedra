@@ -14,7 +14,7 @@
   ("Rubi 9.1-2 #8" (rubi::rubi-freeq ?a (quote x)) (* a (quote x)))
   ("Rubi 9.1-2 #9" (rubi::rubi-freeq (list ?a ?b ?c) (quote x)) (/ (* a (^ (+ b (* c (quote x))) 2)) (* 2 c)))
   ("Rubi 9.1-2 #10" () (* (rubi::rubi-identity (- 1)) (rubi::rubi-int u u (quote x))))
-  ("Rubi 9.1-2 #11" (and (rubi::rubi-freeq ?a (quote x)) (rubi::rubi-eqq (^ ?a 2) 1)) (* (rubi::rubi-complex (rubi::rubi-identity 0) a) (rubi::rubi-int u u (quote x))))
+  ("Rubi 9.1-2 #11" (and (rubi::rubi-freeq ?a (quote x)) (rubi::rubi-eqq (^ ?a 2) 1)) (* (* (quote %i) a) (rubi::rubi-int u u (quote x))))
   ("Rubi 9.1-2 #12" (and (rubi::rubi-freeq ?a (quote x)) (not (rubi::rubi-matchq ?u (condition (* ?b ?v) (rubi::rubi-freeq ?b (quote x)))))) (* a (rubi::rubi-int u u (quote x))))
   ("Rubi 9.1-2 #13" (rubi::rubi-sumq ?u) (rubi::rubi-int-sum u (quote x)))
   ("Rubi 9.1-2 #14" (and (and (and (rubi::rubi-freeq (list ?c ?m) (quote x)) (rubi::rubi-sumq ?u)) (not (rubi::rubi-linearq ?u (quote x)))) (not (rubi::rubi-matchq ?u (condition (+ ?a (* ?b. ?v)) (and (rubi::rubi-freeq (list ?a ?b) (quote x)) (rubi::rubi-inverse-function-q ?v)))))) (rubi::rubi-int (rubi::rubi-expand-integrand (* (^ (* c (quote x)) m) u) (quote x)) (rubi::rubi-expand-integrand (* (^ (* c (quote x)) m) u) (quote x)) (quote x)))
