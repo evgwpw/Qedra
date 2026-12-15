@@ -1145,8 +1145,8 @@
 ; SubstFor[w,v,u,x] = SimplifyIntegrand[w*SubstFor[v,u,x],x] (IUF.m:5976-5977);
 ; SubstFor[v,u,x] — u (функция от v) с заменой v на x. Порядок ветвей исходника (IUF.m:5980-6000):
 ;   AtomQ[v] -> Subst[u,v,x] (умная подстановка: rubi-subst-pat, IUF.m:5140);
-;   Not[InertTrigFreeQ[u]] -> SubstFor[v,ActivateTrig[u],x] — в порте инертной тригонометрии нет
-;     (rubi-activate-trig — тождество), поэтому ветвь пропущена: она вызвала бы себя с тем же u;
+;   Not[InertTrigFreeQ[u]] -> SubstFor[v,ActivateTrig[u],x] (IUF.m:5983-5984): в порте проверяем только
+;     инертные головы i-sin…i-csc (rubi-inert-head-present?); активные головы активировать не нужно —
 ;   FreeFactors[v,x] != 1 -> SubstFor[NonfreeFactors[v,x], u, x/FreeFactors[v,x]];
 ;   по голове v: Sin..Csch -> SubstForTrig/SubstForHyperbolic (замена тригонометрии аргумента
 ;     на x, sqrt(1-x^2) и т.п.), иначе SubstForAux.
@@ -1258,6 +1258,8 @@
 (define (rubi-subst-for-main v u x)
   (cond
     ((not (pair? v)) (rubi-subst-pat u v x))
+    ((and (pair? u) (rubi-inert-head-present? u))
+     (rubi-subst-for-main v (rubi-activate-trig u) x))
     ((not (rubi-eqq (rubi-free-factors v x) 1))
      (rubi-subst-for-main (rubi-nonfree-factors v x) u (list '/ x (rubi-free-factors v x))))
     (else
@@ -1985,6 +1987,9 @@
 ; имена исходника Rubi, переписанные движком (rubi-fix-names)
 (define (rubi-not-equal a b) (not (equal? a b)))
 (define (rubi-part l i) (if (pair? l) (nth l (- i 1)) #f))
+; Производная по x. Мост через активную запись (был в 96c69689) убран по замеру карточки: без него
+; 191 потеря r213 и контроль 240 дают тот же результат (123/191 и 234/240) — источник на инертных
+; головах D не берёт (после активации в FunctionOfTrig/SubstFor путь идёт без производной i-sin).
 (define (rubi-diff u x) (diff x u))
 (define (rubi-simpler-integrand-q a &rest rest)
   (if (and (pair? rest) (pair? (cdr rest)))
@@ -2441,7 +2446,10 @@
 ; Раньше здесь стояла проверка «голова из шести» (True/#f): правила 4.7.5 #21/#22/#47/#48/#58/#67/#70/#72
 ; строили (tan v) из #t и падали — в журнале отказов 4.7.5 шло как rubi-no-rule.
 (define (rubi-function-of-trig u x)
-  (let ((w (rubi-function-of-trig-v u 'null x)))
+  ; IUF.m:4366: FunctionOfTrig[u,x] := FunctionOfTrig[ActivateTrig[u], Null, x] — инертная запись
+  ; (i-sin…i-csc) переводится в активную до разбора (4.7.5 #71 ищет FunctionOfTrig от инертного u).
+  (let* ((u (if (rubi-inert-head-present? u) (rubi-activate-trig u) u))
+         (w (rubi-function-of-trig-v u 'null x)))
     (and w (if (equal? w 'null) #f w))))
 (define (rubi-function-of-trig-v u v x)
   (cond ((not (pair? u)) (if (equal? u x) #f v))
@@ -3464,8 +3472,13 @@
        (clean (list (t1 'cosh sx 1/2) (t1 'cosh dx -1/2))))
       ((and (equal? fa 'cosh) (equal? fb 'cosh))
        (clean (list (t1 'cosh sx 1/2) (t1 'cosh dx 1/2))))
-      ((or (and (equal? fa 'sinh) (equal? fb 'cosh)) (and (equal? fa 'cosh) (equal? fb 'sinh)))
+      ; cosh u * sinh v = 1/2 (sinh(u+v) - sinh(u-v)): знак разности обратный (у sinh u * cosh v — плюс).
+      ; Общая ветка давала плюс и для cosh*sinh: sinh y * cosh^2 y сворачивалось в 3/4 sinh y + 1/4 sinh 3y
+      ; (проверка правила 6.7.6 #3 отвергала ответ — t_6_7_1/264).
+      ((and (equal? fa 'sinh) (equal? fb 'cosh))
        (clean (list (t1 'sinh sx (* 1/2 ss)) (t1 'sinh dx (* 1/2 sd)))))
+      ((and (equal? fa 'cosh) (equal? fb 'sinh))
+       (clean (list (t1 'sinh sx (* 1/2 ss)) (t1 'sinh dx (* -1/2 sd)))))
       (else #f))))
 
 ; первое слагаемое с парой атомов для свёртки (слагаемые с 'final больше не трогаются)

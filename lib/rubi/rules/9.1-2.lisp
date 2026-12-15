@@ -14,7 +14,7 @@
   ("Rubi 9.1-2 #8" ?a #t () 0 () neutral)
   ("Rubi 9.1-2 #9" (* ?a (+ ?b (* ?c. x))) #t (+) 1 () neutral)
   ("Rubi 9.1-2 #10" (- ?u) #f () 0 () neutral)
-  ("Rubi 9.1-2 #11" (* (Complex 0 ?a) ?u) #t (Complex) 1 () neutral)
+  ("Rubi 9.1-2 #11" (* %i ?a ?u) #t () 1 () neutral)
   ("Rubi 9.1-2 #12" (* ?a ?u) #t () 0 () neutral)
   ("Rubi 9.1-2 #13" ?u #t () 0 () neutral)
   ("Rubi 9.1-2 #14" (* (^ (* ?c. x) ?m.) ?u) #t () 1 () neutral)

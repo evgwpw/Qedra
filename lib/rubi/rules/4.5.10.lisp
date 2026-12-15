@@ -4,9 +4,9 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Данные для индекса: ("id" образец есть-условие обязательные-головы мин-множителей показатели класс); образец нормализован (tools/rubi/precompute.mjs); условия и правые части - в <файл>.body.lisp.
 (rubi-rules-data "4.5.10" '(
-  ("Rubi 4.5.10 #1" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?k. pi) (* ?f. (Complex 0 ?fz) x)))) #t (Complex + i-csc) 2 () inert)
+  ("Rubi 4.5.10 #1" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?k. pi) (* ?f. %i ?fz x)))) #t (+ i-csc) 2 () inert)
   ("Rubi 4.5.10 #2" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?k. pi) (* ?f. x)))) #t (+ i-csc) 2 () inert)
-  ("Rubi 4.5.10 #3" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?f. (Complex 0 ?fz) x)))) #t (Complex i-csc) 2 () inert)
+  ("Rubi 4.5.10 #3" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?f. %i ?fz x)))) #t (i-csc) 2 () inert)
   ("Rubi 4.5.10 #4" (* (^ (+ ?c. (* ?d. x)) ?m.) (i-csc (+ ?e. (* ?f. x)))) #t (i-csc) 2 () inert)
   ("Rubi 4.5.10 #5" (* (^ (+ ?c. (* ?d. x)) ?m.) (^ (i-csc (+ ?e. (* ?f. x))) 2)) #t (i-csc) 2 (2) inert)
   ("Rubi 4.5.10 #6" (* (+ ?c. (* ?d. x)) (^ (* ?b. (i-csc (+ ?e. (* ?f. x)))) ?n)) #t (i-csc) 2 () inert)
