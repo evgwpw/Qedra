@@ -258,9 +258,13 @@
         (let ((v (rubi-poly-q1 e x n)))
           (hash-set! *rubi-polyq-full-cache* key (cons #t v))
           v))))
+; IUF.m:528 PolyQ[u_,v_] := False — второй аргумент не символ и не x^v (линейное v в PolyQ[Pq,v^n] правила
+; 1.1.3.7 #46 при n = 1: Pq с log(c x^n) объявлялся «многочленом» от -e x, и правило зацикливало 3.1.4/291).
 (define (rubi-poly-q1 e x n)
-  (if (rubi-xpow-form? x)
-      (rubi-poly-q-xv e (cadr x) (caddr x) n)
+  (cond
+    ((rubi-xpow-form? x) (rubi-poly-q-xv e (cadr x) (caddr x) n))
+    ((not (symbol? x)) #f)
+    (else
       (if (rubi-polynomialq e x)
           (or (null? n)
               (and (equal? (rubi-expon e x) (car n))
@@ -270,7 +274,7 @@
                  (rubi-polynomialq w x)
                  (or (null? n)
                      (and (equal? (rubi-expon w x) (car n))
-                          (not (rubi-zero? (rubi-coefficient w x (car n)))))))))))
+                          (not (rubi-zero? (rubi-coefficient w x (car n))))))))))))
 
 ; RUBI.S16: PolyQ[u, x^v] и PolyQ[u, x^v, n] (IUF.m:512-533): u - многочлен от x^v (v не сумма, свободно от x)
 ; с коэффициентами, свободными от x: все степени x в раскрытом u имеют вид v*k, k >= 0 целое; со степенью n -
