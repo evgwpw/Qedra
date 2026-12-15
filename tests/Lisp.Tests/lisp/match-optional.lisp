@@ -1,7 +1,7 @@
 ; RUBI.MATCH: необязательные аргументы образцов (?a. — Optional исходника Rubi с Default головы), шаг RUBI.MATCH.
-; Семантика повторяет атрибуты исходника Rubi: Plus и Times — OneIdentity (отсутствующая часть допустима:
-; 0 в Plus, 1 в Times, причём и для переменной без точки), Power — НЕ OneIdentity (показатель без точки
-; обязан присутствовать; вырождение к 1 разрешено только для ?n.).
+; Семантика источника (FLAT.COST): без аргумента остаётся только необязательная ?a. (Default: 0 в Plus, 1 в Times
+; и в показателе); обязательная (Blank, без точки) пустой не бывает ни в Plus/Times, ни в показателе.
+; Прежнее отклонение RUBI.MATCH.3 («обязательный множитель/слагаемое вырождается») снято.
 ; Образцы без точек (написаны вручную, шаг AC.2) работают как раньше: при :identities отсутствие части
 ; заменяет нейтральный элемент у любой переменной.
 
@@ -10,20 +10,21 @@
 
 (deftest "match-optional: ?a. в сумме получает 0, ?b. в произведении — 1"
   (assert-equal (mo-match '(+ ?a. (* ?b (sin x))) '(* 2 (sin x))) '((?a 0) (?b 2)))
-  ; обязательный множитель в ПРОИЗВЕДЕНИИ тоже может выродиться к 1 (Rubi: w_ — «остаток, возможно пустой»)
-  (assert-equal (mo-match '(+ ?a. (* ?b (sin x))) '(sin x)) '((?a 0) (?b 1)))
+  ; обязательный множитель b_ пустым не бывает (источник: Times[b_, Sin[x]] против Sin[x] — не совпадает)
+  (assert-equal (mo-match '(+ ?a. (* ?b (sin x))) '(sin x)) #f)
   (assert-equal (mo-match '(+ ?a. (* ?b. (sin x))) '(sin x)) '((?a 0) (?b 1)))
   (assert-equal (mo-match '(+ ?a. (* ?b (sin x))) '(+ 3 (* 2 (sin x)))) '((?a 3) (?b 2)))
-  ; в сумме (Plus — OneIdentity) слагаемое без точки тоже вырождается к 0: на этом держатся правила главы 4
-  ; (∫sec: 1/(a + b_. sin) при a = 0), а дефект RUBI.ELL1.3 (1/0 в правой части) отсекает сам движок
-  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) '((?a 0) (?b 1)))
+  ; обязательное слагаемое a_ тоже пустым не бывает
+  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) #f)
   (assert-equal (mo-match '(* ?a. (cos ?x)) '(cos x)) '((?a 1) (?x x))))
 
 (deftest "match-optional: где вырождение разрешено, а где нет"
-  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(* 2 (sin x))) '((?a 0) (?b 2)))
-  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) '((?a 0) (?b 1)))
-  ; в произведении обязательный множитель вырождается к 1
-  (assert-equal (mo-match '(* ?a (sin x)) '(sin x)) '((?a 1)))
+  ; обязательные a_ и b_ без своего аргумента не совпадают (источник); необязательные — с умолчанием
+  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(* 2 (sin x))) #f)
+  (assert-equal (mo-match '(+ ?a. (* ?b (sin x))) '(* 2 (sin x))) '((?a 0) (?b 2)))
+  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) #f)
+  (assert-equal (mo-match '(* ?a (sin x)) '(sin x)) #f)
+  (assert-equal (mo-match '(* ?a. (sin x)) '(sin x)) '((?a 1)))
   (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(+ 3 (* 2 (sin x)))) '((?a 3) (?b 2))))
 
 (deftest "match-optional: показатель степени u^m. — m=1 у не-степени, m обязателен без точки"
@@ -39,8 +40,8 @@
   ; ∫sin(x)^2 — правило 4.1.1.1 #1: (sin(c_. + d_.*x))^n
   (assert-equal (mo-match '(^ (sin (+ ?c. (* ?d. x))) ?n) '(^ (sin x) 2)) '((?c 0) (?d 1) (?n 2)))
   (assert-equal (mo-match '(^ (sin (+ ?c. (* ?d. x))) ?n) '(^ (sin (+ 1 (* 3 x))) 2)) '((?c 1) (?d 3) (?n 2)))
-  ; c_ без точки — тоже сумма (Plus OneIdentity), значит c = 0 допустим
-  (assert-equal (mo-match '(^ (sin (+ ?c (* ?d. x))) ?n) '(^ (sin x) 2)) '((?c 0) (?d 1) (?n 2))))
+  ; c_ без точки обязателен: без свободного слагаемого образец не подходит (источник)
+  (assert-equal (mo-match '(^ (sin (+ ?c (* ?d. x))) ?n) '(^ (sin x) 2)) #f))
 
 (deftest "match-optional: вложенные и оба отсутствующих, повторная переменная"
   (assert-equal (mo-match '(+ ?a. (* ?b. (^ (sin ?x) ?n.))) '(^ (sin y) 2)) '((?a 0) (?b 1) (?x y) (?n 2)))
@@ -49,10 +50,10 @@
   (assert-equal (mo-match '(+ ?a. (* ?b. (sin x))) '(* 2 (sin x))) '((?a 0) (?b 2)))
   (assert-equal (mo-match '(+ ?a. (* ?b. (sin ?x)) (* ?c. (sin ?x))) '(+ (* 2 (sin y)) (* 3 (sin z)))) #f))
 
-(deftest "match-optional: сумма с обязательным слагаемым вырождается (Plus OneIdentity)"
-  ; образец правила 1.2.2.2 #35: a_ + b_.*x^2 + c_.*x^4 — a без точки, но Plus OneIdentity → a = 0
+(deftest "match-optional: сумма с обязательным слагаемым не вырождается (как у источника)"
+  ; образец правила 1.2.2.2 #35: a_ + b_.*x^2 + c_.*x^4 — a без точки: без свободного слагаемого не подходит
   (let ((p '(+ ?a (* ?b. (^ x 2)) (* ?c. (^ x 4)))))
-    (assert-equal (mo-match p '(+ (* b (^ x 2)) (* c (^ x 4)))) '((?a 0) (?b b) (?c c)))
+    (assert-equal (mo-match p '(+ (* b (^ x 2)) (* c (^ x 4)))) #f)
     (assert-equal (mo-match p '(+ a (* b (^ x 2)) (* c (^ x 4)))) '((?a a) (?b b) (?c c)))
     ; ?c. без своего слагаемого не даёт c = 1: множитель x^4 обязан присутствовать (1 подставляется только
     ; когда весь множитель — одна необязательная переменная)
@@ -83,8 +84,8 @@
   (assert-equal (ac-match '(+ ?a ?b) 'x :identities #t) '((?a x) (?b 0)))
   ; без :identities отсутствие аргумента по-прежнему неудача
   (assert-equal (ac-match '(* ?a ?b) 'x) #f)
-  ; явный режим (движок Rubi) на образце без разметки: размечать нечего — обязательны все
-  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) '((?a 0) (?b 1)))
+  ; явный режим (движок Rubi) на образце без разметки: размечать нечего — обязательны все, пустыми не бывают
+  (assert-equal (mo-match '(+ ?a (* ?b (sin x))) '(sin x)) #f)
   (assert-equal (mo-match '(+ ?a (* ?b. (sin x))) '(+ 5 (sin x))) '((?a 5) (?b 1))))
 
 ; MATCH.FLAT: Plus и Times — Flat (источник): образец узла берёт ГРУППУ из >= 2 аргументов; одна семантика, F#-ядро и Lisp-путь

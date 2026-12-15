@@ -97,7 +97,8 @@ let private build (op: string) (items: LispValue list) : LispValue =
 
 let inline private skippable (c: Ctx) (node: MNode) (op: string) : bool =
     match node with
-    | NV (_, opt) -> if c.Expl then (opt || op <> "^") else c.Ident
+    // явная разметка — семантика источника: без аргумента только необязательная (см. lib/match.lisp ac-skippable?)
+    | NV (_, opt) -> if c.Expl then opt else c.Ident
     | _ -> false
 
 // MATCH.ONE: точная семантика OneIdentity для вырожденного узла +/* (один аргумент выражения):
@@ -136,6 +137,18 @@ let rec private eachChoice (c: Ctx) (items: LispValue list) (n: int) (k: int) (c
         | h :: t ->
             let r = eachChoice c t (n - 1) (k - 1) (h :: chosen) rest f
             if isTruthy r || c.Exceeded then r else eachChoice c t (n - 1) k chosen (h :: rest) f
+
+// выборки из items, равные по порядку списку target (подпоследовательности), в порядке eachChoice: сначала «взять», затем «пропустить»
+let rec private eachChoiceEq (c: Ctx) (items: LispValue list) (target: LispValue list) (chosen: LispValue list) (rest: LispValue list)
+                             (f: LispValue list -> LispValue list -> LispValue) : LispValue =
+    if c.Exceeded then fls
+    else
+        match target, items with
+        | [], _ -> f (List.rev chosen) (List.append (List.rev rest) items)
+        | _, [] -> fls
+        | t :: tt, h :: hs ->
+            let r = if structEqual h t then eachChoiceEq c hs tt (h :: chosen) rest f else fls
+            if isTruthy r || c.Exceeded then r else eachChoiceEq c hs target chosen (h :: rest) f
 
 let rec private mt (c: Ctx)(ip: MNode) (e: LispValue) (binds: (string * LispValue) list) (k: K) : LispValue =
     if not (tick c) then fls
@@ -226,7 +239,33 @@ and private bindIdent (c: Ctx) (op: string) (fixedItems: MNode list) (seg: strin
             | _ -> fls
         else fls
 
-and private fixedF (c: Ctx) (op: string) (fixedItems: MNode list) (items: LispValue list) (seg: string) binds (k: K) : LispValue =
+// FLAT.COST: уже связанная переменная узла сравнивается первой (как константа). Иначе при общем Flat каждый образец
+// узла перед ней перебирал одиночные аргументы и группы, а связанная отвергала почти всё в конце (образец 1.1.1.2 #40
+// (a+b u)^m (c+d u)^n: второй множитель после выбора u — ~110 тиков на кандидата, 17 тыс. на задачу, предел 10 тыс.).
+// Множество решений и их порядок прежние: значение связанной задано, остальные образцы получают те же остатки.
+// Условия переноса: связанная не с единицей операции (0 в +, 1 в *: та совпадает вырождением в хвосте, bindIdent);
+// образцы, через которые она переносится, не могут выродиться — либо режим движка (IdSkip без One: вырождение в любом
+// месте, trySkip). Иначе вырождение только в хвосте, и перенос дал бы новое решение. То же в lib/match.lisp ac-bound-first.
+and private boundFirst (c: Ctx) (op: string) (fixedItems: MNode list) binds : MNode list =
+    match fixedItems with
+    | [] | [ _ ] -> fixedItems
+    | first :: _ ->
+        let unit = build op []
+        let isBound (f: MNode) =
+            match f with
+            | NV (n, _) ->
+                binds |> List.exists (fun (m: string, v) -> System.String.Equals (m, n) && not (structEqual v unit))
+            | _ -> false
+        if isBound first then fixedItems
+        else
+            match List.tryFindIndex isBound fixedItems with
+            | Some i when c.Expl || (c.IdSkip && not c.One)
+                          || (fixedItems |> List.take i |> List.forall (fun f -> not (skippable c f op))) ->
+                (List.item i fixedItems) :: (List.removeAt i fixedItems)
+            | _ -> fixedItems
+
+and private fixedF (c: Ctx) (op: string) (fixedItems0: MNode list) (items: LispValue list) (seg: string) binds (k: K) : LispValue =
+    let fixedItems = if items.IsEmpty then fixedItems0 else boundFirst c op fixedItems0 binds
     match fixedItems with
     | [] ->
         if not (isNull seg) then bind seg (build op items) binds k
@@ -269,7 +308,8 @@ and private tryF (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before0: L
 
 and private trySkip (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before: LispValue list) (seg: string) binds (k: K) : LispValue =
     match p with
-    | NV (n, opt) when c.IdSkip && not c.Exceeded && (if c.One then opt else skippable c p op) ->
+    // FLAT.COST: при явной разметке пропуск необязательной — всегда (Default Optional у источника в любом месте)
+    | NV (n, opt) when (c.IdSkip || c.Expl) && not c.Exceeded && (if c.One then opt else skippable c p op) ->
         bind n (build op []) binds (fun b -> fixedF c op rest (List.rev before) seg b k)
     | _ -> fls
 
@@ -282,12 +322,26 @@ and private tryGroup (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (all: L
         let n = List.length all
         let kmin = if rest.IsEmpty && isNull seg then n else 2
         let kmax = n - need
+        // FLAT.COST: связанная переменная совпадёт только с группой, равной её значению (op t1 … tm): перебираются лишь
+        // выборки размера m, равные (t1 … tm) по порядку, в том же порядке, что у eachChoice (см. lib/match.lisp)
+        let target =
+            match p with
+            | NV (nm, _) ->
+                match binds |> List.tryFind (fun (x: string, _) -> System.String.Equals (x, nm)) with
+                | Some (_, LispList (LispSym h :: ts)) when h = op -> Some ts
+                | Some _ -> Some []
+                | None -> None
+            | _ -> None
         let mutable m = kmin
         let mutable result = fls
         let mutable fin = false
         while not fin && m <= kmax && not c.Exceeded do
+            let choose f =
+                match target with
+                | None -> eachChoice c all n m [] [] f
+                | Some ts -> if List.length ts = m then eachChoiceEq c all ts [] [] f else fls
             let r =
-                eachChoice c all n m [] [] (fun grp left ->
+                choose (fun grp left ->
                     mt c p (build op grp) binds (fun b ->
                         fixedF c op rest left seg b (fun b2 ->
                             let r2 = k b2

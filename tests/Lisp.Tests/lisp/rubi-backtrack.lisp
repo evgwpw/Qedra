@@ -27,8 +27,9 @@
               (begin (set! rubi::rubi-time-limit 60.0) (rubi-integrate e 'x))
               (set! rubi::rubi-time-limit old))))
     (assert-true (not (equal? r 'unknown)))
-    (assert-true (rbt-deriv-ok? r e '(0.7 1.9)))
-    (assert-true (> rubi::*rubi-bt-9x-n* 0))))
+    ; FLAT.COST: с семантикой источника (обязательная переменная пустой не бывает) ответ идёт прямо (9.3 #40 -> 1.1.3.2 #88 -> 1.1.3.1 #58 -> #57) без отката в главу 9;
+    ; счётчик откатов здесь больше не проверяется (пример механизма отката — остаток FLAT.COST)
+    (assert-true (rbt-deriv-ok? r e '(0.7 1.9)))))
 
 ; 4.5: секанс — правило главы 1 подходит и отказывает, ответ даёт правило главы 4 через отказ в 9.x;
 ; численную сверку не делаем: ответ с sec переписан через cos(e1 + pi/2 + f x), eval-num даёт skip.
