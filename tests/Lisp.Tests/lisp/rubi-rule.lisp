@@ -53,6 +53,12 @@
   (assert-equal #t (rubi::rubi-poly-q '(/ (^ x 2) x) 'x 1))
   (assert-equal #f (rubi::rubi-poly-q '(/ 1 x) 'x)))
 
+; IUF.m:528 PolyQ[u_,v_] := False: второй аргумент не символ и не x^v — всегда ложь (1.1.3.7 #46 с линейным v, 3.1.4/291)
+(deftest "rubi-rule/c: PolyQ по не-символу ложно (IUF.m:528)"
+  (assert-equal #f (rubi::rubi-poly-q '(+ a (* b (log (* c x)))) '(* -1 e x)))
+  (assert-equal #f (rubi::rubi-poly-q 'a '(+ 1 x)))
+  (assert-equal #t (rubi::rubi-poly-q '(+ a (^ x 4)) '(^ x 2))))
+
 (deftest "rubi-rule/c: Subst с образцом не-символом (1.1.3.2 #112, IUF.m Subst)"
   ; Было: генератор считал второй аргумент Subst переменной x и подставлял x целиком —
   ; выражение портилось, ответ не проходил int-check. Стало: подстановка по образцу (u /. pat -> val).
