@@ -242,26 +242,25 @@
 (define (ac-identities? ctx) (vref ctx 3))
 (define (ac-explicit? ctx) (vref ctx 4))
 
-; может ли узел остаться без аргумента. Строгая разметка (движок Rubi) повторяет атрибуты языка правил Rubi:
-; `Plus` и `Times` — OneIdentity (обязательная переменная может выродиться: сумма без слагаемого не бывает — там
-; вырождается только необязательная `a_.`, иначе 0-слагаемое давало 1/0 в правой части, дефект RUBI.ELL1.3;
-; в произведении обязательный множитель вырождается к 1 — `w_` в правилах Rubi означает «возможно пустой остаток»,
-; на этом держатся главы 4–7). `Power` НЕ OneIdentity: обязательный показатель `?q` не может отсутствовать —
-; иначе `E^(atanh(a x))` разбиралось как `(a_ + b_. x^n_)^q` с a = E (ложное совпадение правила 1.4.1 #42,
-; из-за которого ответ проверялся против E-формы входа и отвергался: глава 7, −391 в пилоте).
+; может ли узел остаться без аргумента. Строгая разметка (движок Rubi, таблицы инертных клауз, образцы с ?x.) —
+; семантика источника (FLAT.COST, решение пользователя 2026-12-15): без аргумента остаётся только необязательная
+; `a_.` (Optional: Default головы — 0 в Plus, 1 в Times и в показателе); обязательная `u_` (Blank) пустой не бывает
+; ни под Plus/Times, ни в показателе. Прежнее отклонение RUBI.MATCH.3 («обязательный множитель вырождается к 1»)
+; снято: с ним `b_.*u_` против одного множителя давало b = множитель, u = 1, и образцы вида (a+b u)^m (c+d u)^n
+; перебирали тысячи ложных решений с u = 1 (1.1.1.2 #40, 1.1.1.3 #73: предел ac-match в blake/параметры).
+; Без разметки (обычный ac-match, :identities) — прежнее правило AC.2: при :identities любая переменная.
 (define (ac-skippable? ctx node op)
   (and (equal? (car node) 'V)
        (if (ac-explicit? ctx)
-           (or (equal? (nth node 2) #t) (not (equal? op '^)))
+           (equal? (nth node 2) #t)
            (ac-identities? ctx))))
 
 ; MATCH.ONE: OneIdentity исходника Rubi для вырожденного узла + или * — узел из ОДНОГО аргумента выражения.
 ; В исходнике Rubi `MatchQ[Cos[x], f_.*Cos[x]]` истинно (f = 1), но `MatchQ[Cos[x], a_*u_]` — ложно: один
 ; аргумент может взять только одна переменная образца, остальные обязаны быть необязательными (?x.).
-; Режим включается шестым полем ctx (по умолчанию #f). Зачем отдельный режим: движок Rubi разрешает
-; вырождение ОБЯЗАТЕЛЬНЫХ переменных под + и * (match-optional, RUBI.MATCH.3 — на нём держатся главы 4-7),
-; а таблице инертных клауз исходника (lib/rubi/inert.lisp) нужна точная семантика: иначе клауза
-; (* ?a ?u) (IUF.m:6228) совпадает с голым cos[x] и её правая часть уходит в рекурсию сама в себя.
+; Режим включается шестым полем ctx (по умолчанию #f); его использует таблица инертных клауз (lib/rubi/inert.lisp):
+; иначе клауза (* ?a ?u) (IUF.m:6228) совпадала с голым cos[x]. С FLAT.COST та же семантика у всех образцов с
+; явной разметкой (ac-skippable?: обязательная пустой не бывает), так что режим лишь подтверждает её.
 (define (ac-one-identity? ctx) (vref ctx 5))
 (define (ac-node-optional? f) (and (equal? (car f) 'V) (equal? (nth f 2) #t)))
 ; годится ли узел +/* для вырожденного (одноэлементного) вхождения выражения
@@ -374,7 +373,30 @@
          (and (every? (lambda (f) (ac-skippable? ctx f op)) fixed)
               (ac-bind-identities op fixed seg binds ctx k)))
         ((and (not (ac-identities? ctx)) (< (length items) (length fixed))) #f)
-        (else (ac-try op (car fixed) (cdr fixed) '() items items seg binds ctx k))))
+        (else (let ((fx (ac-bound-first op fixed binds ctx)))
+                (ac-try op (car fx) (cdr fx) '() items items seg binds ctx k)))))
+
+; FLAT.COST: уже связанная переменная узла сравнивается первой (как константа). Иначе при общем Flat каждый образец
+; узла перед ней перебирал одиночные аргументы и группы, а связанная отвергала почти всё в конце (образец 1.1.1.2 #40
+; (a+b u)^m (c+d u)^n: второй множитель после выбора u — ~110 тиков на кандидата, 17 тыс. на задачу, предел 10 тыс.).
+; Множество решений и их порядок прежние: значение связанной задано, остальные образцы получают те же остатки.
+; Условия переноса: связанная не с единицей операции (0 в +, 1 в *: та совпадает вырождением в хвосте); переменные,
+; через которые она переносится, не могут выродиться — либо режим движка (ac-id-skip без :one-identity: там вырождение
+; возможно в любом месте, ac-try-skip). Иначе вырождение только в хвосте, и перенос дал бы новое решение (rubi/S7).
+; То же в F#: AcMatchBuiltins.fs boundFirst.
+(define (ac-bound-var? op f binds)
+  (and (equal? (car f) 'V)
+       (let ((b (assoc (cadr f) binds)))
+         (and b (not (equal? (cadr b) (ac-build op '())))))))
+(define (ac-bound-first op fixed binds ctx)
+  (if (or (null? (cdr fixed)) (ac-bound-var? op (car fixed) binds))
+      fixed
+      (let ((anywhere (or (ac-explicit? ctx) (and ac-id-skip (not (vref ctx 5))))))
+        (let loop ((before (list (car fixed))) (after (cdr fixed)))
+          (cond ((null? after) fixed)
+                ((and (not anywhere) (ac-skippable? ctx (car before) op)) fixed)
+                ((ac-bound-var? op (car after) binds) (cons (car after) (append (reverse before) (cdr after))))
+                (else (loop (cons (car after) before) (cdr after))))))))
 
 ; before — уже перебранные аргументы выражения (в обратном порядке), after — ещё не перебранные;
 ; равный уже пробованному аргумент пропускается (нет дублей решений)
@@ -417,6 +439,17 @@
         (else (or (ac-each-choice (cdr items) (- k 1) (cons (car items) chosen) rest f ctx)
                   (ac-each-choice (cdr items) k chosen (cons (car items) rest) f ctx)))))
 
+; выборки из items, равные по порядку списку target (подпоследовательности), в порядке ac-each-choice:
+; сначала «взять», затем «пропустить» (то же в F#: AcMatchBuiltins.fs eachChoiceEq)
+(define (ac-each-choice-eq items target chosen rest f ctx)
+  (cond ((vref ctx 2) #f)
+        ((null? target) (f (reverse chosen) (append (reverse rest) items)))
+        ((null? items) #f)
+        (else (or (and (equal? (car items) (car target))
+                       (ac-each-choice-eq (cdr items) (cdr target) (cons (car items) chosen) rest f ctx))
+                  (and (not (vref ctx 2))
+                       (ac-each-choice-eq (cdr items) target chosen (cons (car items) rest) f ctx))))))
+
 ; all — все оставшиеся аргументы узла (до выбора p); p берёт группу из k ≥ 2 из них, остальное — остаток для rest и seg
 (define (ac-try-group op p rest all seg binds ctx k)
   (and (ac-flat-can? p ctx) (pair? all) (pair? (cdr all)) (not (vref ctx 2))
@@ -426,22 +459,29 @@
               (n (length all))
               ; без сегментной переменной и образцов дальше группа берёт всё
               (kmin (if (and (null? rest) (not seg)) n 2))
-              (kmax (- n need)))
+              (kmax (- n need))
+              ; FLAT.COST: связанная переменная совпадёт только с группой, равной её значению (op t1 … tm) —
+              ; перебираются лишь выборки размера m, равные (t1 … tm) по порядку, в порядке ac-each-choice
+              (bv (and (equal? (car p) 'V) (assoc (cadr p) binds)))
+              (target (and bv (let ((v (cadr bv))) (if (and (pair? v) (equal? (car v) op)) (cdr v) '())))))
          (let loop ((m kmin))
            (and (<= m kmax) (not (vref ctx 2))
-                (or (ac-each-choice all m '() '()
+                (or ((lambda (f) (if bv
+                                     (and (= (length target) m) (ac-each-choice-eq all target '() '() f ctx))
+                                     (ac-each-choice all m '() '() f ctx)))
                       (lambda (grp left)
                         (ac-mt p (ac-build op grp) binds ctx
                                (lambda (b)
                                  (ac-fixed op rest left seg b ctx
-                                           (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r))))))
-                      ctx)
+                                           (lambda (b2) (let ((r (k b2))) (if r (set! ac-group-used #t)) r)))))))
                     (loop (+ m 1))))))))
 
 (define (ac-try-skip op p rest before seg binds ctx k)
   ; в режиме точной семантики OneIdentity (:one-identity, таблицы инертных клауз) пропускается только необязательная
   ; переменная: обязательная получает ≥ 1 аргумента (иначе вместе с группой (* ?a ?u) совпадало бы как a = 1, u = все)
-  (and ac-id-skip (equal? (car p) (quote V)) (not (vref ctx 2))
+  ; FLAT.COST: при явной разметке пропуск необязательной — всегда, не только с ac-id-skip: у источника Default
+  ; Optional берётся в любом месте образца (u_.*csc[v]^n_.*w_ против csc^n·w: u = 1), а не только в хвосте
+  (and (or ac-id-skip (ac-explicit? ctx)) (equal? (car p) (quote V)) (not (vref ctx 2))
        (if (vref ctx 5) (ac-node-optional? p) (ac-skippable? ctx p op))
        (ac-bind (cadr p) (ac-build op (quote ())) binds
                 (lambda (b) (ac-fixed op rest (reverse before) seg b ctx k)))))

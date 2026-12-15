@@ -217,9 +217,10 @@
   ; (a+b (c Cos)^n)^p с csc^2 -> sin/csc-форма со сдвигом -Pi/2 (6610-6612)
   (assert-equal (quote (* (+ a (* -1 b (i-sin (+ (* -1/2 pi) x)))) (^ (i-sec (+ (* -1/2 pi) x)) 2)))
                 (rubi::rubi-deactivate-trig (quote (* (^ (csc x) 2) (+ a (* b (cos x))))) (quote x)))
-  ; (g Cot)^p (a+b Cos)^m -> cot через tan и sin со сдвигом -Pi/2 (6627-6631), затем Fix 6266
-  (assert-equal (quote (* -1 (^ (+ a (* -1 b (i-sin (+ (* -1/2 pi) x)))) 3)
-                         (^ (i-cos (+ (* -1/2 pi) x)) -1) (i-sin (+ (* -1/2 pi) x))))
+  ; (g Cot)^p (a+b Cos)^m -> (-g tan[x-Pi/2])^p (a - b sin[x-Pi/2])^m (6627-6631); Unify — последний шаг
+  ; DeactivateTrig (IUF.m:6195), tan остаётся — правая часть клаузы 6627 как есть (прежнее ожидание tan -> sin·cos^-1
+  ; держалось на вырождении обязательной переменной, FLAT.COST)
+  (assert-equal (quote (* -1 (^ (+ a (* -1 b (i-sin (+ (* -1/2 pi) x)))) 3) (i-tan (+ (* -1/2 pi) x))))
                 (rubi::rubi-deactivate-trig (quote (* (cot x) (^ (+ a (* b (cos x))) 3))) (quote x)))
   ; (a Cos)^m (b Cot)^n -> sin/tan-форма со сдвигом +Pi/2 (6878-6880)
   (assert-equal (quote (* (^ (+ a (* -1 b (i-tan (+ (* 1/2 pi) x)))) 2) (i-sin (+ (* 1/2 pi) x))))

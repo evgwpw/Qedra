@@ -2615,9 +2615,11 @@
                (else #f)))
         (else #f)))
 
-; ProductOfLinearPowersQ[u,x] — IUF.m:7500-7503: произведение множителей (линейное по x)^n
+; ProductOfLinearPowersQ[u,x] — IUF.m:7500-7503: произведение множителей (линейное по x)^n.
+; Показатель в источнике необязателен (v_^n_.): голый линейный множитель a+b x — тоже степень (n = 1).
 (define (rubi-product-of-linear-powers-q u x)
   (or (rubi-freeq u x)
+      (rubi-linearq u x)
       (and (pair? u) (equal? (car u) '^) (rubi-linearq (cadr u) x) (rubi-freeq (caddr u) x))
       (and (pair? u) (equal? (car u) '*)
            (rubi-product-of-linear-powers-q (cadr u) x)
@@ -4819,6 +4821,52 @@
                               (simplify (cons '+ (map (lambda (tm) (list '* uu (subst (list (list t fv)) tm)))
                                                       (cdr w)))))))))))))
 
+; IUF.m:3437-3441 — ExpandIntegrand[(a_.+b_.*F_^u_)^p_.*(c_.+d_.*F_^v_)^q_., x], FreeQ[{F,a,b,c,d},x], IntegersQ[p,q]:
+;   k = Simplify[u/v] рационально -> ReplaceAll[ExpandIntegrand[(a+b*y^Numerator[k])^p*(c+d*y^Denominator[k])^q, y], y -> F^(v/Denominator[k])].
+; Показатели u и v могут быть разными (f^(3x) (b + a f^(2x))^-3: k = 3/2, y = f^x); a_. = 0 и p_. = 1 — множитель-степень F^u
+; (свободные от x множители произведения уходят в b). Ветвь 3474 (rubi-ei-exp-binomials) берёт только одинаковый F^v,
+; и x f^(3x)/(b + a f^(2x))^3 (правило 2.3 #62, t_2_3/62, /63) оставался произведением -> no-rule.
+(define (rubi-ei-expk-factor f x)
+  ; -> (a b F w p) или #f: f = (a + b F^w)^p, p целое, или f = b F^w (a = 0, p = 1)
+  (let* ((pw (and (pair? f) (equal? (car f) '^) (= (length f) 3) (integer? (caddr f))
+                  (rubi-sumq (cadr f))))
+         (bs (if pw (cadr f) f))
+         (p (if pw (caddr f) 1)))
+    (if (rubi-sumq bs)
+        (let ((bp (rubi-exp-binomial-parts bs x)))
+          (and bp (list (car bp) (cadr bp) (cadr (caddr bp)) (caddr (caddr bp)) p)))
+        (let ((tp (rubi-exp-term-parts bs x)))
+          (and tp (list 0 (car tp) (cadr (cadr tp)) (caddr (cadr tp)) 1))))))
+(define (rubi-ei-exp-binomials-k u x)
+  (and (rubi-productq u)
+       (let* ((dep (filter (lambda (f) (contains-sym? f x)) (cdr u)))
+              (free (filter (lambda (f) (not (contains-sym? f x))) (cdr u))))
+         (and (= (length dep) 2)
+              (let ((f1 (rubi-ei-expk-factor (car dep) x))
+                    (f2 (rubi-ei-expk-factor (cadr dep) x)))
+                (and f1 f2
+                     (equal? (nth f1 2) (nth f2 2))           ; одно основание F
+                     (rubi-freeq (nth f1 2) x)
+                     ; свободные множители уходят в b одночлена F^u (a = 0, p = 1); у двух двучленов им места нет
+                     (or (null? free) (equal? (car f1) 0) (equal? (car f2) 0))
+                     (let ((k (try (simplify (list '/ (nth f1 3) (nth f2 3))) (lambda (err) #f))))
+                       (and k (rubi-rationalq k) (not (equal? k 0))
+                            (let* ((use1 (or (null? free) (equal? (car f1) 0)))
+                                   (ff (if use1 f1 f2))
+                                   (gg (if use1 f2 f1))
+                                   ; u/v для (ff, gg): числитель — показатель при y у ff, знаменатель — у gg
+                                   (kk (if use1 k (/ 1 k)))
+                                   (nk (numer kk)) (dk (denom kk))
+                                   (y 'rubi-ey)
+                                   (bf (if (null? free) (nth ff 1) (simplify (cons '* (cons (nth ff 1) free)))))
+                                   (w (rubi-expand-integrand-2
+                                       (list '* (list '^ (list '+ (car ff) (list '* bf (list '^ y nk))) (nth ff 4))
+                                             (list '^ (list '+ (car gg) (list '* (nth gg 1) (list '^ y dk))) (nth gg 4)))
+                                       y))
+                                   (yv (list '^ (nth gg 2) (simplify (list '/ (nth gg 3) dk)))))
+                              (and (rubi-sumq w)
+                                   (simplify (rubi-replace-sub w y yv))))))))))))
+
 ; знаменатель a*x^n + b*Sqrt[c + d*x^j] (IUF.m:3519), EqQ[j,2n] -> (a n b c d) или #f; члены в любом порядке
 (define (rubi-ei-xsqrt-ord x t1 t2)
   (let ((s1 (rubi-euler-term-split t1 x)) (s2 (rubi-euler-term-split t2 x)))
@@ -4844,6 +4892,21 @@
     (and (pair? dfs)
          (let* ((den (car dfs)) (p (rubi-ei-xsqrt-den x (cadr den))))
            (cons (rubi-other-factor fs den) p)))))
+; CONVEYOR.4.1.2.2: IUF.m:3757-3759 ExpandIntegrand[u_.*v_^p_,x] := ExpandIntegrand[NormalizeIntegrand[v^p,x],u,x] /;
+; Not[IntegerQ[p]] — множитель с нецелым показателем выносится, раскладывается остальное (DistributeOverTerms, IUF.m:3384).
+; Так ExpandTrig правила 4.1.2.2.m:97 раскладывает (g cos)^p/((a+b sin)(c+d sin)) на два слагаемых (4.1.2.2/1531).
+; Суммы нет — #f (у источника результат тот же u). NormalizeIntegrand здесь тождество.
+(define (rubi-ei-nonint-power u x)
+  (let ((f (let find ((l (cdr u)))
+             (cond ((null? l) #f)
+                   ((and (pair? (car l)) (equal? (car (car l)) '^) (= (length (car l)) 3)
+                         (not (integer? (caddr (car l)))) (contains-sym? (cadr (car l)) x))
+                    (car l))
+                   (else (find (cdr l)))))))
+    (and f
+         (let* ((rest (rubi-times-of (filter (lambda (g) (not (equal? g f))) (cdr u))))
+                (w (and (contains-sym? rest x) (rubi-expand-integrand-2 rest x))))
+           (and w (rubi-sumq w) (rubi-distribute-over-terms f w x))))))
 (define (rubi-expand-integrand-2 u x)
   (cond ((not (contains-sym? u x)) u)
         ((rubi-ei-binom-neg-even-parts u x) (rubi-ei-binom-neg-even u x))
@@ -4988,13 +5051,15 @@
                   (list '^ (list '+ b (list '* a (list '^ x (- n)))) p))
             x)))
         ((and (pair? u) (equal? (car u) (quote *)))
-         (or (rubi-ei-exp-binomials u x)
+         (or (rubi-ei-exp-binomials-k u x)
+             (rubi-ei-exp-binomials u x)
              (rubi-ei-log-linear u x)
              (rubi-ei-neg-base u x)
              (let ((p (rubi-ei-prod u x))) (if (equal? p u) #f p))
              (rubi-ei-poly-divide u x)
              (rubi-ei-apart u x)
              (rubi-ei-quad-num u x)
+             (rubi-ei-nonint-power u x)
              ; IUF.m:3762-3765: общий fallback ExpandIntegrand[u,x] = ExpandExpression[u,x], если сумма.
              ; Без него произведение x^m*(a+b*x^n)^3 не раскрывалось (правило 1.1.3.2 #12 возвращало
              ; тот же интеграл, и задача уходила в no-rule).
@@ -5415,7 +5480,49 @@
                                 (and (rubi-sumq res) res)))))))))))
 (define (rubi-smart-apart u x)
   (let ((rz (try (rubi-rationalize-sqrt-denom u x) (lambda (err) #f))))
-    (if rz rz (rubi-smart-apart-1 u x))))
+    (if rz rz
+        (let ((k (rubi-sole-x-kernel u x)))
+          (if k
+              (rubi-smart-apart-kernel u x k)
+              (rubi-smart-apart-1 u x))))))
+
+; SmartApart[u,x] источника зовёт Apart[u] БЕЗ переменной (IUF.m:3897-3900): переменной разложения служит ядро
+; выражения, а не обязательно x. Если x входит в u только через одно ядро k (не сумму, не произведение, не целую
+; степень, не сам x: sin(c+d x), E^(c+d x), …), u — рациональная функция от k, и Apart раскладывает её по k:
+; Sin^2/(b + a Sin)^2 = 1/a^2 - 2 b/(a^2 (b + a Sin)) + b^2/(a^2 (b + a Sin)^2). Так ExpandIntegrand раскладывает
+; правую часть 4.5.10 #12 / 4.6.10 (x^m Sin^(-n)/(b + a Sin)^(-n)); без этого произведение не раскладывалось и
+; Int[x Sin^2/(b + a Sin)^2] уходил в no-rule (t_4_5_11/24, t_4_6_11/24, t_4_5_10/40).
+; Несколько разных ядер (sin и cos, E^x и E^(2x), sin и sqrt(sin)) — не трогаем: выбор переменной у источника
+; зависит от порядка ядер, его здесь не воспроизводим.
+; Ядро — применение функции (sin, log, …) или F^v с F, свободным от x. Сам x и степень x-зависимого основания с
+; нецелым показателем (алгебраика: Sqrt[x], (a+b x)^(1/3)) помечаются, и ветвь не применяется (их разбирают
+; ExpandAlgebraicFunction и rubi-rationalize-sqrt-denom).
+(define (rubi-x-kernels u x acc)
+  (cond ((equal? u x) (rubi-kernel-list-merge (list x) acc))
+        ((rubi-atom? u) acc)
+        ((not (contains-sym? u x)) acc)
+        ((and (equal? (car u) '^) (= (length u) 3) (integer? (caddr u)))
+         (rubi-x-kernels (cadr u) x acc))
+        ((and (equal? (car u) '^) (= (length u) 3) (contains-sym? (cadr u) x))
+         (rubi-kernel-list-merge (list x) acc))
+        ((member? (car u) '(+ * - /))
+         (let loop ((fs (cdr u)) (acc acc))
+           (if (null? fs) acc (loop (cdr fs) (rubi-x-kernels (car fs) x acc)))))
+        (else (rubi-kernel-list-merge (list u) acc))))
+(define (rubi-sole-x-kernel u x)
+  (let ((ks (rubi-x-kernels u x '())))
+    (and (pair? ks) (null? (cdr ks)) (not (equal? (car ks) x)) (car ks))))
+(define (rubi-replace-sub u from to)
+  (cond ((equal? u from) to)
+        ((rubi-atom? u) u)
+        (else (cons (car u) (map (lambda (e) (rubi-replace-sub e from to)) (cdr u))))))
+(define (rubi-smart-apart-kernel u x k)
+  (let* ((y 'rubi-kv)
+         (uy (rubi-replace-sub u k y))
+         (r (try (rubi-smart-apart-1 uy y) (lambda (err) uy))))
+    (if (rubi-sumq r)
+        (rubi-replace-sub r y k)
+        u)))
 (define (rubi-smart-apart-1 u x)
   (let ((kernels (rubi-kernel-list u x)))
     (if (null? kernels)
