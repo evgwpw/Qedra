@@ -345,6 +345,8 @@
 (load (string-append lib-dir "integrate/hurwitz.lisp"))
 ; Шаг INT.UNINT.3 (ступень S): подстановка t = обратная функция линейного аргумента, затем Риш по t (до api: int-invsub-fallback)
 (load (string-append lib-dir "integrate/invsub.lisp"))
+; Шаг RISCH.ALG.TRIG (маршрут 1): θ = tg(w/2), алгебраический Риш по θ для дробных степеней тригонометрии (int-trigalg-fallback)
+(load (string-append lib-dir "integrate/trigalg.lisp"))
 ; Шаг INT.UNINT.3 (ступень P): частичный ответ по частям с остатком строго проще, отделение берущейся части суммы (int-partial-fallback)
 (load (string-append lib-dir "integrate/partial.lisp"))
 (load (string-append lib-dir "integrate/api.lisp"))
