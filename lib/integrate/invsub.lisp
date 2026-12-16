@@ -4,7 +4,9 @@
 ; w = α + β·x (секущие — только w = β·x). Подстановка t = T(w): x = (Y(t) − α)/β, dx = Y′(t)/β dt, где Y — обратная к T
 ; (sin, cos, tan, cot, sinh, cosh, tanh, coth, sec, csc, sech, csch). Квадратные радикалы вида κ·(1 − w²), κ·(1 + w²), κ·(w² − 1)
 ; «естественны» для T: они равны κ·R(t)², R(t) — cos, sin, sec, … (главная ветвь), и радикал исчезает. Остальные степени x — целые.
-; Если после подстановки остаётся x, дробная степень с t в основании или чужой радикал — отказ ступени (#f, ничего не записано).
+; Если после подстановки остаётся x, символьная степень с t в основании или чужой радикал — отказ ступени (#f, ничего не записано).
+; Дробные числовые степени с t в основании (INT.INVSUB.FRAC) — от одного линейного основания a + b·t: рационализация a + b·t = s^q
+; (is-frac-form), форма по s сверяется с f численно (is-form-ok?), дальше тот же путь с переменной s вместо t.
 ; Затем risch-integrate по t (экспонента/tan-башня, алгебраики нет):
 ;   • доказано «неэлементарно» — подстановка обратима на области (x = (Y(t) − α)/β и t = T(w) элементарны), поэтому первообразная f
 ;     элементарна ⇔ первообразная g элементарна: форма f заносится в таблицу Риша (rs-ne-add!), integrate пишет risch-nonelementary;
@@ -98,13 +100,19 @@
         ((and (equal? (car e) '^) (= (length e) 3))
          (let ((B (cadr e)) (q (caddr e)))
            (cond ((and (integer? q) (not (contains-sym? q x))) (list '^ (is-walk B x al be tb) q))
-                 ((contains-sym? B is-t) (set! is-fail #t) e)
+                 ; дробная числовая степень с t в основании остаётся (её снимает рационализация is-frac-form), иначе — отказ
+                 ((contains-sym? B is-t) (if (number? q) e (begin (set! is-fail #t) e)))
                  ((x-free? B x) (list '^ B (is-walk q x al be tb)))
                  (else (is-radical B q x al be tb)))))
         (else (cons (car e) (map (lambda (a) (is-walk a x al be tb)) (cdr e))))))
 
-; f → (g h w al be): g(t) — подынтегральное после подстановки, h w — голова; либо #f
+; f → (g h w al be): g(t) — подынтегральное после подстановки, h w — голова; либо #f (g без дробных степеней с t в основании)
 (define (is-prepare f x)
+  (let ((p (is-prepare-any f x)))
+    (and p (not (is-bad-pow? (car p))) p)))
+
+; то же, но g может содержать дробные числовые степени с t в основании (их снимает is-frac-form)
+(define (is-prepare-any f x)
   (let ((hs (is-find-heads f x)))
     (and (= (length hs) 1)
          (let* ((node (car hs)) (h (car node)) (w (cadr node)) (tb (is-table h))
@@ -120,7 +128,6 @@
                                 (f3 (replace-expr f2 x xt))
                                 (g (simplify (list '* f3 (nth tb 1) (list '^ be -1)))))
                            (and (not (contains-sym? g x)) (contains-sym? g is-t)
-                                (not (is-bad-pow? g))
                                 (list g h w al be)))))))))))
 
 ; дробная/символьная степень с t в основании — чужой для башни Риша элемент
@@ -128,6 +135,65 @@
   (and (op-expr? g)
        (or (and (equal? (car g) '^) (= (length g) 3) (contains-sym? (cadr g) is-t) (not (integer? (caddr g))))
            (any? is-bad-pow? (cdr g)))))
+
+; ---------- рационализация дробных степеней t (шаг INT.INVSUB.FRAC) ----------
+; Все дробные числовые степени с t в основании — от одного основания a + b·t (линейного по t, b ≠ 0): a + b·t = s^q, q — общий
+; знаменатель показателей, (a + b·t)^(p/r) = s^(q·p/r), t = (s^q − a)/b, dt = q·s^(q−1)/b ds. Подстановка s = (a + b·t)^(1/q)
+; обратима элементарно там, где a + b·t > 0 (t = (s^q − a)/b), поэтому довод корректности тот же, что у самой ступени S:
+; первообразная g(t) элементарна ⇔ элементарна первообразная g_s(s).
+(define is-s 'is-s)
+
+; степени (основание показатель) с t в основании и нецелым показателем
+(define (is-tpows e)
+  (cond ((not (op-expr? e)) '())
+        ((and (equal? (car e) '^) (= (length e) 3) (contains-sym? (cadr e) is-t) (not (integer? (caddr e))))
+         (list (list (cadr e) (caddr e))))
+        (else (append-map is-tpows (cdr e)))))
+
+; g(t) → (g_s A B q) — подынтегральное по s и данные подстановки a + b·t = s^q; либо #f (дешёвые структурные проверки до Риша)
+(define (is-frac-form g)
+  (let* ((fp (is-tpows g)) (bases (int-dedupe (map car fp))))
+    (and (pair? fp) (= (length bases) 1)
+         (every? (lambda (pq) (number? (cadr pq))) fp)
+         (let* ((bt (car bases))
+                (q (foldl (lambda (acc pq) (lcm acc (denom (cadr pq)))) 1 fp))
+                (A (simplify (subst (list (list is-t 0)) bt)))
+                (B (simplify (diff is-t bt))))
+           (and (integer? q) (> q 1) (not (contains-sym? B is-t)) (not (is-zero? B))
+                (let* ((g1 (foldl (lambda (acc pq) (replace-expr acc (list '^ (car pq) (cadr pq)) (list '^ is-s (* q (cadr pq))))) g fp))
+                       (g2 (replace-expr g1 is-t (list '* (list '^ B -1) (list '+ (list '^ is-s q) (list '* -1 A)))))
+                       (gs (simplify (list '* g2 q (list '^ is-s (- q 1)) (list '^ B -1)))))
+                  (and (not (contains-sym? gs is-t)) (list gs A B q))))))))
+
+; точки проверки — значения аргумента w в области головы h (x = (w − α)/β)
+(define is-w-in  '(1/10 -1/10 1/5 -1/5 3/10 -3/10 1/2 -1/2 7/10 -7/10 9/10 -9/10))
+(define is-w-out '(6/5 -6/5 3/2 -3/2 2 -2 3 -3 5 -5 10 -10))
+(define (is-w-points h)
+  (cond ((member? h '(asin acos atanh asech)) is-w-in)
+        ((member? h '(acosh acoth asec acsc)) is-w-out)
+        (else (append is-w-in is-w-out))))
+
+(define (is-real-cx v) (and v (< (abs (cdr v)) (* 0.000000001 (+ 1 (abs (car v))))) (< (abs (car v)) 1e300) (car v)))
+
+; Проверка формы: g_s(S(x))·S′(x) = f(x), S(x) = (A + B·h(w))^(1/q), численно в точках области (обе стороны вещественны) при двух
+; наборах параметров: в каждом ≥ 5 совпадений и ни одного расхождения. Иначе — #f (ступень отказывает: ни ответа, ни сертификата).
+(define (is-form-ok? gs A B q f x h w al be)
+  (let* ((S (list '^ (list '+ A (list '* B (list h w))) (list '^ q -1)))
+         (G (list '* (replace-expr gs is-s S) (diff x S)))
+         (ps (int-symbols (list '+ G f) x))
+         (one (lambda (params)
+                (let* ((vals (map2 list ps params)) (ok 0) (bad 0))
+                  (for-each
+                   (lambda (w0)
+                     (let* ((pv (try (int-cx-at (list '* (list '+ w0 (list '* -1 al)) (list '^ be -1)) x 0 vals) (lambda (e) #f)))
+                            (p (is-real-cx pv))
+                            (a (and p (is-real-cx (int-cx-at G x p vals))))
+                            (b (and p (is-real-cx (int-cx-at f x p vals)))))
+                       (if (and a b)
+                           (if (< (abs (- a b)) (* 0.0000001 (+ 1 (abs b)))) (set! ok (+ ok 1)) (set! bad (+ bad 1))))))
+                   (is-w-points h))
+                  (and (= bad 0) (>= ok 5))))))
+    (and (one int-test-params) (one int-test-params-2))))
 
 ; ---------- обратный перевод ----------
 (define (is-exp-mult a)
@@ -167,22 +233,33 @@
 ; (integrate затем пишет risch-nonelementary). Частичный ответ Риша (F + c·∫R, R доказанно неэлементарен) — доказательство для g:
 ; сумма элементарной F и неэлементарного ∫R неэлементарна (rs-conclude-1 заносит в таблицу и R, и всю форму), поэтому он идёт как
 ; доказательство, а не как частичный ответ в x: остаток в x не «проще» (экспоненты по t разворачиваются в радикалы по w).
+; Дробные степени с t в основании (INT.INVSUB.FRAC): рационализация is-frac-form (a + b·t = s^q) и тот же путь по s; форма по s
+; сверяется с f численно (is-form-ok?) до Риша, ответ по s переводится в t (s = (a + b·t)^(1/q)), затем в x.
 (define (int-invsub f x)
-  (let ((p (is-prepare f x)))
+  (let* ((p0 (is-prepare-any f x))
+         (fr (and p0 (is-bad-pow? (car p0))))
+         (ff (and fr (is-frac-form (car p0))))
+         (p (and p0 (or (not fr)
+                        (and ff (is-form-ok? (car ff) (cadr ff) (caddr ff) (nth ff 3) f x (cadr p0) (caddr p0) (nth p0 3) (nth p0 4))))
+                 p0)))
     (and p
-         (let* ((g (car p)) (h (cadr p)) (w (caddr p)) (tb (is-table h))
+         (let* ((g (if ff (car ff) (car p))) (v (if ff is-s is-t))
+                (h (cadr p)) (w (caddr p)) (tb (is-table h))
                 ; g без exp/log/тригонометрии по t (многочлен/рациональная функция): Риш не запускается — обычный каскад
                 (cc (capture-conditions
                      (lambda ()
-                       (if (risch::rs-has-kernel? g is-t)
-                           (risch-integrate g is-t)
-                           (let ((q (is-generic-branch (integrate g is-t))))
+                       (if (risch::rs-has-kernel? g v)
+                           (risch-integrate g v)
+                           (let ((q (is-generic-branch (integrate g v))))
                              (and q (not (equal? q 'unknown)) (not (int-has-integrate? q)) q))))))
                 (r (car cc)) (conds (is-other-conditions (cadr cc))))
            (cond ((and r (not (int-has-integrate? r)))
-                  (let* ((F0 (simplify (is-back r h w (nth tb 4)))) (F (he-accept F0 f x)))
+                  (let* ((rt (if ff
+                                 (replace-expr r is-s (list '^ (list '+ (cadr ff) (list '* (caddr ff) is-t)) (list '^ (nth ff 3) -1)))
+                                 r))
+                         (F0 (simplify (is-back rt h w (nth tb 4)))) (F (he-accept F0 f x)))
                     (and F (begin (for-each (lambda (c) (record-condition (car c) (cadr c))) conds) F))))
-                 ((risch::rs-ne-known? (simplify (int-norm g)) is-t)
+                 ((risch::rs-ne-known? (simplify (int-norm g)) v)
                   (for-each (lambda (c) (record-condition (car c) (cadr c))) conds)
                   (risch::rs-ne-add! (int-norm f) x)
                   #f)
