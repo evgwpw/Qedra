@@ -1878,8 +1878,14 @@
          ; активной головой (в источнике там Sin/Cos), а ключ таблицы — в инертной (cos…); поэтому ключ и
          ; вход сравниваются ещё и после переименования голов (только переименование, без сдвига фазы).
          (di (try (rubi-rename-trig-heads s *rubi-inert-head-alist*) (lambda (err) #f)))
-         (ac (try (rubi-activate-trig s) (lambda (err) #f))))
-    (let ((same? (lambda (u) (or (equal? s u) (and di (equal? di u)) (and ac (equal? ac u))))))
+         (ac (try (rubi-activate-trig s) (lambda (err) #f)))
+         ; RUBI.INERT.HEADS-9: вложенный Int из правой части правила бывает в активной записи (4.5.10 #8
+         ; даёт (i*Csc[i*x])^(1/2), 4.5.10 #13 — (i*Csc[i*x])^(1/2)*Int[(i*Sin[i*x])^(-1/2)]); шлюз 4.1.0.1 #1
+         ; (DeactivateTrig — тождество) переводит его в деактивированную запись ключа таблицы, и Int источника
+         ; после шлюза совпадает с Int соседнего слагаемого буквально (отмена в Plus).
+         (dt (try (simplify (rubi-deactivate-trig ne x)) (lambda (err) #f))))
+    (let ((same? (lambda (u) (or (equal? s u) (and di (equal? di u)) (and ac (equal? ac u))
+                                 (and dt (equal? dt u))))))
       (let loop ((tab *rubi-inert-tab*))
         (cond ((null? tab) #f)
               ((or (same? (car (car tab))) (same? (cadr (car tab)))) (car (car tab)))
