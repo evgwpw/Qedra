@@ -21,7 +21,11 @@
 
 (define is-t 'is-t)
 (define is-y 'is-y)
-(define int-invsub-time-limit 12)
+; INT.INVSUB.FRAC.2: бюджет ступени — 8 с (Риш по s у сертификатов класса inv/Tfrac: 157 из 195 за ≤ 1 с, 181 за ≤ 8 с — ещё
+; без выноса множителей, который ускоряет его в 1.3–3.6 раза),
+; и после неё в бюджете задачи остаётся запас 4 с для ступеней каскада за ней (частичный ответ int-partial-fallback ≈ 3 с)
+(define int-invsub-time-limit 8)
+(define int-invsub-reserve 4)
 
 ; голова → (Y dY вид Q-радикала R-радикала): Y(t) = w, dY = Y′(t), вид: 1 − w² | 1 + w² | w² − 1, R(t)² = вид(Y(t))
 (define (is-table h)
@@ -243,7 +247,11 @@
                         (and ff (is-form-ok? (car ff) (cadr ff) (caddr ff) (nth ff 3) f x (cadr p0) (caddr p0) (nth p0 3) (nth p0 4))))
                  p0)))
     (and p
-         (let* ((g (if ff (car ff) (car p))) (v (if ff is-s is-t))
+         (let* ((v (if ff is-s is-t))
+                ; g = K·g1, K без v: Риш по g1 (символьные множители a^-3·c^(1/2) замедляют его в 3–4 раза), ответ — K·∫g1;
+                ; factor выносит и содержимое сумм: (c + c·sin²/cos²)³ → c³·cos⁻⁶
+                (g0 (simplify (if ff (car ff) (car p))))
+                (ks (risch::rs-const-split (try (factor g0) (lambda (e) g0)) v)) (K (car ks)) (g (cadr ks))
                 (h (cadr p)) (w (caddr p)) (tb (is-table h))
                 ; g без exp/log/тригонометрии по t (многочлен/рациональная функция): Риш не запускается — обычный каскад
                 (cc (capture-conditions
@@ -254,7 +262,8 @@
                              (and q (not (equal? q 'unknown)) (not (int-has-integrate? q)) q))))))
                 (r (car cc)) (conds (is-other-conditions (cadr cc))))
            (cond ((and r (not (int-has-integrate? r)))
-                  (let* ((rt (if ff
+                  (let* ((r (list '* K r))
+                         (rt (if ff
                                  (replace-expr r is-s (list '^ (list '+ (cadr ff) (list '* (caddr ff) is-t)) (list '^ (nth ff 3) -1)))
                                  r))
                          (F0 (simplify (is-back rt h w (nth tb 4)))) (F (he-accept F0 f x)))
@@ -272,8 +281,9 @@
        (let ((r (with-step ('int-substitution "Подстановка обратной функции" (int-form f x)
                             :comment "t = обратная функция линейного аргумента: x и радикалы выражаются через тригонометрические/гиперболические функции t, затем алгоритм Риша по t; ответ или доказательство переводится обратно"
                             :after (lambda (v) (if v (int-p v) "")))
-                  (let ((rr (call-with-time-limit (let ((rem (int-task-remaining)))
-                                                    (if (and rem (< rem int-invsub-time-limit)) (max rem 1) int-invsub-time-limit))
-                                                  (lambda () (int-guard-raw (lambda () (int-invsub f x)))))))
+                  (let* ((rem (int-task-remaining))
+                         (lim (if rem (min int-invsub-time-limit (- rem int-invsub-reserve)) int-invsub-time-limit))
+                         (rr (and (>= lim 1/2)
+                                  (call-with-time-limit lim (lambda () (int-guard-raw (lambda () (int-invsub f x))))))))
                     (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
          (and r (not (equal? r 'unknown)) r))))

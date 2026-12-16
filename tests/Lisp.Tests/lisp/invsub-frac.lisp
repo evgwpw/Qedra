@@ -3,7 +3,8 @@
 ; того же вида — сертификата быть не должно; смешанные (G′ + неэлементарная часть класса) — сертификат обязан остаться.
 
 (define (ivf-norm s) (integrate::int-norm (math-eval s)))
-(define (ivf-run f) (call-with-time-limit 10 (lambda () (integrate::int-invsub f 'x))))
+; лимит с запасом: Риш по s у x²·√(c + a²c·x²)·√atan(a·x) — 3,5 с в Release и ≈ 15 с в Debug (INT.INVSUB.FRAC.2)
+(define (ivf-run f) (call-with-time-limit 40 (lambda () (integrate::int-invsub f 'x))))
 (define (ivf-cert? f) (risch::rs-ne-known? f 'x))
 
 (deftest "invsub-frac: x/√atan(a·x) через integrate — сертификат неэлементарности (вход как у стенда)"
