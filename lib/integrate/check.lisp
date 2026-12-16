@@ -644,38 +644,184 @@
 ; (2) «F′ = −f» (ветвь) в точке — анти-совпадение; ответ принимается, только если совпадений больше, чем анти-совпадений:
 ; у −F они меняются местами, и из пары F, −F (верна не больше чем одна) раньше принимались обе (4.2.2.2/1–/3, 1.1.2.4/867:
 ; у ответов 18–21 совпадение против 5–8 анти-совпадений). Проход останавливается, как только исход решён.
+;
+; CHECK.BRANCH (эллиптика, «хорошие точки»): главные ветви f и F′ в произвольной точке не обязаны совпадать (√a·√b ≠ √(ab)), и
+; правило «совпадений больше анти-совпадений» не отличает верный ответ (1.1.1.7/8: 4 совпадения из 26) от подделки со сменой знака
+; слагаемого (4.2.2.2/0, /3: 5–7 из 26). Поэтому сначала ищем точки (x и набор параметров), где ВСЕ ветви вещественны и далеко от
+; разрезов: основания дробных степеней, √ и аргументы log > 0, аргументы asin/acos/atanh в (−1, 1), амплитуда φ у F/E/Π вещественна,
+; |φ| < π/2, m = k² вещественно и 1 − m·sin²φ > 0 (у Π ещё 1 − n·sin²φ > 0), — в F′ и в f одновременно (условия собираются по
+; разности F′ − f). Там каждая ветвь — положительная вещественная, тождества √a·√b = √(ab), log a + log b = log(ab) верны, и верный
+; ответ совпадает с f во всех таких точках, а неверный — почти нигде. Головы вне списка (polylog, ₂F₁, …) — хороших точек нет.
+; Вердикт: расхождение в хорошей точке — 'bad; ≥ int-cb-min совпадений и ни одного расхождения — 'ok; иначе #f, и решает
+; большинство по широкой выборке параметров (int-ell-status-wide ниже; правило «≥ 3 и больше анти-совпадений» по двум наборам
+; из ELL.2/CHECK.FAKES выше им заменено).
+(define int-cb-margin 0.000001)
+(define int-cb-min 5)
+(define int-cb-want 8)
+(define int-cb-give-up 12)
+(define int-cb-safe-heads '(+ * - / sin cos tan cot sec csc sinh cosh tanh coth sech csch exp abs))
+(define (int-cb-collect e)
+  (cond ((not (pair? e)) '())
+        ((and (equal? (car e) '^) (= (length e) 3))
+         (append (if (integer? (nth e 2)) '() (list (list 'pos (nth e 1))))
+                 (int-cb-collect (nth e 1)) (int-cb-collect (nth e 2))))
+        ((and (member? (car e) '(sqrt log)) (= (length e) 2))
+         (cons (list 'pos (cadr e)) (int-cb-collect (cadr e))))
+        ((and (member? (car e) '(asin acos atanh)) (= (length e) 2))
+         (cons (list 'unit (cadr e)) (int-cb-collect (cadr e))))
+        ((and (member? (car e) '(asec acsc acoth)) (= (length e) 2))
+         (cons (list 'out (cadr e)) (int-cb-collect (cadr e))))
+        ((and (equal? (car e) 'acosh) (= (length e) 2))
+         (cons (list 'pos (list '+ -1 (cadr e))) (int-cb-collect (cadr e))))
+        ((and (member? (car e) '(atan acot asinh acsch)) (= (length e) 2))
+         (cons (list 'real (cadr e)) (int-cb-collect (cadr e))))
+        ((and (equal? (car e) 'atan2) (= (length e) 3))
+         (cons (list 'atan2 (cadr e) (caddr e)) (append (int-cb-collect (cadr e)) (int-cb-collect (caddr e)))))
+        ((and (member? (car e) '(elliptic-f elliptic-e)) (= (length e) 3))
+         (cons (list 'ell (cadr e) (caddr e)) (append (int-cb-collect (cadr e)) (int-cb-collect (caddr e)))))
+        ((and (equal? (car e) 'elliptic-pi) (= (length e) 4))
+         (cons (list 'ellpi (cadr e) (caddr e) (nth e 3))
+               (append (int-cb-collect (cadr e)) (int-cb-collect (caddr e)) (int-cb-collect (nth e 3)))))
+        ((and (member? (car e) '(elliptic-k elliptic-e)) (= (length e) 2))
+         (cons (list 'ellk (cadr e)) (int-cb-collect (cadr e))))
+        ((member? (car e) int-cb-safe-heads) (apply append (map int-cb-collect (cdr e))))
+        (else (list (list 'never)))))
+(define (int-cb-real v) (and v (<= (abs (cdr v)) (* 0.000000001 (+ 1 (abs (car v))))) (car v)))
+(define (int-cb-rv e x p vals) (int-cb-real (int-cx-at e x p vals)))
+; m = k² вещественное (k бывает %i или √(отрицательного)): возвращает m или #f
+(define (int-cb-m k x p vals)
+  (let ((v (int-cx-at k x p vals)))
+    (and v (int-cb-real (cons (- (* (car v) (car v)) (* (cdr v) (cdr v))) (* 2 (car v) (cdr v)))))))
+(define (int-cb-ell-ok? ph k n x p vals)
+  (let ((r (int-cb-rv ph x p vals)) (m (int-cb-m k x p vals)))
+    (and r m (< (abs r) (- 1.5707963267948966 int-cb-margin))
+         (let ((s2 (* (sin r) (sin r))))
+           (and (> (- 1 (* m s2)) int-cb-margin)
+                (or (not n) (let ((nv (int-cb-rv n x p vals))) (and nv (> (- 1 (* nv s2)) int-cb-margin)))))))))
+(define (int-cb-cond-ok? c x p vals)
+  (let ((kind (car c)))
+    (cond ((equal? kind 'pos) (let ((r (int-cb-rv (cadr c) x p vals))) (and r (> r int-cb-margin))))
+          ((equal? kind 'unit) (let ((r (int-cb-rv (cadr c) x p vals))) (and r (< (abs r) (- 1 int-cb-margin)))))
+          ((equal? kind 'out) (let ((r (int-cb-rv (cadr c) x p vals))) (and r (> (abs r) (+ 1 int-cb-margin)))))
+          ((equal? kind 'real) (if (int-cb-rv (cadr c) x p vals) #t #f))
+          ((equal? kind 'atan2) (let ((y (int-cb-rv (cadr c) x p vals)) (z (int-cb-rv (caddr c) x p vals)))
+                                  (and y z (or (> z int-cb-margin) (> (abs y) int-cb-margin)))))
+          ((equal? kind 'ell) (int-cb-ell-ok? (cadr c) (caddr c) #f x p vals))
+          ((equal? kind 'ellpi) (int-cb-ell-ok? (caddr c) (nth c 3) (cadr c) x p vals))
+          ((equal? kind 'ellk) (let ((m (int-cb-m (cadr c) x p vals))) (and m (< m (- 1 int-cb-margin)))))
+          (else #f))))
+; наборы параметров: прежние (два знака, вторая таблица, int-alt-params) и 24 псевдослучайных (0,30…5,70 обоих знаков,
+; детерминированный ЛКГ). Набор отсеивается дёшево — условиями без x (√(b − a), модуль), до перебора точек.
+(define (int-cb-lcg-sets n k seed)
+  (let loop ((i 0) (s seed) (cur '()) (acc '()))
+    (cond ((= (length acc) n) (reverse acc))
+          ((= (length cur) k) (loop i s '() (cons (reverse cur) acc)))
+          (else (let* ((s2 (modulo (+ (* s 1103515245) 12345) 2147483648))
+                       (v (/ (+ 30 (modulo (quotient s2 65536) 541)) 100))
+                       (v2 (if (= (modulo (quotient s2 8) 2) 0) v (- 0 v))))
+                  (loop (+ i 1) s2 (cons v2 cur) acc))))))
+; int-alt-params определён ниже по файлу — список собирается при первом вызове
+(define int-cb-nrand 100)
+(define *int-cb-psets* #f)
+(define (int-cb-psets)
+  (or *int-cb-psets*
+      (begin (set! *int-cb-psets*
+                   (append (list int-test-params (car int-numchk-params-neg) int-test-params-2
+                                 (map (lambda (v) (- 0 v)) int-test-params-2))
+                           int-alt-params
+                           (map (lambda (s) (map abs s)) (int-cb-lcg-sets int-cb-nrand 12 7))
+                           (int-cb-lcg-sets int-cb-nrand 12 20261216)))
+             *int-cb-psets*)))
+(define int-cb-points
+  (int-dedupe (append int-ell-points int-numchk-grid
+                      '(13/100 9/10 29/10 43/10 61/10 -13/10 -9/10 -29/10 -43/10 -61/10))))
+(define (int-cb-status dfe f x)
+  (let* ((e (list '+ dfe f))
+         (conds (int-dedupe (int-cb-collect e))))
+    (if (any? (lambda (c) (equal? (car c) 'never)) conds)
+        #f
+        (let* ((cfree (filter (lambda (c) (not (contains-sym? c x))) conds))
+               (cx (filter (lambda (c) (contains-sym? c x)) conds))
+               (ps (int-symbols e x))
+               (ok 0) (bad #f) (passed 0))
+          ; наборов, прошедших условия без x, но без единой хорошей точки, больше int-cb-give-up — хороших точек у ответа,
+          ; скорее всего, нет вовсе (4.2.2.2/3); дальше не ищем
+          (let loop-sets ((sets (int-cb-psets)))
+            (when (and (pair? sets) (not bad) (< ok int-cb-want) (not (and (= ok 0) (>= passed int-cb-give-up))))
+              (let ((vals (map2 list ps (car sets))))
+                (when (every? (lambda (c) (int-cb-cond-ok? c x 1 vals)) cfree)
+                  (set! passed (+ passed 1))
+                  (let loop-pts ((pts int-cb-points))
+                    (when (and (pair? pts) (not bad) (< ok int-cb-want))
+                      (let ((p (car pts)))
+                        (when (every? (lambda (c) (int-cb-cond-ok? c x p vals)) cx)
+                          (let ((a (int-cx-at dfe x p vals)) (b (int-cx-at f x p vals)))
+                            ; |f| < int-weak-f: допуск 1e-7·(1 + |f|) абсолютный, ×(1 + 10⁻³) проходит (1.2.1.3/1074) — точку не судим
+                            (when (and a b (>= (int-ell-mag b) int-weak-f) (<= (int-ell-mag b) int-abs-big))
+                              (cond ((<= (int-ell-mag a) (* 0.0000001 (+ 1 (int-ell-mag b)))) (set! ok (+ ok 1)))
+                                    ((> (int-ell-mag a) (* 0.0001 (+ 1 (int-ell-mag b)))) (set! bad #t))
+                                    (else #f))))))
+                      (loop-pts (cdr pts))))))
+              (loop-sets (cdr sets))))
+          (cond (bad 'bad)
+                ((>= ok int-cb-min) 'ok)
+                (else #f))))))
 (define (int-ell-status-1 dfe F f x)
+  (let ((cb (try (int-cb-status dfe f x) (lambda (err) #f))))
+    (if cb cb (int-ell-status-wide dfe f x))))
+; CHECK.BRANCH: хороших точек нет (у 4.2.2.2/3 их нет ни при каких параметрах: √(sin θ), √(d cos θ) и √(−sin 2θ) одного
+; знака не бывают — ответ сам смешивает ветви) — большинство по ШИРОКОЙ выборке параметров. Прежнее правило брало два
+; фиксированных набора (26 точек), и доля совпадений зависела от того, в какую клетку знаков они попали: 1.1.1.7/8 — 4 из 26,
+; а подделка 4.2.2.2/3 со сменой знака слагаемого — 5. На 40 псевдослучайных наборах × 45 точек: верные 1.1.1.7/8, 4.2.2.2/0,
+; 4.2.2.2/3 — 78 %, 95 %, 94 % совпадений, их подделки flip — 0 %, 5 %, 6 % (остальное — вещественные расхождения).
+; Счёт (только точки с int-weak-f ≤ |f| ≤ int-abs-big): совпадение — |F′−f| ≤ 1e-7·(1+|f|) (у комплексных значений — только машинный нуль 1e-10, ELL.3.1);
+; расхождение — F′ = −f либо вещественная f и |F′−f| > 1e-4·(1+|f|). Не больше int-wide-per-set точек на набор, до
+; int-wide-target учтённых точек; 'ok — совпадений ≥ 3 и не меньше чем вдвое больше расхождений, иначе 'skip.
+(define int-wide-per-set 3)
+(define int-wide-target 30)
+(define int-wide-max-sets 40)
+(define *int-wide-psets* #f)
+(define (int-wide-psets)
+  (or *int-wide-psets*
+      (begin (set! *int-wide-psets*
+                   (let loop ((a (map (lambda (s) (map abs s)) (int-cb-lcg-sets (quotient int-wide-max-sets 2) 12 11)))
+                              (b (int-cb-lcg-sets (quotient int-wide-max-sets 2) 12 29)) (acc '()))
+                     (if (null? a) (reverse acc) (loop (cdr a) (cdr b) (cons (car b) (cons (car a) acc))))))
+             *int-wide-psets*)))
+(define (int-rotate l k) (let ((k2 (modulo k (length l)))) (append (drop l k2) (take l k2))))
+; исход решён досрочно: «да» — перевес совпадений ≥ int-wide-early (ok − 2·mis), «нет» — даже все оставшиеся до int-wide-target
+; точки совпадениями не дадут 2 : 1
+(define int-wide-early 10)
+(define (int-wide-open? ok mis)
+  (and (< (+ ok mis) int-wide-target)
+       (< (- ok (* 2 mis)) int-wide-early)
+       (>= (+ ok (- int-wide-target ok mis)) (* 2 mis))))
+(define (int-ell-status-wide dfe f x)
   (let* ((ps (int-symbols (list '+ dfe f) x))
-         (psets (list int-test-params (car int-numchk-params-neg)))
-         (left (* (length psets) (length int-ell-points)))
-         (ok 0) (anti 0))
+         (ok 0) (mis 0) (i 0))
     (for-each
      (lambda (pset)
-       (when (not (and (>= ok 3) (> ok (+ anti left))))
-         (let ((vals (map2 list ps pset)))
+       (set! i (+ i 1))
+       (when (int-wide-open? ok mis)
+         (let ((vals (map2 list ps pset)) (n 0))
            (for-each
             (lambda (p)
-              (set! left (- left 1))
-              (when (not (and (>= ok 3) (> ok (+ anti left 1))))
+              (when (and (< n int-wide-per-set) (int-wide-open? ok mis))
                 (let ((a (int-cx-at dfe x p vals)) (b (int-cx-at f x p vals)))
-                  (when (and a b (> (int-ell-mag b) 0.000001))
-                    (let ((neg (<= (int-ell-mag (cons (+ (car a) (* 2 (car b))) (+ (cdr a) (* 2 (cdr b)))))
-                                   (* 0.0000001 (+ 1 (int-ell-mag b)))))
-                          (re-ok (and (int-ell-real-part? a) (int-ell-real-part? b)
-                                      (<= (abs (car a)) (* 0.0000001 (+ 1 (abs (car b)))))))
-                          ; ELL.3.1: сравнение по модулю — только для «машинного нуля» (1e-10): у главы 6
-                          ; вещественных точек нет, а невязка ровно 0. С допуском 1e-7 подделка r + x
-                          ; проходила в точках, где |f| ~ 1e8 (остаток 1 < 1e-7·|f|), поэтому строже.
-                          (mag-ok (<= (int-ell-mag a) (* 0.0000000001 (+ 1 (int-ell-mag b))))))
-                      (cond ((and (or re-ok mag-ok) (<= (int-ell-mag b) int-abs-big)) (set! ok (+ ok 1)))
-                            (neg (set! anti (+ anti 1)))
+                  (when (and a b (>= (int-ell-mag b) int-weak-f) (<= (int-ell-mag b) int-abs-big))
+                    (let* ((mb (int-ell-mag b))
+                           (neg (<= (int-ell-mag (cons (+ (car a) (* 2 (car b))) (+ (cdr a) (* 2 (cdr b)))))
+                                    (* 0.0000001 (+ 1 mb))))
+                           (re-ok (and (int-ell-real-part? a) (int-ell-real-part? b)
+                                       (<= (abs (car a)) (* 0.0000001 (+ 1 (abs (car b)))))))
+                           (mag-ok (<= (int-ell-mag a) (* 0.0000000001 (+ 1 mb))))
+                           (re-bad (and (int-ell-real-part? b) (> (int-ell-mag a) (* 0.0001 (+ 1 mb))))))
+                      (cond ((or re-ok mag-ok) (set! ok (+ ok 1)) (set! n (+ n 1)))
+                            ((or neg re-bad) (set! mis (+ mis 1)) (set! n (+ n 1)))
                             (else #f)))))))
-            int-ell-points))))
-     psets)
-    ; ELL.4: мало «≥ 3 совпадений» — ответ главы 4.2 совпадал при x > 0 и расходился на 5 при x = −3/10,
-    ; а проход по нему в нашем наборе этого не видел (27 WRONG r166). Тот же ответ судим набором оракула
-    ; стенда и жёстко: расхождение в любой вещественной точке — отказ.
-    (if (and (>= ok 3) (> ok anti)) 'ok 'skip)))
+            (int-rotate int-cb-points (* 7 i))))))
+     (int-wide-psets))
+    (if (and (>= ok 3) (>= ok (* 2 mis))) 'ok 'skip)))
 ; ELL.2c: ответ Rubi записан с параметром m = k², а eval-num понимает модуль k; поиск движка теперь
 ; переводит кандидата m → k до этой проверки (rubi-int-check-search-1), как и финальная приёмка, — обе
 ; записи одного ответа судятся одинаково (иначе поиск принимал ответ в m, а приёмка отвергала его же в k:
@@ -1060,7 +1206,8 @@
                                    (int-ell-status dfe F e x)
                                    #f))
                          (ellok (equal? ellst 'ok))
-                         (st (if retried 'ok (if ellok 'ok st0))))
+                         ; CHECK.BRANCH: расхождение в точке с согласованными ветвями — отказ, даже если обычные точки дали 'skip
+                         (st (if retried 'ok (if ellok 'ok (if (equal? ellst 'bad) 'bad st0)))))
                     ; Шаг INT.BR: точки только x > 0 пропускали ответы, неверные при x < 0 (√(1−x²) = |x|·√(x⁻²−1));
                     ; где подынтегральное вещественно и при x < 0 — проверяем и там (после перепроверки в области
                     ; отрицательная точка уже есть). ELL.2b: подтверждённый эллиптический ответ этой ветвью не
@@ -1404,7 +1551,7 @@
                                    (int-ell-status dfe F e x)
                                    #f))
                          (ellok (equal? ellst 'ok))
-                         (st (if retried 'ok (if ellok 'ok st))))
+                         (st (if retried 'ok (if ellok 'ok (if (equal? ellst 'bad) 'bad st)))))
                     (cond ((equal? st 'ok)
                            ; Шаг INT.BR (та же логика, что в int-check-how): точки только x > 0 пропускали ответы,
                            ; неверные при x < 0; где подынтегральное вещественно и при x < 0 — проверяем и там.

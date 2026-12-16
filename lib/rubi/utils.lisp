@@ -2568,6 +2568,20 @@
           (else #f))))
 (define (rubi-complex-free-q u) (not (contains-sym? u '%i)))
 
+; RUBI.INERT.HEADS-10: обратные гиперболические головы — отношением sinh/cosh (tanh = sinh/cosh, coth = cosh/sinh,
+; sech = 1/cosh, csch = 1/sinh). Simplify исходника это знает (IUF.m:7459 и др.), simplify порта — нет;
+; применяется как запасной путь сокращения u/D[y,x] в rubi-derivative-divides (см. там 9.3 #7 для log(tanh x)).
+(define (rubi-hyp-ratio-heads u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) 'quote) u)
+        ((and (= (length u) 2) (member? (rubi-head-down (car u)) '(tanh coth sech csch)))
+         (let* ((h (rubi-head-down (car u))) (a (rubi-hyp-ratio-heads (cadr u))))
+           (cond ((equal? h 'tanh) (list '/ (list 'sinh a) (list 'cosh a)))
+                 ((equal? h 'coth) (list '/ (list 'cosh a) (list 'sinh a)))
+                 ((equal? h 'sech) (list '/ 1 (list 'cosh a)))
+                 (else (list '/ 1 (list 'sinh a))))))
+        (else (cons (car u) (map rubi-hyp-ratio-heads (cdr u))))))
+
 ; DerivativeDivides[y,u,x] — IUF.m:7450-7462: ЧАСТНОЕ u / D[y,x], если оно свободно от x, иначе #f.
 ; Раньше возвращалось #t (булево), а правые части правил 9.3 #7-#24, 9.4, 4.7.5 #52-#55, 3.5, 8.8 умножают
 ; результат на ответ — в ответ попадал множитель #t, и int-check отвергал готовый ответ (RUBI.CH567.2:
@@ -2602,13 +2616,20 @@
                               q2))
                       ; Simplify исходника сворачивает и кратные углы (csc(2x)·sin x·cos x -> 1/2, 4.7.5 #57 для
                       ; u = csc(2x), y = log(tan x), IUF.m:7450-7462): запасной путь — TrigExpand числителя (IUF.m:3362)
+                      (ue (try (rubi-trig-expand u) (lambda (err) u)))
                       (q (if (and q3 (rubi-freeq q3 x))
                              q3
-                             (let ((ue (try (rubi-trig-expand u) (lambda (err) u))))
-                               (if (equal? ue u)
-                                   q3
-                                   (try (rubi-together-simplify (list '/ ue dv)) (lambda (err) #f)))))))
-                 (if (and q (rubi-freeq q x)) q #f)))))
+                             (if (equal? ue u)
+                                 q3
+                                 (try (rubi-together-simplify (list '/ ue dv)) (lambda (err) #f)))))
+                      ; RUBI.INERT.HEADS-10: Simplify исходника знает и гиперболические тождества (sech = 1/cosh,
+                      ; tanh = sinh/cosh): csch(2x)·sech(x)^-2·tanh(x)/cosh(x) сворачивается в 1/2 (9.3 #7 для
+                      ; y = log(tanh x), u = csch(2x), IUF.m:7450-7462). Обратные гиперболические головы
+                      ; переписываем в sinh/cosh и сокращаем — после TrigExpand кратного угла.
+                      (q4 (if (and q (rubi-freeq q x))
+                              q
+                              (try (simplify (rubi-hyp-ratio-heads (list '/ ue dv))) (lambda (err) #f)))))
+                 (if (and q4 (rubi-freeq q4 x)) q4 #f)))))
         (else #f)))
 
 ; MatchQ[y, a_.*x] с a, свободным от x (IUF.m:7452)
@@ -2808,6 +2829,27 @@
                                 (else (list '* (- 0 s) '%i (list 'csch zz)))))
                         w))))
             w))))
+; RUBI.INERT.HEADS-10: автоматическое вычисление тригонометрии чисто мнимого аргумента языком правил.
+; Вычислитель исходника вычисляет Sin[I z] -> I Sinh[z], Cos[I z] -> Cosh[z], Tan[I z] -> I Tanh[z], Cot[I z] -> -I Coth[z],
+; Sec[I z] -> Sech[z], Csc[I z] -> -I Csch[z] при построении выражения. Правая часть 4.7.5 #58 при
+; u = Cos[Tanh[a+b x]] получает v = FunctionOfTrig[u,x] = I(a+bx) и строит Tan[v]; без этого вычисления
+; Tan[I(a+bx)] остаётся собой, FreeFactors даёт 1, Tan[v]/d и SubstFor не срабатывают (потери
+; 6.3.2/194–200, 6.4.2/173–179: шлюз по FunctionOfTrigOfLinearQ отсечён по источнику). Обёртки стоят
+; в rubi-eval-binds (engine.lisp) так же, как sqrt/exp/log; готовый ответ переводит rubi-hyp-from-imag.
+(define (rubi-eval-trig-auto h u)
+  (let ((r (cond ((equal? h 'sin) (sin u))
+                 ((equal? h 'cos) (cos u))
+                 ((equal? h 'tan) (tan u))
+                 ((equal? h 'cot) (cot u))
+                 ((equal? h 'sec) (sec u))
+                 (else (csc u)))))
+    (if (and (pair? r) (equal? (car r) h)) (simplify (rubi-hyp-from-imag r)) r)))
+(define (rubi-eval-sin u) (rubi-eval-trig-auto 'sin u))
+(define (rubi-eval-cos u) (rubi-eval-trig-auto 'cos u))
+(define (rubi-eval-tan u) (rubi-eval-trig-auto 'tan u))
+(define (rubi-eval-cot u) (rubi-eval-trig-auto 'cot u))
+(define (rubi-eval-sec u) (rubi-eval-trig-auto 'sec u))
+(define (rubi-eval-csc u) (rubi-eval-trig-auto 'csc u))
 ; Слагаемое, кратное Pi: Pi -> 1, (* m Pi) -> m, (/ Pi n) -> 1/n, (/ (* m Pi) n) -> m/n; иначе #f.
 ; RUBI.FLAGS.DEF: фазу записывает само Unify — cos[v] -> sin[v+Pi/2] строит (+ v (/ Pi 2))
 ; (rubi-unify-trig-power), и такая запись встречается в аргументах на пути правил. Прежний split

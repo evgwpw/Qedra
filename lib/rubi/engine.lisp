@@ -1445,7 +1445,17 @@
 (define (rubi-eval-binds binds)
   (cons (list 'sqrt (list 'quote rubi-num-sqrt))
         (cons (list 'exp (list 'quote rubi-num-exp))
-              (cons (list 'log (list 'quote rubi-num-log)) (map rubi-bind-pair binds)))))
+              (cons (list 'log (list 'quote rubi-num-log))
+                    ; RUBI.INERT.HEADS-10: вычислитель исходника вычисляет тригонометрию чисто мнимого аргумента
+                    ; (Tan[I z] -> I Tanh[z], Sin[I z] -> I Sinh[z], ...); в языке правил это делают обёртки
+                    ; rubi-eval-trig-auto (utils.lisp). Правая часть 4.7.5 #58 строит Tan[v] при v = I(a+bx).
+                    (cons (list 'sin (list 'quote rubi-eval-sin))
+                          (cons (list 'cos (list 'quote rubi-eval-cos))
+                                (cons (list 'tan (list 'quote rubi-eval-tan))
+                                      (cons (list 'cot (list 'quote rubi-eval-cot))
+                                            (cons (list 'sec (list 'quote rubi-eval-sec))
+                                                  (cons (list 'csc (list 'quote rubi-eval-csc))
+                                                        (map rubi-bind-pair binds)))))))))))
 ;; RUBI.CH3: условия, записанные simplify при вычислении правой части кандидата (2F1 при z = 1 и т. п.), не условия ответа
 (define (rubi-eval-quiet binds rhs)
   (car (capture-conditions (lambda () (eval (list (quote let) (rubi-eval-binds binds) rhs))))))
