@@ -2018,6 +2018,21 @@
   (cond ((not (pair? u)) #f)
         ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads))) #t)
         (else (any? rubi-trig-head-local? (cdr u)))))
+; RUBI.INERT.HEADS (часть 7): условие шлюза — FunctionOfTrigOfLinearQ (IUF.m:4358) из utils-c: алгебраическая
+; функция от тригонометрии линейного аргумента (активные и инертные головы — InertTrigFreeQ исходника их
+; различает, а условие шлюза проверяется на форме до/после DeactivateTrig). Ветка шлюза в rubi-loop* его не
+; спрашивала (только «есть голова тригонометрии»), и DeactivateTrig срабатывал на atanh(tanh(..))*E^(..):
+; произведение экспоненты с обратной функцией не алгебраично по тригонометрии, у источника шлюз такое не
+; трогает, 7.3.7 #71 берёт активный tanh.
+(define (rubi-trig-of-linear-local? u x)
+  (cond ((not (pair? u)) #t)
+        ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads)))
+         (or (rubi-freeq (cadr u) x) (rubi-linearq (cadr u) x)))
+        ((member? (car u) (list '+ '- '* '/ '^))
+         (every? (lambda (e) (rubi-trig-of-linear-local? e x)) (cdr u)))
+        (else #f)))
+(define (rubi-fotlq-local? u x)
+  (and (rubi-trig-head-local? u) (rubi-trig-of-linear-local? u x)))
 ; RUBI.FLAGS.B + C: шлюз DeactivateTrig — правило 4.1.0.1 #1 в общем переборе (B), тело — только переписывание
 ; DeactivateTrig, как в источнике (IUF.m:6189-6195); прежний перевод sec/csc/cot в степени партнёра и cos → sin(u+pi/2)
 ; с обратным переводом голов (CH48) удалён (C): источник такого перевода не делает. Один раз на выражение —
@@ -2184,7 +2199,7 @@
           ; срабатывает, поэтому дешёвая проверка головы до вызова шлюза. Ответ шлюза уже прошёл int-check
           ; внутри Int переписанной формы (переписывание — тождество); отказ — следующий кандидат.
           ((rubi-gateway-rule? r)
-           (if (not (rubi-trig-head-local? ne))
+           (if (not (and (rubi-trig-head-local? ne) (rubi-fotlq-local? ne x)))
                (rubi-loop* (cdr cands) ne orig x heads xc exps)
                (begin
                  (if *rubi-trace* (set! *rubi-trace-ne* ne))
@@ -2505,7 +2520,6 @@
     (and (or (not (equal? f2 f)) (not (equal? e2 e)))
          (let ((how (try (integrate::int-check-rubi-formal f2 e2 x) (lambda (err) 'err))))
            (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric))))))
-
 ; Ответ, в котором где-либо есть метка отказа (unknown вложенного Int, unintegrable), — не ответ.
 ; int-check такого не отвергал: символ-метка для int-diff — константа, и слагаемое `+ unknown` или
 ; множитель `0·unknown` проходили проверку.
