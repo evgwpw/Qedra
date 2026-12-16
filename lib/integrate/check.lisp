@@ -305,9 +305,26 @@
 (define (int-numeric-status-w dfe e x tol pts)
   (let* ((r (int-numeric-scan dfe e x tol pts int-test-params #f))
          (s (car r)))
-    (if (and (equal? s 'bad) (int-branch-signature? (cadr r)))
-        (if (equal? (car (int-numeric-scan dfe e x tol pts int-test-params-2 #t)) 'ok) 'ok s)
-        s)))
+    (cond ((and (equal? s 'bad) (int-branch-signature? (cadr r)))
+           (if (equal? (car (int-numeric-scan dfe e x tol pts int-test-params-2 #t)) 'ok) 'ok s))
+          ((and (member? s '(ok weak)) (int-scale-blind? (cadr r)) (int-small-scale-bad? dfe e x tol pts)) 'bad)
+          (else s))))
+; CHECK.FAKES: допуск tol·(1 + |f|) относительный, и когда |f| во ВСЕХ точках велик (> int-abs-big: sinh⁴ при пробных
+; c + d·x ≈ 3…9, |f| ~ 1e5…1e32) или мал (< int-weak-f: csch², |f| ~ 1e-7…1e-15), «совпало» не видит ни абсолютной ошибки
+; (подделка F + x/1000 при |f| > 1e4 проходила: 6.1.7/293, 6.1.3/36, 6.6.3/129), ни относительной в 10⁻³ (×(1 + 10⁻³) при
+; 'weak принималась без точной проверки: 6.1.1/145, 6.1.7/176). Тогда та же сверка повторяется при параметрах, в 10 раз
+; меньших (знаки и порядок параметров те же; аргументы c + d·x малы, |f| умеренный): 'bad там — отказ. 'skip/'ok/'weak
+; второго прохода исход не меняют (ничего не принимается сверх прежнего). Невязка чисто мнимая — выбор ветви, не отказ.
+(define int-abs-big 1000)
+(define int-test-params-small (map (lambda (v) (/ v 10)) int-test-params))
+(define (int-scale-blind? vs)
+  (let ((bs (filter (lambda (b) b) (map (lambda (pr) (try (num-abs (cdr pr)) (lambda (err) #f))) vs))))
+    (and (pair? bs)
+         (or (every? (lambda (b) (> b int-abs-big)) bs)
+             (every? (lambda (b) (< b int-weak-f)) bs)))))
+(define (int-small-scale-bad? dfe e x tol pts)
+  (let ((r (int-numeric-scan dfe e x tol pts int-test-params-small #f)))
+    (and (equal? (car r) 'bad) (not (int-branch-signature? (cadr r))))))
 
 ; Шаг INT.BR: вещественное ли значение (допускается мнимый шум дробных степеней)
 (define (int-real-val? v)
@@ -622,31 +639,43 @@
 (define (int-ell-mag c) (sqrt (+ (* (car c) (car c)) (* (cdr c) (cdr c)))))
 ; dfe передаётся готовым: int-check-how и int-check-rubi-formal уже его посчитали, второй int-diff
 ; удваивал стоимость проверки (профиль 881: diff 17 %, проверка 83 %, из неё половина — этот повтор).
+; CHECK.FAKES: (1) совпадение засчитывается только при |f| ≤ int-abs-big: при |f| ~ 1e4…1e8 допуск 1e-7·|f| не видит
+; абсолютной ошибки, и подделка F + x/1000 набирала три совпадения в точках с огромным |f| (4.2.3.1/158, /159).
+; (2) «F′ = −f» (ветвь) в точке — анти-совпадение; ответ принимается, только если совпадений больше, чем анти-совпадений:
+; у −F они меняются местами, и из пары F, −F (верна не больше чем одна) раньше принимались обе (4.2.2.2/1–/3, 1.1.2.4/867:
+; у ответов 18–21 совпадение против 5–8 анти-совпадений). Проход останавливается, как только исход решён.
 (define (int-ell-status-1 dfe F f x)
   (let* ((ps (int-symbols (list '+ dfe f) x))
-         (ok 0))
+         (psets (list int-test-params (car int-numchk-params-neg)))
+         (left (* (length psets) (length int-ell-points)))
+         (ok 0) (anti 0))
     (for-each
      (lambda (pset)
-       (when (< ok 3)
+       (when (not (and (>= ok 3) (> ok (+ anti left))))
          (let ((vals (map2 list ps pset)))
            (for-each
             (lambda (p)
-              (when (< ok 3)
+              (set! left (- left 1))
+              (when (not (and (>= ok 3) (> ok (+ anti left 1))))
                 (let ((a (int-cx-at dfe x p vals)) (b (int-cx-at f x p vals)))
                   (when (and a b (> (int-ell-mag b) 0.000001))
-                    (let ((re-ok (and (int-ell-real-part? a) (int-ell-real-part? b)
+                    (let ((neg (<= (int-ell-mag (cons (+ (car a) (* 2 (car b))) (+ (cdr a) (* 2 (cdr b)))))
+                                   (* 0.0000001 (+ 1 (int-ell-mag b)))))
+                          (re-ok (and (int-ell-real-part? a) (int-ell-real-part? b)
                                       (<= (abs (car a)) (* 0.0000001 (+ 1 (abs (car b)))))))
                           ; ELL.3.1: сравнение по модулю — только для «машинного нуля» (1e-10): у главы 6
                           ; вещественных точек нет, а невязка ровно 0. С допуском 1e-7 подделка r + x
                           ; проходила в точках, где |f| ~ 1e8 (остаток 1 < 1e-7·|f|), поэтому строже.
                           (mag-ok (<= (int-ell-mag a) (* 0.0000000001 (+ 1 (int-ell-mag b))))))
-                      (when (or re-ok mag-ok) (set! ok (+ ok 1))))))))
+                      (cond ((and (or re-ok mag-ok) (<= (int-ell-mag b) int-abs-big)) (set! ok (+ ok 1)))
+                            (neg (set! anti (+ anti 1)))
+                            (else #f)))))))
             int-ell-points))))
-     (list int-test-params (car int-numchk-params-neg)))
+     psets)
     ; ELL.4: мало «≥ 3 совпадений» — ответ главы 4.2 совпадал при x > 0 и расходился на 5 при x = −3/10,
     ; а проход по нему в нашем наборе этого не видел (27 WRONG r166). Тот же ответ судим набором оракула
     ; стенда и жёстко: расхождение в любой вещественной точке — отказ.
-    (if (>= ok 3) 'ok 'skip)))
+    (if (and (>= ok 3) (> ok anti)) 'ok 'skip)))
 ; ELL.2c: ответ Rubi записан с параметром m = k², а eval-num понимает модуль k; поиск движка теперь
 ; переводит кандидата m → k до этой проверки (rubi-int-check-search-1), как и финальная приёмка, — обе
 ; записи одного ответа судятся одинаково (иначе поиск принимал ответ в m, а приёмка отвергала его же в k:
@@ -1141,7 +1170,17 @@
          (let ((h (car e)))
            (cond ((equal? h 'sinh) s) ((equal? h 'cosh) c) ((equal? h 'tanh) (/ s c))
                  ((equal? h 'coth) (/ c s)) ((equal? h 'sech) (/ 1 c)) (else (/ 1 s)))))
+        ; CHECK.FAKES: exp(k·u) = (cosh u + sinh u)^k при целом k (7.3.7/354: ответ e^u·atanh(tanh u), в остатке
+        ; sech²u/(1 − tanh²u)·e^u − e^u — x и через exp того же аргумента; без замены x оставался, и точный нуль не считался)
+        ((and (equal? (car e) 'exp) (= (length e) 2) (int-exp-mult (cadr e) u))
+         (list '^ (+ c s) (int-exp-mult (cadr e) u)))
         (else (cons (car e) (map (lambda (a) (int-hyprat-rep a u s c)) (cdr e))))))
+; целое k, если w = k·u тождественно (w — аргумент exp), иначе #f
+(define (int-exp-mult w u)
+  (let ((q (try (simplify (together (list '/ w u))) (lambda (err) #f))))
+    (and (integer? q) (not (= q 0))
+         (equal? (try (simplify (expand (list '- w (list '* q u)))) (lambda (err) #f)) 0)
+         q)))
 (define (int-rat-curve-zero? dfe x u rep sc ts)
   (let* ((ps (int-symbols dfe x))
          (binds (map2 list ps int-test-params))
