@@ -2397,6 +2397,13 @@
                                   (cons '+ (map (lambda (t) (simplify (list '/ t (list '^ x min)))) (cdr bas))))))
                 bas)))))
 
+; Признак нецелой (дробной) степени в выражении: TogetherSimplify источника (IUF.m:2178-2182) приводит
+; к общему знаменателю и дробные степени; для сумм без них вместе с factor ничего не меняется, а factor дорог.
+(define (rubi-frac-power-in? u)
+  (cond ((not (pair? u)) #f)
+        ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u)) (not (integer? (caddr u)))) #t)
+        (else (any? rubi-frac-power-in? (cdr u)))))
+
 ; IUF.m:2025-2048: подготовка основания степени к вынесению общего x^min.
 (define (rubi-normalize-integrand-factor-base u x)
   (cond ((rubi-binomial-q u x)
@@ -2410,7 +2417,17 @@
         ((rubi-sumq u)
          ; IUF.m:2043-2047: v = TogetherSimplify[u]; если v снова сумма, или множитель, свободный от x,
          ; умножается на сумму, или форма выросла больше чем на 2 листа — UnifySum[u,x]; иначе рекурсия по v.
-         (let ((v (try (rubi-together-simplify u) (lambda (err) u))))
+         ; IUF.m:2044-2047: v = TogetherSimplify[u]; порог роста LeafCount[v] <= LeafCount[u]+2
+         ; (в rubi-together-simplify он строже — только меньше; для суммы под корнем 674 together
+         ; даёт ту же длину 25 и терялся, а Simplify источника дробь сохраняет).
+         (let* ((w (try (together (simplify (together u))) (lambda (err) u)))
+                ; IUF.m:2178-2182 TogetherSimplify: Together источника приводит и дробные степени к общему
+                ; знаменателю (сумма (1+x²)^(-5/2)·(1 − 10x² + 5x⁴) → B^(-5/2)·Σ; 4.7.5 #58 для cos x/Cos 5x);
+                ; together порта такие степени не собирает — factor даёт ту же сводку.
+                (w (if (and (equal? w u) (rubi-frac-power-in? u))
+                        (try (factor u) (lambda (err) u))
+                        w))
+                (v (if (<= (rubi-leaf-count w) (+ (rubi-leaf-count u) 2)) w u)))
            (if (or (rubi-sumq v)
                    (and (rubi-productq v)
                         (any? (lambda (f) (and (rubi-powerq f) (= (length f) 3)
@@ -2420,7 +2437,12 @@
                    (> (rubi-leaf-count v) (+ (rubi-leaf-count u) 2)))
                (rubi-unify-sum u x)
                (rubi-normalize-integrand-factor-base v x))))
-        (else u)))
+        ; IUF.m:2048: последняя ветвь NormalizeIntegrandFactorBase — Map[NormalizeIntegrandFactor[#,x]&, u];
+        ; без неё SimplifyIntegrand не заходил внутрь аргументов функций (sinh(b/d + ... x) оставался
+        ; суммой из трёх слагаемых и правила 4.1.10 #2 с линейным аргументом e+f*x не срабатывали).
+        (else (if (pair? u)
+                  (cons (car u) (map (lambda (a) (rubi-normalize-integrand-factor a x)) (cdr u)))
+                  u))))
 
 ; IUF.m:2135-2142: у степени с x-свободным показателем Simplify-им показатель.
 (define (rubi-merge-monomials u x)
@@ -2571,11 +2593,20 @@
                       (q2 (if (and q1 (rubi-freeq q1 x)) q1 (try (rubi-together-simplify e) (lambda (err) #f))))
                       ; Simplify исходника сворачивает и кратные углы (csc(2x)·sin x·cos x -> 1/2, 4.7.5 #57 для
                       ; u = csc(2x), y = log(tan x), IUF.m:7450-7462): запасной путь — TrigExpand числителя (IUF.m:3362)
-                      (q (if (and q2 (rubi-freeq q2 x))
-                             q2
+                      ; Simplify источника сворачивает произведения взаимно обратных гиперболических голов
+                      ; (coth·csch⁻¹·sech -> 1, 9.3 #17 для log(coth x), u = csch x·sech x): пробуем рубку
+                      ; rubi-tan-merge (та же свёртка, что в автовычислении правил).
+                      (q3 (if (and q2 (not (rubi-freeq q2 x)) (rubi-productq q2))
+                              (let ((r (try (simplify (rubi-tan-merge (cdr q2))) (lambda (err) #f))))
+                                (if (and r (rubi-freeq r x)) r q2))
+                              q2))
+                      ; Simplify исходника сворачивает и кратные углы (csc(2x)·sin x·cos x -> 1/2, 4.7.5 #57 для
+                      ; u = csc(2x), y = log(tan x), IUF.m:7450-7462): запасной путь — TrigExpand числителя (IUF.m:3362)
+                      (q (if (and q3 (rubi-freeq q3 x))
+                             q3
                              (let ((ue (try (rubi-trig-expand u) (lambda (err) u))))
                                (if (equal? ue u)
-                                   q2
+                                   q3
                                    (try (rubi-together-simplify (list '/ ue dv)) (lambda (err) #f)))))))
                  (if (and q (rubi-freeq q x)) q #f)))))
         (else #f)))
