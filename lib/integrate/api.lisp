@@ -1325,6 +1325,7 @@
                                    (and G (or (int-blake-fallback f x) (int-subst-fallback f x) (int-nested-fallback f x) (int-heur-fallback f x) G))
                                    (int-rubi-fallback (int-pre-trig f) x)
                                    (int-hz-fallback f x)
+                                   (int-pg-fallback f x)
                                    (int-blake-fallback f x)
                                    (int-subst-fallback f x)
                                    (int-nested-fallback f x)

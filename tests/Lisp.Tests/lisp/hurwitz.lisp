@@ -88,6 +88,62 @@
     (assert-true (not (hzt-open? F)))
     (assert-true (hzt-antiderivative? F f))))
 
+; ---------- POLYGAMMA.LEMMA (research/risch/polygamma-lemma.md): ответ при многочленном A, сертификат при полюсе ----------
+; ответ — центральной разностью самой F в пяти точках (a, b, x) с a + bx > 0
+(define (hzt-antiderivative5? F f)
+  (every? (lambda (p)
+            (let* ((x0 (car p)) (a (cadr p)) (b (caddr p)) (h 0.00001)
+                   (d (/ (- (hzt-at F (+ x0 h) a b 2.5) (hzt-at F (- x0 h) a b 2.5)) (* 2 h))))
+              (hzt-near? d (hzt-at f x0 a b 2.5) 0.000001)))
+          '((0.9 1.3 0.7) (1.7 2.1 0.4) (0.55 0.8 1.9) (2.3 0.6 1.1) (3.1 1.7 0.35))))
+(define (hzt-cert? f)
+  (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (conditions)))
+(define (hzt-run f) (conditions-clear) (integrate f 'x))
+
+(deftest "hurwitz/10: POLYGAMMA.LEMMA — сертификат при полюсе (задачи 8.7 и ψ с полюсом)"
+  (for-each (lambda (f)
+              (let ((F (hzt-run f)))
+                (assert-true (hzt-open? F))
+                (assert-true (hzt-cert? f))))
+            (list '(* (zeta 2 (+ a (* b x))) (^ x -1))
+                  '(* (zeta 2 (+ a (* b x))) (^ x -2))
+                  '(* (zeta 2 (+ a (* b x))) (^ x -3))
+                  '(* (psi (+ a (* b x)) 0) (^ x -1))
+                  '(* (psi x 3) (^ (+ 1 (^ x 2)) -1)))))
+
+(deftest "hurwitz/11: POLYGAMMA.LEMMA — ответ при многочленном A (∫ψ(a+bx) = log Γ/b) и частичный ответ с сертификатом остатка"
+  (let* ((f '(psi (+ a (* b x)) 0)) (F (hzt-run f)))
+    (assert-true (not (hzt-open? F)))
+    (assert-true (hzt-antiderivative5? F f)))
+  ; одноарная ψ(u) — не дигамма для ступени (имя произвольной функции в УрЧП, pde-char.lisp): прежнее «не знаю»
+  (assert-true (hzt-open? (hzt-run '(* (psi (+ a (* b x))) (^ x -1)))))
+  ; (x² + 1)/x·ψ′(u) = x·ψ′(u) + ψ′(u)/x: многочленная часть берётся, остаток ∫ψ′(u)/x — с сертификатом
+  (let* ((f '(* (+ 1 (^ x 2)) (^ x -1) (psi (+ a (* b x)) 1))) (F (hzt-run f)))
+    (assert-true (hzt-open? F))
+    (assert-true (hzt-cert? f))
+    (let ((G (simplify (replace-expr F (list 'integrate '(* (^ x -1) (psi (+ a (* b x)) 1)) 'x) 0))))
+      (assert-true (not (hzt-open? G)))
+      (assert-true (hzt-antiderivative5? G '(* x (psi (+ a (* b x)) 1)))))))
+
+(deftest "hurwitz/12: POLYGAMMA.LEMMA — подделки: f = G′ с полюсами в коэффициентах, сертификата нет, ответ верен"
+  ; G = (x²+1)/(x−2)·ψ(2x+1) + ψ″(2x+1)/x и G = ψ′(u)/x³ + log Γ(u)/(x+1): f = G′ (сумма порядков, Теорема 2)
+  (for-each (lambda (G)
+              (let* ((f (simplify (diff 'x G))) (F (hzt-run f)))
+                (assert-true (not (hzt-cert? f)))
+                (assert-true (not (hzt-open? F)))
+                (assert-true (hzt-antiderivative5? F f))))
+            (list '(+ (* (+ 1 (^ x 2)) (^ (+ x -2) -1) (psi (+ 1 (* 2 x)) 0)) (* (^ x -1) (psi (+ 1 (* 2 x)) 2)))
+                  '(+ (* (^ x -3) (psi (+ a (* b x)) 1)) (* (^ (+ x 1) -1) (log (gamma (+ a (* b x))))))))
+  ; параметр, при котором полюс исчезает (k = 1: f = −(ψ′/x)′): сертификата нет — «не знаю»
+  (let ((f '(+ (* k (^ x -2) (psi x 1)) (* -1 (^ x -1) (psi x 2)))))
+    (hzt-run f)
+    (assert-true (not (hzt-cert? f)))))
+
+(deftest "hurwitz/13: POLYGAMMA.LEMMA — символьное s: сертификата нет"
+  (let ((f '(* (zeta s (+ a (* b x))) (^ x -1))))
+    (assert-true (hzt-open? (hzt-run f)))
+    (assert-true (not (hzt-cert? f)))))
+
 (deftest "hurwitz/9: что не берётся — невычисленная форма (∫ζ(s, u)/x, ∫x²ζ(2, u))"
   (assert-true (hzt-open? (integrate '(* (zeta s (+ a (* b x))) (^ x -1)) 'x)))
   (assert-true (hzt-open? (integrate '(* (zeta 2 (+ a (* b x))) (^ x -2)) 'x)))
