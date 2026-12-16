@@ -59,6 +59,14 @@
   (assert-equal #f (rubi::rubi-poly-q 'a '(+ 1 x)))
   (assert-equal #t (rubi::rubi-poly-q '(+ a (^ x 4)) '(^ x 2))))
 
+; Apart над Q(i) (SmartApart, IUF.m:3897): (d + i c d x)^-2/(1 + c^2 x^2) — частное (1 + c^2 x^2)/(d + i c d x) с d^-1
+; не принимал poly-quotient, разложения не было (5.3.4/114: правило 5.3.3 #11 получало неразложенный ExpandIntegrand)
+(deftest "rubi-rule/c: Apart (d + i c d x)^-2/(1 + c^2 x^2) раскладывается (5.3.4/114)"
+  (let* ((v '(* (^ (+ 1 (* (^ c 2) (^ x 2))) -1) (^ (+ d (* %i c d x)) -2)))
+         (r (rubi::rubi-apart v 'x #t)))
+    (assert-equal #t (rubi::rubi-sumq r))
+    (assert-equal 0 (simplify (together (list '+ r (list '* -1 v)))))))
+
 (deftest "rubi-rule/c: Subst с образцом не-символом (1.1.3.2 #112, IUF.m Subst)"
   ; Было: генератор считал второй аргумент Subst переменной x и подставлял x целиком —
   ; выражение портилось, ответ не проходил int-check. Стало: подстановка по образцу (u /. pat -> val).

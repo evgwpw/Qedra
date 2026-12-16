@@ -5218,7 +5218,12 @@
       (if (not hit)
           fs
           (let* ((b (car hit)) (lin (cadr hit))
-                 (mq (expand (poly-quotient (car b) (car lin) x)))
+                 ; частное (1 + c²x²)/(d + i·c·d·x) = (1 − i·c·x)/d: множитель без x (d^-1) убираем — блок Apart
+                 ; определён с точностью до постоянной, а poly-quotient не принимает делитель с d^-1
+                 ; (иначе разложение (d + i·c·d·x)^-2/(1 + c²x²) не строилось: 5.3.4/114, правило 5.3.3 #11)
+                 (mq (let ((m (expand (poly-quotient (car b) (car lin) x))))
+                       (let ((n (try (expand (numer (together m))) (lambda (err) m))))
+                         (if (contains-sym? n x) n m))))
                  (rest (filter (lambda (e) (and (not (equal? e b)) (not (equal? e lin)))) fs)))
             (loop (cons (cons mq (cdr b))
                         (cons (cons (car lin) (+ (cdr lin) (cdr b))) rest))))))))
