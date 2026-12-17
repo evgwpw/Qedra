@@ -257,7 +257,25 @@
                     (whole (list (list a 1)))
                     (else fs)))
          (r (rs-log-factors st fs2 (list (rs-log-const (if (or neg whole) 1 c))))))
+    (if (not (rs-log-split-exact? (car r) fs2 (if (or neg whole) 1 c)))
+        (set! rs-inexact-logs (cons k rs-inexact-logs)))
     (rs-st-map (car r) k (cadr r))))
+
+; RISCH.ONLY.FIX: разбиение log(c·∏pᵢ^mᵢ) = log c + Σ mᵢ·log pᵢ верно лишь с точностью до локально постоянного слагаемого
+; (2πi·k: log(x²) = 2·log x + 2πi при x < 0; log(c·x) при c < 0). Для самого логарифма это константа интегрирования, но
+; exp(n·log u) при нецелом n превращает её в множитель e^{2πi·n·k}: (b·x²)^p ≠ b^p·x^{2p} при x < 0. Точным разбиение
+; считается, только если множитель один, кратности 1, константа c — положительное рациональное (или вошла в множитель),
+; множитель — не θ экспоненты и не совпадает со старым логарифмом с точностью до непостоянной/отрицательной константы.
+(define rs-inexact-logs '())                                         ; ядра log, разбитые не тождественно (в текущем построении)
+(define (rs-log-split-exact? st fs c)
+  (and (= (length fs) 1) (equal? (cadr (car fs)) 1) (rational-number? c) (> c 0)
+       (let* ((tw (car st)) (p (car (car fs))) (lv (and (symbol? p) (rs-level-of tw p))))
+         (and (not (and lv (equal? (rs-level-kind lv) 'exp)))
+              (every? (lambda (l)
+                        (or (not (equal? (rs-level-kind l) 'log)) (equal? (rs-level-arg l) p)
+                            (let ((q (rs-ratio p (rs-level-arg l))))
+                              (or (not (rs-const? q tw)) (and (rational-number? q) (> q 0))))))
+                      (rs-levels tw))))))
 
 ; ---------- 4. экспоненты: структурная теорема ----------
 ; коэффициенты многочлена e по всем переменным vars (плоский список)
@@ -447,7 +465,32 @@
            (rs-fail "atan над tan: возможна зависимость atan(tan u) = u — не знаю" k))
           ((equal? (car k) 'atan) (rs-atan-kernel st k a))
           ((equal? (car k) 'log) (rs-log-kernel st k a))
-          (else (rs-exp-kernel st k a)))))
+          (else (rs-exp-kernel-exact st k a)))))
+
+; RISCH.ONLY.FIX: exp-ядро, в показателе которого есть неточно разбитый логарифм (u^n, n нецелое, u = b·x², (x+1)/x, …),
+; — гиперэкспоненциальный мономом θ с Dθ/θ = Dη: Риш считает по η, но в таблицу обратной подстановки идёт САМА функция
+; u^n, делённая на вынесенный множитель (b^p): θ = (b·x²)^p/b^p, а не x^{2p}. Тогда ответ верен при всех x (вынесенный
+; множитель и θ дают ровно исходное ядро). Если ядро выразилось через уже построенные уровни (зависимая ветвь), значение
+; обязано совпасть с ядром тождественно (частное упрощается в 1), иначе частное — локально постоянный множитель
+; неизвестного знака/ветви, и честный ответ — «не знаю».
+(define (rs-exp-branch-sensitive? k x)
+  (any? (lambda (k2) (rs-member k2 rs-inexact-logs)) (rs-kernels (cadr k) x)))
+
+(define (rs-exp-kernel-exact st k a)
+  (let ((st2 (rs-exp-kernel st k a)) (x (rs-tower-x (car st))))
+    (if (not (rs-exp-branch-sensitive? k x))
+        st2
+        (let* ((tb2 (caddr st2))
+               (v (cadr (assoc k (cadr st2))))
+               (vx (simplify (rs-tidy (rs-back-subst v tb2))))
+               (kx (simplify (rs-tidy k))))
+          (if (> (length (rs-levels (car st2))) (length (rs-levels (car st))))
+              (let ((en (car tb2)))                                    ; новый уровень — первая запись таблицы
+                (rs-st (car st2) (cadr st2)
+                       (cons (list (car en) (simplify (list '* (rs-tidy (cadr en)) kx (list '^ vx -1)))) (cdr tb2))))
+              (if (equal? (simplify (list '* kx (list '^ vx -1))) 1)
+                  st2
+                  (rs-fail "степень с нецелым показателем выражена через другой уровень с точностью до множителя ветви — не знаю" k)))))))
 
 ; INT.UNINT.2c (C1): tan-уровень разрешён не только верхним: над exp/log/atan он трансцендентен
 ; (критерий — «exp(2ib) трансцендентен над K(i)» при b ∈ K без atan-уровней; второй tan/atan рядом с tan
@@ -465,6 +508,7 @@
 
 (define (rs-build-once e x gens)
   (set! rs-prep-log-used #f)
+  (set! rs-inexact-logs '())
   (let* ((p (rs-prep (rs-trig-rewrite e x) x))
          (gk (map (lambda (g) (rs-prep g x)) gens))
          (ks (rs-unique (apply append (map (lambda (z) (rs-kernels z x)) (cons p gk)))))

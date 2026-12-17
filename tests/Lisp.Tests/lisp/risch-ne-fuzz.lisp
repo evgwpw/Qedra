@@ -23,6 +23,14 @@
     (assert-equal (nft-certs fakes) '())
     (assert-equal (length (nft-certs pure)) (length pure))))
 
+; RISCH.ONLY.FIX: связанные показатели (x^m, x^(m·p+m+n+1), (…)^p) — элементарны при всех параметрах; G′ = f проверено
+; численно при x > 0 независимо от Риша; сертификат «неэлементарно» (обычный или генерический) — ложен
+(deftest "risch-ne-fuzz: связанные показатели — 10 подделок, первообразная верна, сертификата нет"
+  (let ((fakes (nf-linked-fakes)))
+    (assert-equal (length fakes) 10)
+    (assert-true (every? (lambda (fk) (nf-pair-ok? (cadddr fk) (caddr fk))) fakes))
+    (assert-equal (nft-certs (nft-verdicts fakes 20)) '())))
+
 ; полный набор: 14 типов × 16 = 224 подделки + 30 смешанных + 8 чистых (зёрна research/risch/ne-fuzz.lisp)
 (deftest "risch-ne-fuzz: полный набор — 224 подделки без сертификата, смешанные с сертификатом"
   (let* ((pure (nft-verdicts (nf-pure-fakes) 20))

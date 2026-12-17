@@ -103,7 +103,15 @@
                 (if (rs-zero? res)
                     (begin (rde-uncertain!) '())
                     (map (lambda (m) (list (rs-gcd (rs-sub a (rs-scale dd1 m)) d1) m))
-                         (rde-int-roots tw (rs-from-expr res rs-z))))))))))
+                         (rde-int-roots tw (rs-from-expr (rde-res-numer res) rs-z))))))))))
+
+; RISCH.ONLY.FIX (п. 4): с %i в коэффициентах (tan через e^{2ib}, RISCH.TAN.EXP) together не сокращает дробь над ℚ(i), и
+; резольвента — многочлен по z — приходит дробью N(z)/D(z) (D | N над ℚ(i)); rs-from-expr падал «знаменатель зависит от θ»,
+; и всё RDE становилось «не знаю» ((a + b·tan x)^n·sec²x). Корни R = N/D — среди корней N: кандидаты m берутся из N; лишний
+; кандидат безопасен — p = НОД(a − m·Dd₁, d₁) = 1 ничего не меняет.
+(define (rde-res-numer res)
+  (let ((tg (together res)))
+    (if (contains-sym? (denom tg) rs-z) (numer tg) res)))
 
 (define (rde-sub-logd tw fr wn)                                      ; f − Σ m·Dp/p
   (foldl (lambda (acc pm) (rs-frac-cancel (rs-frac-add acc (list (rs-scale (rde-dp tw (car pm)) (- 0 (cadr pm))) (car pm)))))
@@ -200,24 +208,64 @@
 ; Шаг 21k.6: v — моном нижней башни, v = x^kₓ·∏θⱼ^kⱼ: Dv/v = kₓ/x + Σ kⱼ·wⱼ (wⱼ = Dηⱼ для exp, Dθⱼ/θⱼ для log).
 ; Линейная система α = m·η + kₓ/x + Σ kⱼwⱼ над константами (rs-gauss): совместна с целыми m, kₓ, kⱼ — m; несовместна или
 ; дробное решение — не доказано (флаг). Так берутся башни высоты 3 (eˣe^{eˣ}e^{e^{eˣ}}: α = −1 − θ₁ = −Dη₁ − η₂ → m = −1).
-(define (rde-plogd-monomial lo alpha eta)
-  (let* ((lvs (rs-rel-levels lo)) (n (+ 2 (length lvs)))
+; RISCH.ONLY.FIX: в v входят и аргументы log-уровней uⱼ (θⱼ = log uⱼ, uⱼ ∈ K₀): D(uⱼ^k)/uⱼ^k = k·Dθⱼ.
+(define (rde-plogd-monomial lo alpha eta ratio?)
+  (let* ((lvs (rs-rel-levels lo))
+         (lgs (filter (lambda (lv) (equal? (rs-level-kind lv) 'log)) lvs))
+         (n (+ 2 (length lvs) (length lgs)))
          (qs (map (lambda (i) (string->symbol (string-append "%pq" (to-string i)))) (range n)))
          (ws (cons eta (cons (list '^ (rs-tower-x lo) -1)
-                             (map (lambda (lv) (if (equal? (rs-level-kind lv) 'exp)
-                                                   (rs-deriv lo (rs-level-arg lv))
-                                                   (list '* (rs-level-dtheta lv) (list '^ (car lv) -1))))
-                                  lvs))))
+                             (append (map (lambda (lv) (if (equal? (rs-level-kind lv) 'exp)
+                                                           (rs-deriv lo (rs-level-arg lv))
+                                                           (list '* (rs-level-dtheta lv) (list '^ (car lv) -1))))
+                                          lvs)
+                                     (map rs-level-dtheta lgs)))))
          (e (rs-nf (cons '+ (cons alpha (map2 (lambda (q w) (list '* -1 q w)) qs ws)))))
          (eqs (filter (lambda (c) (not (rs-zero? c))) (rs-coeffs-all (numer e) (rs-vars lo))))
-         (sol (rs-gauss (map (lambda (c) (rs-eq-row c qs)) eqs) n)))
+         (sol (rs-gauss (map (lambda (c) (rs-eq-row c qs)) eqs) n))
+         ; RISCH.ONLY.FIX: m, kₓ, kⱼ — целые, т. е. числа без параметров: при параметрах в коэффициентах система обязана
+         ; выполняться тождественно по параметрам (равенство коэффициентов при их мономах). Над полем ℚ(параметры)
+         ; частное решение (свободные = 0) бывает дробно-параметрическим, хотя целое есть: α = −p·m/x, η = (m·p+m+1)/x,
+         ; Dη₁ = m/x даёт m = −1, kₓ = 1, k₁ = 1 (v = x·θ₁) лишь после разбиения по p и m.
+         (sol2 (if (and sol (every? integer? sol)) 'na (rde-plogd-split-solve eqs qs n))))
     (cond ((and sol (every? integer? sol)) (car sol))
+          ((and (pair? sol2) (every? integer? sol2)) (car sol2))
+          ; α = r·Dη (r — константа): Dv/v = (r − m)·Dη ⇒ exp((r − m)·η) ∈ K₀, и по структурной теореме v — произведение
+          ; степеней аргументов log-уровней и θ exp-уровней: набор v полон, несовместность (тождественно по параметрам) —
+          ; доказательство «m нет» при генерических параметрах (как прежний быстрый отказ, но без ложных случаев)
+          ((and ratio? (or (and (equal? sol2 'na) (not sol)) (equal? sol2 #f))) #f)
           (else (rde-uncertain!) #f))))
+; → решение системы, разбитой по мономам параметров, | #f (несовместна) | 'na (параметров нет или разбиение неприменимо)
+(define (rde-plogd-split-solve eqs qs n)
+  (try (let* ((ps (filter (lambda (s) (not (member? s qs))) (rs-unique (apply append (map variables eqs)))))
+              (eqs2 (if (null? ps) eqs
+                        (filter (lambda (c) (not (rs-zero? c)))
+                                (apply append (map (lambda (c) (rs-coeffs-all (expand c) ps)) eqs))))))
+         (if (and (pair? ps)
+                  (every? (lambda (c) (every? (lambda (s) (member? s qs)) (variables c))) eqs2))
+             (rs-gauss (map (lambda (c) (rs-eq-row c qs)) eqs2) n)
+             'na))
+       (lambda (err) 'na)))
+; RISCH.ONLY.FIX: α = r·Dη с постоянным нецелым r. Прежде — сразу «m нет» («параметры генерически не целые»). Это верно,
+; только если exp(c·η) ∉ K ни при какой константе c ≠ 0: тогда (r − m)·Dη = Dv/v ⇒ r = m. Если η линейно (с константами)
+; выражается через аргументы exp-уровней и log-уровни нижнего поля (структурная теорема, rs-exp-relation), v может быть
+; нетривиальным (x^m·(a + b·x^{m p+1})^p: η = (m p+m+1)·log x, α = −p·m/x, v = x·x^m, m = −1) — тогда общий поиск.
+; В базе ℚ(x) Dη — производная рациональной функции (вычеты 0), Dv/v = c·Dη ⇒ c = 0: отказ верен.
+(define (rde-dlog-related? lo w)
+  (let* ((lvs (rs-rel-levels lo)) (n (length lvs)))
+    (and (> n 0)
+         (let* ((qs (map (lambda (i) (string->symbol (string-append "%rdq" (to-string i)))) (range n)))
+                (ws (map (lambda (lv) (if (equal? (rs-level-kind lv) 'exp) (rs-deriv lo (rs-level-arg lv)) (rs-level-dtheta lv)))
+                         lvs))
+                (e (rs-nf (cons '+ (cons w (map2 (lambda (q w2) (list '* -1 q w2)) qs ws)))))
+                (eqs (filter (lambda (c) (not (rs-zero? c))) (rs-coeffs-all (numer e) (rs-vars lo)))))
+           (if (rs-gauss (map (lambda (c) (rs-eq-row c qs)) eqs) n) #t #f)))))
 (define (rde-plogd lo alpha eta)
   (let ((r (rs-ratio alpha eta)))
-    (cond ((rs-const? r lo) (and (integer? r) r))                    ; параметры — генерически не целое
+    (cond ((and (rs-const? r lo) (integer? r)) r)
+          ((and (rs-const? r lo) (or (rde-base? lo) (not (rde-dlog-related? lo eta)))) #f)
           ((rde-base? lo) (rde-plogd-base lo alpha eta))
-          (else (rde-plogd-monomial lo alpha eta)))))
+          (else (rde-plogd-monomial lo alpha eta (rs-const? r lo))))))
 
 ; ограниченное интегрирование (primitive, deg b = deg a − 1): α = Dz + m·Dθ, m ∈ ℤ → m | #f
 ; (21k.7a) быстрый путь не решил — ограниченное интегрирование (prde.lisp): m = c, none — доказано (без флага)
@@ -435,10 +483,17 @@
 ; ---------- rischDE ----------
 ; RISCH.GENERIC.FIX → RISCH.TAN.EXP: верхний уровень tan (θ = tan b) — через e^{2ib} (rde-solve-tan); прежняя схема на tan-поле
 ; (θ²+1 «нормален», нет границы δ = 2) — только когда коэффициенты не из F (есть %i), и тогда «нет решения» не утверждается.
+; RISCH.ONLY.FIX (п. 4): на tan-поле сначала прямая схема (rde-solve-core): найденное ею решение проверено подстановкой
+; (Dy + f·y = g) и верно независимо от её неполноты; только при неудаче — полный путь через e^{2ib}, единственный источник
+; «нет решения». Путь через η над ℚ(i) с символьными параметрами (тангенс половинного угла, резольвенты 4-й степени) идёт
+; на порядок дольше: (a + b·tan x)^n·sec²x — 1–5 с до TAN.EXP, 15–20 с (или предел времени) после.
 (define (rde-solve tw f g)
   (cond ((and (equal? (rs-case tw) 'tan) (not (rs-zero? f)) (not (rs-zero? g)))
          (if (rde-tan-real? tw (list f g))
-             (rde-solve-tan tw f g)
+             (let* ((saved rs-rde-uncertain)
+                    (direct (try (list 'ok (rde-solve-core tw f g)) (lambda (err) #f))))
+               (set! rs-rde-uncertain saved)
+               (if direct (cadr direct) (rde-solve-tan tw f g)))
              (begin (rde-uncertain!) (rde-solve-core tw f g))))
         (else (rde-solve-core tw f g))))
 (define (rde-solve-core tw f g)
