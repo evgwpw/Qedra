@@ -157,8 +157,18 @@
         (rs-size k)))
 (define (rs-key< a b)
   (cond ((null? a) #f) ((< (car a) (car b)) #t) ((> (car a) (car b)) #f) (else (rs-key< (cdr a) (cdr b)))))
+; RISCH.GENERIC.FIX: tan — выше всех ядер, которые его не содержат (а ядра с tan внутри — выше tan). Прежде exp(m·log x)
+; (глубина 2) вставал над tan(x/2) (глубина 1), и RDE решалось на поле с верхним tan, для которого схема rde.lisp не полна;
+; с tan наверху интеграл идёт через tan-уровень драйвера (rs-int-tan: специальная часть — система над K, RDE над башней ниже).
+(define (rs-tan-in? k x) (any? (lambda (k2) (equal? (car k2) 'tan)) (rs-kernels k x)))
 (define (rs-order-kernels ks gens x)
-  (map cadr (sort (map (lambda (k) (list (rs-kkey k gens x) k)) ks) (lambda (a b) (rs-key< (car a) (car b))))))
+  (let* ((dmax (foldl max 0 (map (lambda (k) (rs-kdepth k x)) (filter (lambda (k) (not (rs-tan-in? k x))) ks))))
+         (key (lambda (k)
+                (let ((kk (rs-kkey k gens x)))
+                  (cond ((equal? (car k) 'tan) (cons (max (car kk) dmax) (cdr kk)))
+                        ((rs-tan-in? k x) (cons (+ (car kk) dmax) (cdr kk)))
+                        (else kk))))))
+    (map cadr (sort (map (lambda (k) (list (key k) k)) ks) (lambda (a b) (rs-key< (car a) (car b)))))))
 
 ; ---------- состояние построения: (башня отображение-ядер таблица) ----------
 ; отображение — ((ядро значение-в-θ) …), таблица — ((θ исходное-выражение) …)

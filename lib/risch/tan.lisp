@@ -147,15 +147,17 @@
               (rs-unknown "tan: решение системы не прошло проверку" (list a b)))))))
 
 ; R2.1: система (19) над башней = комплексное RDE; guard по размеру и кэш.
+; RISCH.GENERIC.FIX: tan теперь всегда над уровнями, которые его не содержат (x^m, exp(x²) — ниже tan), поэтому башня под tan
+; выше; бюджет — до 6 уровней и размер 80 (прежде 1 уровень и 12: x^m·F^x·sin x упирался в бюджет — «не знаю»).
 (define (rs-tan-expr-size e)
   (if (pair? e)
       (+ 1 (foldl + 0 (map rs-tan-expr-size (cdr e))))
       1))
 
 (define (rs-tan-rde-guard? tw lo a b)
-  (and (<= (length (rs-levels lo)) 1)
-       (<= (rs-tan-expr-size a) 12)
-       (<= (rs-tan-expr-size b) 12)))
+  (and (<= (length (rs-levels lo)) 6)
+       (<= (rs-tan-expr-size a) 80)
+       (<= (rs-tan-expr-size b) 80)))
 
 (define rs-tan-solve-cache (make-hash))
 

@@ -237,7 +237,8 @@
         ((every? rs-zero? gs) (map (lambda (k) (list 0 (rs-unit (length gs) k))) (range (length gs))))
         ((equal? (rs-case tw) 'exp)
          (if (any? (lambda (g) (contains-sym? g (rs-top-theta tw))) gs) (rs-pi-exp tw gs) (rs-pi (rs-lower tw) gs)))
-        (else (rs-pi-prim tw gs))))
+        ; RISCH.GENERIC.FIX: tan-уровень (Dθ = Db·(1+θ²) ∉ K) — не примитивный; схема rs-pi-prim для него не доказательна
+        (else (if (equal? (rs-case tw) 'tan) (lim-uncertain!)) (rs-pi-prim tw gs))))
 
 ; (rs-limited-integrate tw f ws) → (ok v cs) | (none причина) | (unknown причина)
 (define (rs-limited-integrate tw f ws)
@@ -458,7 +459,9 @@
                          (begin (rde-uncertain!) #f))))
                  (prde-spde tw A B Cs n)))))
 
+; RISCH.GENERIC.FIX: на поле с верхним tan-уровнем схема не полна (см. rde-solve) — базис, возможно, неполон
 (define (prde-solve tw f gs)
+  (if (equal? (rs-case tw) 'tan) (rde-uncertain!))
   (if (rs-zero? f)
       (prde-integrate tw gs)
       (let* ((r (prde-solve-nz tw f gs))
