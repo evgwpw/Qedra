@@ -184,8 +184,18 @@
                                                              (list '* (diff x ve) (list '^ ve -1))))))
                        (list m ve))))))))
 
+; RISCH.TAN.EXP: с %i (поле ℚ(i)(x), путь tan через e^{2ib}) factor-list раскладывает над ℚ, а не над ℚ(i) (x² + 1 не
+; распадается) — вычеты в таком множителе не находятся, и отказ «v нет» не доказан: флаг. Линейные по x множители
+; неприводимы и над ℚ(i) — там отказ прежний.
+(define (rde-i-nonlinear-den? e x)
+  (try (any? (lambda (fm) (and (contains-sym? (car fm) x) (> (degree (car fm) x) 1)))
+             (cdr (factor-list (denom (together e)))))
+       (lambda (err) #t)))
 (define (rde-plogd-base lo alpha eta)                                ; K₀ = ℚ(x): v — любая рациональная функция
-  (let ((r (rde-log-deriv-base alpha eta (rs-tower-x lo))))
+  (let* ((x (rs-tower-x lo)) (r (rde-log-deriv-base alpha eta x)))
+    (if (and (not r) (or (contains-sym? alpha '%i) (contains-sym? eta '%i))
+             (or (rde-i-nonlinear-den? alpha x) (rde-i-nonlinear-den? eta x)))
+        (rde-uncertain!))
     (and r (car r))))
 ; Шаг 21k.6: v — моном нижней башни, v = x^kₓ·∏θⱼ^kⱼ: Dv/v = kₓ/x + Σ kⱼ·wⱼ (wⱼ = Dηⱼ для exp, Dθⱼ/θⱼ для log).
 ; Линейная система α = m·η + kₓ/x + Σ kⱼwⱼ над константами (rs-gauss): совместна с целыми m, kₓ, kⱼ — m; несовместна или
@@ -383,15 +393,55 @@
         ((equal? (rs-case tw) 'exp) (rde-degrade-exp tw (if (null? b) 0 (car b)) c))
         (else (rde-degrade-prim tw (if (null? b) 0 (car b)) c))))
 
+; ---------- RISCH.TAN.EXP: tan-уровень через комплексную экспоненту (research/risch/tan-via-exp.md) ----------
+; Схема rde-solve для монома θ = tan b не реализована (RISCH.GENERIC.FIX: θ²+1 считался бы нормальным, нет границы
+; δ = 2). Вместо неё: F = K(θ), F(i) = K(i)(η), η = e^{2ib} = (1 + iθ)/(1 − iθ), θ = −i(η − 1)/(η + 1), Dη = 2i·Db·η —
+; экспоненциальный моном над K(i), для него схема полная (нормальный и специальный знаменатель ηᵏ, граница, сокращение).
+; Коэффициенты из F: решение в F(i) ⇒ его вещественная часть (y + σy)/2 (σ: i ↦ −i — автоморфизм F(i) над F, перестановочный
+; с D) — решение в F; поэтому «нет решения в K(i)(η)» ⇒ «нет решения в F». Если i ∈ K, то F(i) = F — то же поле.
+; Условие пути: f, g и аргументы уровней башни без %i (коэффициенты из F); иначе — прежний неполный путь с флагом.
+(define (rde-tan-eta tw) (string->symbol (string-append (to-string (rs-top-theta tw)) "e")))
+(define (rde-tan-exp-tower tw)
+  (rs-extend (rs-lower tw) (rde-tan-eta tw) 'exp (rs-nf (list '* 2 '%i (rs-level-arg (rs-top tw))))))
+(define (rde-tan-to-eta tw e)                                        ; θ = −i(η − 1)/(η + 1)
+  (let ((eta (rde-tan-eta tw)))
+    (rs-nf (replace-expr e (rs-top-theta tw) (list '* -1 '%i (list '+ eta -1) (list '^ (list '+ eta 1) -1))))))
+(define (rde-tan-from-eta tw e)                                      ; η = (1 + iθ)/(1 − iθ)
+  (let ((th (rs-top-theta tw)))
+    (rs-nf (replace-expr e (rde-tan-eta tw)
+                         (list '* (list '+ 1 (list '* '%i th)) (list '^ (list '+ 1 (list '* -1 '%i th)) -1))))))
+; e = A + i·B, A, B без %i → (A . B) | #f
+(define (rde-i-parts e)
+  (let* ((tg (together e)) (n (rs-i-split (expand (numer tg)))) (d (rs-i-split (expand (denom tg))))
+         (q (list '+ (list '^ (car d) 2) (list '^ (cdr d) 2)))
+         (re (rs-nf (list '* (list '+ (list '* (car n) (car d)) (list '* (cdr n) (cdr d))) (list '^ q -1))))
+         (im (rs-nf (list '* (list '+ (list '* (cdr n) (car d)) (list '* -1 (car n) (cdr d))) (list '^ q -1)))))
+    (and (not (contains-sym? re '%i)) (not (contains-sym? im '%i)) (cons re im))))
+(define (rde-tan-real? tw es)
+  (and (not (any? (lambda (e) (contains-sym? e '%i)) es))
+       (not (any? (lambda (lv) (contains-sym? (rs-level-arg lv) '%i)) (rs-levels tw)))))
+
+(define (rde-solve-tan tw f g)
+  (let* ((tw2 (rde-tan-exp-tower tw))
+         (r (rs-rde tw2 (rde-tan-to-eta tw f) (rde-tan-to-eta tw g))))
+    (cond ((equal? (car r) 'ok)
+           (let ((p (rde-i-parts (rde-tan-from-eta tw (cadr r)))))
+             (if (and p (rs-zero? (list '+ (rs-deriv tw (car p)) (list '* f (car p)) (list '* -1 g))))
+                 (simplify (car p))
+                 (rde-unknown "tan через e^{2ib}: вещественная часть решения не прошла проверку"))))
+          ((equal? (car r) 'none) (rde-none (string-append "tan через e^{2ib}: решения нет и в K(i)(η): " (cadr r))))
+          (else (rde-unknown (string-append "tan через e^{2ib}: " (cadr r)))))))
+
 ; ---------- rischDE ----------
-; RISCH.GENERIC.FIX: верхний уровень поля — tan (θ = tan b, Dθ = Db·(1+θ²), δ = 2). Для такого монома здесь не реализованы
-; ни специальный многочлен θ²+1 (rde-split считает его нормальным: «нормальный знаменатель» ложно отвергает y с полюсом
-; в θ²+1, а у D(θ²+1) = 2θ·Db·(θ²+1) такой полюс законен), ни специальный знаменатель и граница степени нелинейного
-; случая (Бронштейн, Symbolic Integration I, §6.2, §6.3), ни спуск при deg b ≤ 1 (там же, §6.5: Dθʲ повышает степень).
-; Поэтому на таком поле «нет решения» не доказано: флаг неуверенности, найденное решение по-прежнему проверяется
-; подстановкой (rubi t_4_7_6/30, /31: x^m над tan давал ложное «неэлементарен»).
+; RISCH.GENERIC.FIX → RISCH.TAN.EXP: верхний уровень tan (θ = tan b) — через e^{2ib} (rde-solve-tan); прежняя схема на tan-поле
+; (θ²+1 «нормален», нет границы δ = 2) — только когда коэффициенты не из F (есть %i), и тогда «нет решения» не утверждается.
 (define (rde-solve tw f g)
-  (if (equal? (rs-case tw) 'tan) (rde-uncertain!))
+  (cond ((and (equal? (rs-case tw) 'tan) (not (rs-zero? f)) (not (rs-zero? g)))
+         (if (rde-tan-real? tw (list f g))
+             (rde-solve-tan tw f g)
+             (begin (rde-uncertain!) (rde-solve-core tw f g))))
+        (else (rde-solve-core tw f g))))
+(define (rde-solve-core tw f g)
   (cond ((rs-zero? g) 0)
         ((rs-zero? f) (rde-integrate-in tw g))
         (else
