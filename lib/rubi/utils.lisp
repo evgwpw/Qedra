@@ -939,8 +939,13 @@
 (define (rubi-inert-alias u)
   (let ((al (try (rubi-rename-trig-heads u *rubi-inert-head-alist*) (lambda (err) #f))))
     (and al (not (equal? al u)) al)))
-; ActivateTrig[u] — IUF.m:6180: шесть инертных имён возвращаются к активным.
-(define (rubi-activate-trig u) (rubi-rename-trig-heads u *rubi-active-head-alist*))
+; ActivateTrig[u] — IUF.m:6180: шесть инертных имён возвращаются к активным. ReplaceAll в системе источника
+; вычисляет результат: Sin[I z] -> I Sinh[z], Sec[I z] -> Sech[z] и т. п. (см. rubi-hyp-from-imag), иначе,
+; например, FunctionOfQ[Tanh[x], ActivateTrig[u], x] видел Sec[I x] вместо Sech[x] (4.7.5 #58: 6.5.7/168).
+(define (rubi-activate-trig u)
+  (let* ((a (rubi-rename-trig-heads u *rubi-active-head-alist*))
+         (h (rubi-hyp-from-imag a)))
+    (if (equal? h a) a (simplify h))))
 ; Есть ли в выражении инертная голова (i-sin…i-csc) — нужно границам активации (проверка ответа, печать).
 (define (rubi-inert-head-present? u)
   (cond ((not (pair? u)) #f)
@@ -2628,7 +2633,10 @@
                       ; переписываем в sinh/cosh и сокращаем — после TrigExpand кратного угла.
                       (q4 (if (and q (rubi-freeq q x))
                               q
-                              (try (simplify (rubi-hyp-ratio-heads (list '/ ue dv))) (lambda (err) #f)))))
+                              (let* ((e (list '/ ue dv)) (ru (rubi-hyp-ratio-heads e)))
+                                (if (equal? ru e)
+                                    q
+                                    (try (simplify ru) (lambda (err) #f)))))))
                  (if (and q4 (rubi-freeq q4 x)) q4 #f)))))
         (else #f)))
 
@@ -2768,6 +2776,28 @@
   (if (and (pair? u) (equal? (car u) '*))
       (apply append (map rubi-flatten-prod (cdr u)))
       (list u)))
+; Числовые множители произведения система источника перемножает сразу: (-I)·(-I·i-sin) -> -1·i-sin.
+; DeactivateTrigAux строит (-I)·sinh -> (-I)·(-I·i-sin) вложенным произведением; без свёртки
+; FixInertTrigFunction (клауза a_.·i-sin[v_], IUF.m:6449 и др.) связывает a только с внешним -I,
+; и коэффициент -1 теряется (4.3.1.3 #3 → 6.4.2/108,110,117,119). Свёртка — только числа и %i
+; (целые степени %i через simplify), остальные множители не трогаем.
+(define (rubi-inert-fold-num u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) 'quote) u)
+        ((equal? (car u) '*)
+         (let loop ((fs (map rubi-inert-fold-num (rubi-flatten-prod u))) (nums '()) (rest '()))
+           (if (null? fs)
+               (let* ((ns (reverse nums))
+                      (cf (if (null? ns) 1 (try (simplify (cons '* ns))
+                                                (lambda (err) (if (null? (cdr ns)) (car ns) (cons '* ns))))))
+                      (rs (reverse rest)))
+                 (cond ((null? rs) cf)
+                       ((equal? cf 1) (if (null? (cdr rs)) (car rs) (cons '* rs)))
+                       (else (cons '* (cons cf rs)))))
+               (cond ((number? (car fs)) (loop (cdr fs) (cons (car fs) nums) rest))
+                     ((equal? (car fs) '%i) (loop (cdr fs) (cons '%i nums) rest))
+                     (else (loop (cdr fs) nums (cons (car fs) rest)))))))
+        (else (cons (car u) (map rubi-inert-fold-num (cdr u))))))
 (define (rubi-imag-arg u)
   (cond ((equal? u '%i) 1)
         ((and (pair? u) (equal? (car u) '+))
@@ -2843,7 +2873,10 @@
                  ((equal? h 'cot) (cot u))
                  ((equal? h 'sec) (sec u))
                  (else (csc u)))))
-    (if (and (pair? r) (equal? (car r) h)) (simplify (rubi-hyp-from-imag r)) r)))
+    (if (and (pair? r) (equal? (car r) h))
+        (let ((r2 (rubi-hyp-from-imag r)))
+          (if (equal? r2 r) r (simplify r2)))
+        r)))
 (define (rubi-eval-sin u) (rubi-eval-trig-auto 'sin u))
 (define (rubi-eval-cos u) (rubi-eval-trig-auto 'cos u))
 (define (rubi-eval-tan u) (rubi-eval-trig-auto 'tan u))

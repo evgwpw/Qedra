@@ -2722,7 +2722,8 @@
 ; R175.LOSS: первая клауза DeactivateTrig (IUF.m:6189-6191) — (c+dx)^m (a+b trig[e+fx])^n — идёт ДО общего конвейера.
 (define (rubi-inert-normalize-trig u x)
   (or (rubi-deactivate-trig-lin u x)
-      (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function (rubi-deactivate-trig-aux u x) x) x)))
+      (let ((v (rubi-inert-fold-num (rubi-deactivate-trig-aux u x))))
+        (rubi-unify-inert-trig-function (rubi-fix-inert-trig-function v x) x))))
 
 
 ; RUBI.D2: нормализованный вход задачи (как его видит rubi-int) - для форм корпуса в диагностике
