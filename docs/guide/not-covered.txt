@@ -137,3 +137,7 @@ int-dfin-stats
 
 # Только Риш для прогона по корпусу стенда (RISCH.NE.AUDIT): пользователю — risch-integrate / risch-nonelementary?.
 risch-only
+
+# Ступень q = 3 алгебраического Риша над тригонометрией (RISCH.ALG.TRIG.2.6): специализации, вычеты, модели — внутренние помощники trigalg.
+tg-q3-*
+tq3-*

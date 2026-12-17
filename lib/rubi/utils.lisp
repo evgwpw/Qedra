@@ -354,6 +354,39 @@
 ; Not[MatchQ[Pq, x^m_. u_.]] в 1.1.2.x, 1.2.2.5, 1.2.3.5). Теперь макрос цитирует образец:
 ; (quote x) внутри шаблона - переменная интегрирования x, тест идёт в :where. Внешние ?-переменные в
 ; шаблоне считаются свежими (мягче исходного; ответ всё равно проходит int-check).
+; RUBI.14: аргумент MatchQ в источнике вычисляется до сопоставления: в 1.4.1 #4 образец
+; a_.*v_^Expon[Px,x] при Expon[Px,x] = 3 становится a_.*v_^3. Порт цитировал образец целиком, вызов
+; rubi-expon оставался структурой образца и не совпадал (MatchQ -> #f, Not[MatchQ] -> #t): 1.4.1 #4
+; срабатывало на (e+f*x)^3, возвращая тот же интеграл (самопетля до предела попыток: 4.1.10/336, 340,
+; 344, 345). Теперь вызов rubi:: без образцовых переменных (внешние переменные условия уже без «?»)
+; вычисляется при разборе; тест condition и остальные 83 места с MatchQ идут прежним путём (образец -
+; константа).
+(define (rubi-mq-pvar? s)
+  (and (symbol? s)
+       (let ((n (to-string s)))
+         (and (> (string-length n) 0) (equal? (substring n 0 1) "?")))))
+(define (rubi-mq-has-pvar? p)
+  (cond ((rubi-mq-pvar? p) #t)
+        ((pair? p) (or (rubi-mq-has-pvar? (car p)) (rubi-mq-has-pvar? (cdr p))))
+        (else #f)))
+(define (rubi-mq-computable? p)
+  (and (pair? p) (symbol? (car p))
+       (let ((h (to-string (car p))))
+         (and (> (string-length h) 6) (equal? (substring h 0 6) "rubi::")))
+       (not (rubi-mq-has-pvar? p))))
+(define (rubi-mq-const? p)
+  (cond ((rubi-mq-computable? p) #f)
+        ((and (pair? p) (equal? (car p) 'condition) (pair? (cdr p)) (pair? (cddr p)))
+         (rubi-mq-const? (cadr p)))
+        ((pair? p) (every? rubi-mq-const? p))
+        (else #t)))
+(define (rubi-mq-build p test?)
+  (cond ((and (not test?) (rubi-mq-computable? p)) p)
+        ((pair? p)
+         (if (and (not test?) (equal? (car p) 'condition) (pair? (cdr p)) (pair? (cddr p)))
+             (list 'list (list 'quote 'condition) (rubi-mq-build (cadr p) #f) (list 'quote (caddr p)))
+             (cons 'list (map (lambda (x) (rubi-mq-build x test?)) p))))
+        (else (list 'quote p))))
 (define (rubi-unquote-x p)
   (cond ((and (pair? p) (equal? (car p) 'quote) (pair? (cdr p)) (null? (cddr p))) (cadr p))
         ((pair? p) (cons (rubi-unquote-x (car p)) (rubi-unquote-x (cdr p))))
@@ -364,7 +397,10 @@
          (w (and cp (caddr pat))))
     (try (if (if w (ac-match p e :where w) (ac-match p e)) #t #f)
          (lambda (err) #f))))
-(defmacro (rubi-matchq e pat) (list 'rubi::rubi-matchq-fn e (list 'quote pat)))
+(defmacro (rubi-matchq e pat)
+  (if (rubi-mq-const? pat)
+      (list 'rubi::rubi-matchq-fn e (list 'quote pat))
+      (list 'rubi::rubi-matchq-fn e (rubi-mq-build pat #f))))
 
 ; Sum[f, {k, lo, hi}] (RUBI.S12): слагаемые для k = lo..hi (hi может быть дробным: floor); раньше
 ; неизвестный символ sum (22 правила). Макрос: тело вычисляется для каждого k.

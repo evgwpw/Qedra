@@ -74,3 +74,38 @@
          (prep (integrate::tg-prepare f 1 integrate::tg-v)))
     (assert-true (integrate::tg-spec-structure-valid? prep '((a 2) (b 3))))
     (assert-true (not (integrate::tg-spec-structure-valid? prep '((a 2) (b -2)))))))
+
+; --- пункт 3 карточки 2: q=3, семейства A–D и S — сертификат nonelementary ---
+(deftest "risch-alg-trig: q=3 (a+b sec)^(-4/3) — сертификат A"
+  (let ((e '(^ (+ a (* b (^ (cos (+ c (* d x))) -1))) -4/3)))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e 'x)))
+    (assert-true (risch::rs-ne-known? (integrate::int-norm e) 'x))))
+
+(deftest "risch-alg-trig: q=3 (a+b sec)^(1/3) — сертификат B"
+  (let ((e '(^ (+ a (* b (^ (cos (+ c (* d x))) -1))) 1/3)))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e 'x)))
+    (assert-true (risch::rs-ne-known? (integrate::int-norm e) 'x))))
+
+(deftest "risch-alg-trig: q=3 две sec-скобки — сертификат C"
+  (let ((e '(* (^ (+ a (* b (^ (cos (+ e1 (* f x))) -1))) 2/3)
+               (^ (+ c (* d (^ (cos (+ e1 (* f x))) -1))) -5/3))))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e 'x)))
+    (assert-true (risch::rs-ne-known? (integrate::int-norm e) 'x))))
+
+(deftest "risch-alg-trig: q=3 две sec-скобки (степень 2 у второй) — сертификат D"
+  (let ((e '(* (^ (+ a (* b (^ (cos (+ e1 (* f x))) -1))) 1/3)
+               (^ (+ c (* d (^ (cos (+ e1 (* f x))) -1))) -7/3))))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e 'x)))
+    (assert-true (risch::rs-ne-known? (integrate::int-norm e) 'x))))
+
+(deftest "risch-alg-trig: q=3 палиндромное S (sin) — сертификат"
+  (let ((e '(* (^ (+ a (* b (sin (+ e1 (* f x))))) -1)
+               (^ (+ c (* d (sin (+ e1 (* f x))))) 4/3)
+               (^ (cos (+ e1 (* f x))) 2))))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e 'x)))
+    (assert-true (risch::rs-ne-known? (integrate::int-norm e) 'x))))
