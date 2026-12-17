@@ -21,7 +21,7 @@
 ; база ℚ(x) — rat-integrate-log (21h). Нулевой коэффициент a₀ — просто rs-int по K.
 
 (module risch
-  (export risch-integrate risch-nonelementary?))
+  (export risch-integrate risch-nonelementary? risch-only))
 
 (algorithm-register 'risch '(on off) 'on)
 
@@ -852,6 +852,22 @@
               (rs-note-refusal en x)
               res))
         (int-guard (lambda () (rs-run en x)))))))
+
+; (risch-only e x) — только Риш, исход в форме integrate (для прогона «Риш на всём корпусе»: статус стенда по ответу):
+; ответ Риша (проверен, как в risch-integrate; частичный F + c·(integrate R x) — с условиями Риша); доказано неэлементарно —
+; невычисленная (integrate f x) с условиями Риша (risch-generic и т. п.) и (risch-nonelementary (integrate f x)) для неё же;
+; иначе — невычисленная (integrate f x) без условий («не знаю»). risch-integrate и каскад не меняются.
+(define (risch-only e x)
+  (let* ((cc (capture-conditions (lambda () (risch-integrate e x))))
+         (r (car cc)) (cs (cadr cc))
+         (u (list 'integrate (simplify e) x)))
+    (cond (r (rs-replay cs) r)
+          ((rs-ne-known? (simplify (integrate::int-norm e)) x)
+           (rs-replay cs)
+           (record-condition (list 'risch-nonelementary u)
+                             (string-append rs-ne-reason (or (try (rs-special-hint (integrate::int-norm e) x) (lambda (err) #f)) "")))
+           u)
+          (else u))))
 
 ; (risch-nonelementary? e x) → #t: доказано, что элементарной первообразной нет (в том числе при частичном ответе);
 ; #f: найдена элементарная первообразная; unknown: алгоритм не решил

@@ -134,3 +134,6 @@ int-dfin
 int-dfin-in-module?
 int-dfin-order
 int-dfin-stats
+
+# Только Риш для прогона по корпусу стенда (RISCH.NE.AUDIT): пользователю — risch-integrate / risch-nonelementary?.
+risch-only
