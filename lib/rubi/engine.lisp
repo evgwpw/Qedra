@@ -2034,6 +2034,13 @@
   (cond ((not (pair? u)) #f)
         ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads))) #t)
         (else (any? rubi-trig-head-local? (cdr u)))))
+; RUBI.13: активная тригонометрия в выражении. В фазе DeactivateTrig (*rubi-gw-inert*) активные головы —
+; результат ActivateTrig (ExpandTrig, IUF.m:3362; 4.7.5 #70); в источнике частные активные правила идут до
+; общего Int[u_,x] (шлюз), поэтому шлюз не должен опережать их на активной форме и внутри этой фазы.
+(define (rubi-active-trig-head-local? u)
+  (cond ((not (pair? u)) #f)
+        ((member? (car u) (rubi-trig-heads)) #t)
+        (else (any? rubi-active-trig-head-local? (cdr u)))))
 ; RUBI.INERT.HEADS (часть 7): условие шлюза — FunctionOfTrigOfLinearQ (IUF.m:4358) из utils-c: алгебраическая
 ; функция от тригонометрии линейного аргумента (активные и инертные головы — InertTrigFreeQ исходника их
 ; различает, а условие шлюза проверяется на форме до/после DeactivateTrig). Ветка шлюза в rubi-loop* его не
@@ -2067,7 +2074,8 @@
        (not (rubi-same-heads? (rubi-unique (rubi-expr-heads ne '()) '())
                               (rubi-unique (rubi-expr-heads d '()) '())))))
 (define (rubi-promote-gateway cands ne x)
-  (if (or *rubi-gw-inert* (not (rubi-trig-head-local? ne)))
+  (if (or (and *rubi-gw-inert* (not (rubi-active-trig-head-local? ne)))
+          (not (rubi-trig-head-local? ne)))
       cands
       (if (not (rubi-deactivation? (rubi-deactivate-trig ne x) ne))
           cands

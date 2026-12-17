@@ -4000,19 +4000,22 @@
         (simplify (cons '+ (map (lambda (t) (rubi-normalize-trig-reduce t x)) (cdr v))))
         (rubi-normalize-trig-reduce v x))))
 
-; ExpandTrig[u,x] (IUF.m:3362) = ActivateTrig[ExpandIntegrand[u,x]].
-; ActivateTrig здесь не вызывается: с ним 4.1.10/323 уходит в предел перебора (REPORT-INERT-HEADS-12).
+; ExpandTrig[u,x] (IUF.m:3362) = ActivateTrig[ExpandIntegrand[u,x]];
+; ActivateTrig в порте переводит i-sin…i-csc в активные sin…csc (и мнимый аргумент — в гиперболический).
 (define (rubi-expand-trig-1 u x)
-  (try (rubi-expand-integrand u x) (lambda (err) u)))
+  (try (rubi-activate-trig (rubi-expand-integrand u x))
+       (lambda (err) (try (rubi-activate-trig u) (lambda (e2) u)))))
 
-; ExpandTrig[u,x] (2 аргумента) и ExpandTrig[u,v,x] (3) — диспетчер по числу аргументов
+; ExpandTrig[u,x] (2 аргумента) и ExpandTrig[u,v,x] (3) — диспетчер по числу аргументов;
+; 3-аргументная форма IUF.m:3365-3369: z = ActivateTrig[u], w = ExpandTrig[v,x].
 (define (rubi-expand-trig u v &rest more)
   (if (null? more)
       (rubi-expand-trig-1 u v)
-      (let ((w (rubi-expand-trig-1 v (car more))))
+      (let ((w (rubi-expand-trig-1 v (car more)))
+            (z (rubi-activate-trig u)))
         (if (rubi-sumq w)
-            (simplify (cons '+ (map (lambda (t) (list '* u t)) (cdr w))))
-            (simplify (list '* u w))))))
+            (simplify (cons '+ (map (lambda (t) (list '* z t)) (cdr w))))
+            (simplify (list '* z w))))))
 
 ; ExpandTrigReduce[u,x] (2) и ExpandTrigReduce[u,v,x] (3)
 (define (rubi-expand-trig-reduce u v &rest more)
@@ -5900,6 +5903,11 @@
 (define (rubi-together-form-q u)
   (cond ((not (pair? u)) #t)
         ((equal? (car u) '+) (not (rubi-has-neg-power? u)))
+        ; RUBI.13: тригонометрическая/гиперболическая голова — атом для Together источника: Together не
+        ; раскрывает (a+b·sin)^-3 в (a^3+3·a·b^2·sin^2+…)^-1; с раскрытым знаменателем ExpandTrig
+        ; (ActivateTrig) давал форму, которую не узнавали 4.7.6 #19 и др. (4.1.10/323).
+        ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads))
+             (member? (car u) (rubi-hyperbolic-heads))) #t)
         ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u))) (rubi-together-form-q (cadr u)))
         ; RUBI.2.3.102: E^v (v не число) — атом для Together источника; together ядра раскрывал степень суммы
         ; в знаменателе ((1 - E^(2v))^-2 -> 1 - 2 E^(2v) + E^(4v)), а Together источника её сохраняет
