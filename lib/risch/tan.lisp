@@ -161,9 +161,11 @@
 
 (define rs-tan-solve-cache (make-hash))
 
+; RISCH.NE.AUDIT: ключ — вся башня (x, уровни с видом, аргументом и Dθ), а не число уровней: имена θ (%t1, %t2, …) общие у всех
+; башен процесса, и a, b с %t1 = log x и %t1 = exp x совпадали текстом — кэш отдавал «нет решения» от log(x)·sin x задаче
+; eˣ·sin x (ложное «неэлементарен», зависящее от порядка задач в процессе)
 (define (rs-tan-cache-key tw k a b)
-  (list k (length (rs-levels (rs-lower tw)))
-        (to-string (rs-level-arg (rs-top tw))) a b))
+  (to-string (list k tw a b)))
 
 ; ---------- точное разложение по i: e = A + B·i (i² = −1) ----------
 ; simplify не знает i² = −1 и не сокращает дроби с i в знаменателе, поэтому c и d из комплексного RDE

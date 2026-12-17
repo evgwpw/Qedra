@@ -65,6 +65,25 @@
     (assert-true (not (pair? (car cc))))
     (assert-true (c2c-note? "второй tan/atan" (filter pair? (cadr cc))))))
 
+; RISCH.TAN.EXP: RDE на поле ℚ(x)(θ), θ = tan(x/2) — через η = e^{ix} над ℚ(i)(x) (research/risch/tan-via-exp.md).
+; Решения проверяются подстановкой в исходном поле; «нет решения» — только из полной exp-схемы.
+(define c2c-tw (risch::rs-extend (risch::rs-tower 'x) '%t1 'tan '(* 1/2 x)))
+(define c2c-sin '(* 2 %t1 (^ (+ 1 (^ %t1 2)) -1)))                    ; sin x
+(define (c2c-rde-ok? f g)
+  (let ((r (risch::rs-rde c2c-tw f g)))
+    (and (equal? (car r) 'ok)
+         (risch::rs-zero? (list '+ (risch::rs-deriv c2c-tw (cadr r)) (list '* f (cadr r)) (list '* -1 g))))))
+(deftest "int.unint.2c/tan-exp: RDE на tan-поле — решения (x·sin x, −cos x/x, (sin x − cos x)/2, sin x при f = tan(x/2))"
+  (let ((y '(* x (* 2 %t1 (^ (+ 1 (^ %t1 2)) -1)))))
+    (assert-true (c2c-rde-ok? '(* m (^ x -1)) (risch::rs-nf (list '+ (risch::rs-deriv c2c-tw y) (list '* 'm (list '^ 'x -1) y))))))
+  (assert-true (c2c-rde-ok? '(^ x -1) (list '* c2c-sin '(^ x -1))))
+  (assert-true (c2c-rde-ok? 1 c2c-sin))
+  (assert-true (c2c-rde-ok? '%t1 1)))
+(deftest "int.unint.2c/tan-exp: RDE на tan-поле — доказанное «нет решения» (Dy + y = tan(x/2)), ∫ sin x/x — нет в поле"
+  (assert-equal (car (risch::rs-rde c2c-tw 1 '%t1)) 'none)
+  (assert-equal (car (risch::rs-limited-integrate c2c-tw (list '* c2c-sin '(^ x -1)) '())) 'none)
+  (assert-equal (car (risch::rs-limited-integrate c2c-tw c2c-sin '())) 'ok))
+
 (deftest "int.unint.2c/контроль: прежние tan-ответы не меняются (int-check, без условий)"
   (assert-true (int-check (math-eval "integrate(1/cos(x)^2, x)") '(^ (cos x) -2) 'x))
   (assert-true (int-check (math-eval "integrate(sin(x)/cos(x), x)") '(/ (sin x) (cos x)) 'x))

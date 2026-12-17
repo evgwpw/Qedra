@@ -237,8 +237,20 @@
         ((every? rs-zero? gs) (map (lambda (k) (list 0 (rs-unit (length gs) k))) (range (length gs))))
         ((equal? (rs-case tw) 'exp)
          (if (any? (lambda (g) (contains-sym? g (rs-top-theta tw))) gs) (rs-pi-exp tw gs) (rs-pi (rs-lower tw) gs)))
-        ; RISCH.GENERIC.FIX: tan-уровень (Dθ = Db·(1+θ²) ∉ K) — не примитивный; схема rs-pi-prim для него не доказательна
+        ; RISCH.GENERIC.FIX: tan-уровень (Dθ = Db·(1+θ²) ∉ K) — не примитивный; схема rs-pi-prim для него не доказательна.
+        ; RISCH.TAN.EXP: при коэффициентах из F — через e^{2ib} (rs-pi-tan), иначе прежняя схема с флагом
+        ((and (equal? (rs-case tw) 'tan) (rde-tan-real? tw gs)) (rs-pi-tan tw gs))
         (else (if (equal? (rs-case tw) 'tan) (lim-uncertain!)) (rs-pi-prim tw gs))))
+
+; RISCH.TAN.EXP: Dv = Σ cᵢgᵢ над F = K(θ), θ = tan b — то же над K(i)(η) (rs-pi-exp), базис — вещественные и мнимые части
+(define (rs-pi-tan tw gs)
+  (let* ((tw2 (rde-tan-exp-tower tw))
+         (r (rs-pi tw2 (map (lambda (g) (rde-tan-to-eta tw g)) gs))))
+    (rs-i-parts-basis tw gs r
+                      (lambda (s)
+                        (if (not s)
+                            (begin (lim-uncertain!) #f)
+                            (rs-zero? (list '+ (rs-deriv tw (car s)) (list '* -1 (rs-lin (cadr s) gs)))))))))
 
 ; (rs-limited-integrate tw f ws) → (ok v cs) | (none причина) | (unknown причина)
 (define (rs-limited-integrate tw f ws)
@@ -459,9 +471,39 @@
                          (begin (rde-uncertain!) #f))))
                  (prde-spde tw A B Cs n)))))
 
-; RISCH.GENERIC.FIX: на поле с верхним tan-уровнем схема не полна (см. rde-solve) — базис, возможно, неполон
+; RISCH.TAN.EXP: tan-уровень — через e^{2ib} (rde-solve-tan, rde.lisp). Базис над K(i)(η) с комплексными κ; система
+; определена над F, поэтому вещественные и мнимые части элементов базиса (y, κ) порождают все решения над F (σ-инвариантность).
+; Каждая часть проверяется подстановкой; не прошла или не разложилась на A + iB — флаг (базис, возможно, неполон).
+(define (rs-i-parts-basis tw gs basis check)
+  (append-map
+   (lambda (s)
+     (let ((yp (rde-i-parts (rde-tan-from-eta tw (car s)))) (kp (map rde-i-parts (cadr s))))
+       (if (or (not yp) (not (every? (lambda (p) p) kp)))
+           (begin (check #f) '())
+           (filter (lambda (e) e)
+                   (map (lambda (sel)
+                          (let ((y (simplify (sel yp))) (kap (map (lambda (p) (simplify (sel p))) kp)))
+                            (cond ((and (rs-zero? y) (every? rs-zero? kap)) #f)
+                                  ((check (list y kap)) (list y kap))
+                                  (else (check #f) #f))))
+                        (list car cdr))))))
+   basis))
+
+(define (prde-solve-tan tw f gs)
+  (let* ((tw2 (rde-tan-exp-tower tw))
+         (r (filter (lambda (s) s) (prde-solve tw2 (rde-tan-to-eta tw f) (map (lambda (g) (rde-tan-to-eta tw g)) gs)))))
+    (rs-i-parts-basis tw gs r
+                      (lambda (s)
+                        (if (not s)
+                            (begin (rde-uncertain!) #f)
+                            (rs-zero? (list '+ (rs-deriv tw (car s)) (list '* f (car s)) (list '* -1 (rs-lin (cadr s) gs)))))))))
+
 (define (prde-solve tw f gs)
-  (if (equal? (rs-case tw) 'tan) (rde-uncertain!))
+  (cond ((and (equal? (rs-case tw) 'tan) (not (rs-zero? f)) (rde-tan-real? tw (cons f gs))) (prde-solve-tan tw f gs))
+        ; коэффициенты не из F (%i): прежняя неполная схема, базис, возможно, неполон
+        ((and (equal? (rs-case tw) 'tan) (not (rs-zero? f))) (rde-uncertain!) (prde-solve-1 tw f gs))
+        (else (prde-solve-1 tw f gs))))
+(define (prde-solve-1 tw f gs)
   (if (rs-zero? f)
       (prde-integrate tw gs)
       (let* ((r (prde-solve-nz tw f gs))
