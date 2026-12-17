@@ -125,6 +125,32 @@ let private flatCan (c: Ctx) (p: MNode) : bool =
         | NN (LispSym "^", args) -> args.Length = 2 && skippable c args.[1] "^"
         | _ -> false)
 
+// TIME.AC: может ли образец p (аргумент узла op) совпасть со значением-группой (op g1 … gm), m ≥ 2, — надмножество
+// по форме (истина при сомнении), чтобы отсекать только заведомо пустые ветви: решения и их порядок прежние.
+// Переменная — да; AC-узел той же операции — да; AC-узел другой операции op2 видит группу одним аргументом: его
+// берёт один образец (способный взять (op …)), остальные — необязательные (пропуск), либо сегментная; степень
+// (^ B ?r.) — через B (единица показателя, mtDegOne); константа и прочие узлы — нет. Нужен явный режим (flatCan).
+// То же в lib/match.lisp ac-group-can?.
+let rec private valCan (op: string) (p: MNode) : bool =
+    match p with
+    | NV _ | NBad -> true
+    | NK x -> (match x with LispList (LispSym h :: _) -> h = op | _ -> false)
+    | NN (LispSym "^", [| b; NV (_, true) |]) -> valCan op b
+    | NN _ -> false
+    | NA (op2, fixedItems, seg) ->
+        op2 = op
+        || (if isNull seg then
+                fixedItems |> List.exists (fun f ->
+                    valCan op f && fixedItems |> List.forall (fun g -> obj.ReferenceEquals (g, f) || nodeOptional g))
+            else fixedItems |> List.forall nodeOptional)
+
+let private groupCan (c: Ctx) (op: string) (p: MNode) : bool =
+    flatCan c p
+    && (not c.Ident
+        || (match p with
+            | NN (_, [| b; _ |]) -> valCan op b
+            | _ -> valCan op p))
+
 // все выборки по k элементов из items (n — их число) в порядке аргументов; f выбранные остальные — истина останавливает
 let rec private eachChoice (c: Ctx) (items: LispValue list) (n: int) (k: int) (chosen: LispValue list) (rest: LispValue list)
                            (f: LispValue list -> LispValue list -> LispValue) : LispValue =
@@ -275,6 +301,10 @@ and private fixedF (c: Ctx) (op: string) (fixedItems0: MNode list) (items: LispV
         if items.IsEmpty && c.Ident then
             if fixedItems |> List.forall (fun x -> skippable c x op) then bindIdent c op fixedItems seg binds k else fls
         elif (not c.Ident) && List.length items < List.length fixedItems then fls
+        // TIME.AC: без сегментной переменной каждый образец берёт ≤ 1 аргумента, если группу не может взять ни один
+        // (groupCan — надмножество): лишних аргументов не разобрать, ветвь пуста (раньше — перебор до отказа)
+        elif isNull seg && c.Expl && List.length items > List.length fixedItems
+             && not (fixedItems |> List.exists (groupCan c op)) then fls
         else tryF c op f rest [] items items seg binds k
 
 // before — уже перебранные аргументы (в обратном порядке), after — ещё не перебранные, all — все аргументы узла
@@ -316,11 +346,16 @@ and private trySkip (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (before:
 // MATCH.FLAT: образец p берёт группу из m ≥ 2 аргументов (размеры по возрастанию, затем по порядку аргументов);
 // остальные образцы узла и сегментная переменная получают остаток. См. lib/match.lisp ac-try-group
 and private tryGroup (c: Ctx) (op: string) (p: MNode) (rest: MNode list) (all: LispValue list) (seg: string) binds (k: K) : LispValue =
-    if flatCan c p && (match all with _ :: _ :: _ -> true | _ -> false) && not c.Exceeded then
+    // TIME.AC: groupCan вместо flatCan — образец, который по форме не совпадёт ни с одной группой, перебор групп не начинает
+    if groupCan c op p && (match all with _ :: _ :: _ -> true | _ -> false) && not c.Exceeded then
         // каждому образцу остатка, кроме необязательной переменной, нужен свой аргумент (как в lib/match.lisp)
         let need = rest |> List.filter (fun f -> not (nodeOptional f)) |> List.length
         let n = List.length all
-        let kmin = if rest.IsEmpty && isNull seg then n else 2
+        // TIME.AC: без сегментной переменной и без образца остатка, способного взять группу, остаток берёт ≤ |rest|
+        // аргументов — группы меньше n − |rest| не перебираются (они отвергались остатком; порядок прочих прежний)
+        let kmin =
+            if isNull seg && not (rest |> List.exists (groupCan c op)) then max 2 (n - List.length rest)
+            else 2
         let kmax = n - need
         // FLAT.COST: связанная переменная совпадёт только с группой, равной её значению (op t1 … tm): перебираются лишь
         // выборки размера m, равные (t1 … tm) по порядку, в том же порядке, что у eachChoice (см. lib/match.lisp)

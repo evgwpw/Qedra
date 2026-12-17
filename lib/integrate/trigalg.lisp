@@ -57,6 +57,13 @@
         ((member? (car e) '(+ - * / ^ sqrt)) (every? tg-frame? (cdr e)))
         (else #f)))
 
+; все показатели степеней — числовые (символьный показатель — не наш класс, сразу #f)
+(define (tg-exponents-numeric? e)
+  (cond ((not (pair? e)) #t)
+        ((and (equal? (car e) '^) (= (length e) 3))
+         (and (number? (caddr e)) (tg-exponents-numeric? (cadr e))))
+        (else (every? tg-exponents-numeric? (cdr e)))))
+
 ; есть дробная числовая степень (или sqrt)
 (define (tg-has-frac? e)
   (cond ((not (pair? e)) #f)
@@ -67,18 +74,19 @@
 
 ; (аргумент w . наклон d) | #f
 (define (tg-trig-arg e x)
-  (let ((nodes (tg-trig-nodes e)))
-    (and (pair? nodes)
-         (let ((w (cadr (car nodes)))
-               (d (tg-linear-slope (cadr (car nodes)) x)))
-           (and d
-                (every? (lambda (nd)
-                          (equal? (try (simplify (list '- (cadr nd) w)) (lambda (e) 'err)) 0))
-                        nodes)
-                (not (tg-x-outside? e x))
-                (tg-frame? e)
-                (tg-has-frac? e)
-                (cons w d))))))
+  (and (tg-frame? e)
+       (tg-exponents-numeric? e)
+       (tg-has-frac? e)
+       (let ((nodes (tg-trig-nodes e)))
+         (and (pair? nodes)
+              (let ((w (cadr (car nodes)))
+                    (d (tg-linear-slope (cadr (car nodes)) x)))
+                (and d
+                     (not (tg-x-outside? e x))
+                     (every? (lambda (nd)
+                               (equal? (try (simplify (list '- (cadr nd) w)) (lambda (e) 'err)) 0))
+                             nodes)
+                     (cons w d)))))))
 
 ; ---------- подстановка θ = tg(w/2) и приведение к одному радикалу ----------
 
@@ -119,6 +127,17 @@
 (define (tg-floor-div a b)
   (let ((m (floor (/ a b)))) (list m (- a (* b m)))))
 
+; остаток factor^r под q-м корнем; числовые множители канонизируются (1 отбрасывается)
+(define (tg-fmap-residual cf fc r)
+  (if (= r 0)
+      (cons cf #f)
+      (if (number? fc)
+          (let ((val (try (simplify (list '^ fc r)) (lambda (e) #f))))
+            (cond ((and (number? val) (= val 1)) (cons cf #f))
+                  ((number? val) (cons cf (cons val 1)))
+                  (else (cons cf (cons fc r)))))
+          (cons cf (cons fc r)))))
+
 ; rep = (coef . fmap), fmap = ((factor . exp) ...), 1 ≤ exp < q; выражение: coef·(∏ factor^exp)^(1/q)
 (define (tg-fmap-add fmap f e q coef)
   (let ((fc (tg-canon f)))
@@ -127,13 +146,15 @@
              (if found
                  (cons cf acc)
                  (let* ((pr (tg-floor-div e q)) (m (car pr)) (r (cadr pr))
-                        (c1 (if (= m 0) cf (list '* cf (list '^ fc m)))))
-                   (cons c1 (if (= r 0) acc (append acc (list (cons fc r))))))))
+                        (c1 (if (= m 0) cf (list '* cf (list '^ fc m))))
+                        (rr (tg-fmap-residual c1 fc r)))
+                   (cons (car rr) (if (cdr rr) (append acc (list (cdr rr))) acc)))))
             ((equal? (car (car l)) fc)
              (let* ((ee (+ (cdr (car l)) e))
                     (pr (tg-floor-div ee q)) (m (car pr)) (r (cadr pr))
-                    (c1 (if (= m 0) cf (list '* cf (list '^ fc m)))))
-               (loop (cdr l) (if (= r 0) acc (append acc (list (cons fc r)))) c1 #t)))
+                    (c1 (if (= m 0) cf (list '* cf (list '^ fc m))))
+                    (rr (tg-fmap-residual c1 fc r)))
+               (loop (cdr l) (if (cdr rr) (append acc (list (cdr rr))) acc) (car rr) #t)))
             (else (loop (cdr l) (append acc (list (car l))) cf found))))))
 
 (define (tg-fmap-merge fm l q coef)
@@ -150,20 +171,20 @@
   (let* ((E (try (expand X) (lambda (er) X)))
          (fl (try (factor-list E) (lambda (er) #f))))
     (if (not fl)
-        (let ((pr (tg-floor-div K q)))
-          (cons (if (= (car pr) 0) 1 (list '^ E (car pr)))
-                (if (= (cadr pr) 0) '() (list (cons (tg-canon E) (cadr pr))))))
+        (tg-fmap-add '() E K q 1)
         (let* ((cont (car fl))
                (fs (append (if (equal? cont 1) '() (list (list cont 1))) (cdr fl))))
-          (let loop ((l fs) (coef 1) (fm '()))
+          (let loop ((l fs) (fm '()) (coef 1))
             (if (null? l)
                 (cons coef fm)
                 (let* ((f (car (car l))) (e (cadr (car l)))
-                       (pr (tg-floor-div (* e K) q))
-                       (m (car pr)) (r (cadr pr))
-                       (coef1 (if (= m 0) coef (list '* coef (list '^ f m))))
-                       (fm1 (if (= r 0) fm (append fm (list (cons (tg-canon f) r))))))
-                  (loop (cdr l) coef1 fm1))))))))
+                       (r (tg-fmap-add fm f (* e K) q coef)))
+                  (loop (cdr l) (cdr r) (car r)))))))))
+
+(define (tg-fmap-sort fm)
+  (if (or (null? fm) (null? (cdr fm)))
+      fm
+      (sort fm (lambda (a b) (string<? (to-string (car a)) (to-string (car b)))))))
 
 (define (tg-rep e v q)
   (cond ((not (pair? e)) (cons e '()))
@@ -173,8 +194,8 @@
                #f
                (if (every? (lambda (r) (null? (cdr r))) rs)
                    (cons (cons '+ (map car rs)) '())
-                   (let ((fm (cdr (car rs))))
-                     (if (every? (lambda (r) (equal? (cdr r) fm)) rs)
+                   (let ((fm (tg-fmap-sort (cdr (car rs)))))
+                     (if (every? (lambda (r) (equal? (tg-fmap-sort (cdr r)) fm)) rs)
                          (cons (cons '+ (map car rs)) fm)
                          #f))))))
         ((equal? (car e) '-)
@@ -243,7 +264,9 @@
 
 ; ---------- числовая специализация параметров ----------
 
-(define (tg-primes) '(2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71))
+(define (tg-primes)
+  '(2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71
+    73 79 83 89 97 101 103 107 109 113 127 131 137 139 149 151 157 163 167 173))
 
 (define (tg-params e)
   (let* ((vs (try (variables e) (lambda (er) '())))
@@ -256,24 +279,107 @@
         '()
         (sort ps (lambda (a b) (string<? (symbol->string a) (symbol->string b)))))))
 
-(define (tg-specialize prep)
-  ; → (list g P); для формы без параметров — тождественно
+(define (tg-param-list prep)
+  (let ((ps (append (tg-params (cadr prep)) (tg-params (caddr prep)))))
+    (foldl (lambda (acc s) (if (member? s acc) acc (append acc (list s)))) '() ps)))
+
+; k-я независимая специализация: блок различных простых (блоки не пересекаются)
+(define (tg-subst-pairs ps off)
+  (let* ((pool (tg-primes))
+         (n (length ps)))
+    (map2 (lambda (s i)
+            (let ((idx (+ (* off n) i)))
+              (list s (if (< idx (length pool)) (nth pool idx) (+ 200 idx)))))
+          ps (range n))))
+
+; род кривой y^q = P по fm = ((factor . exp) ...)
+(define (tg-genus-of fm x q)
+  (let ((R 0) (dtot 0))
+    (for-each (lambda (fe)
+                (let* ((d (try (degree (expand (car fe)) x) (lambda (e) 0)))
+                       (dd (if (and (integer? d) (> d 0)) d 0))
+                       (e (cdr fe)))
+                  (set! dtot (+ dtot (* e dd)))
+                  (set! R (+ R (* dd (- q (gcd q e)))))))
+              fm)
+    (set! R (+ R (- q (gcd q dtot))))
+    (quotient (+ (* 2 (- 1 q)) R) 2)))
+
+(define (tg-poly-const-nonzero? p x)
+  (and (not (equal? (try (simplify (expand p)) (lambda (e) 'err)) 'err))
+       (not (equal? (try (simplify (expand p)) (lambda (e) 'err)) 0))
+       (= (tg-poly-deg p x) 0)))
+
+(define (tg-pairwise-coprime? specs x)
+  (cond ((or (null? specs) (null? (cdr specs))) #t)
+        (else
+         (let ((f (car (car specs))))
+           (and (every? (lambda (s)
+                          (tg-poly-const-nonzero?
+                           (try (poly-gcd f (car s)) (lambda (e) 0)) x))
+                        (cdr specs))
+                (tg-pairwise-coprime? (cdr specs) x))))))
+
+; (а) специализация сохраняет структуру P(θ): степень, бесквадратность и попарную взаимную
+; простоту факторов, число/кратности точек ветвления и род; коэффициенты и знаменатель не вырождены.
+(define (tg-spec-structure-valid? prep pairs)
+  (let* ((coef0 (cadr prep))
+         (P0 (caddr prep))
+         (q (nth prep 4))
+         (fm0 (nth prep 5))
+         (coef (try (subst pairs coef0) (lambda (e) 'tg-err)))
+         (P (try (expand (subst pairs P0)) (lambda (e) 'tg-err)))
+         (dP0 (try (degree (expand P0) tg-v) (lambda (e) -1)))
+         (dP (try (degree P tg-v) (lambda (e) -1))))
+    (and (not (equal? coef 'tg-err))
+         (not (equal? P 'tg-err))
+         (null? (tg-params coef))
+         (null? (tg-params P))
+         (integer? dP0)
+         (integer? dP)
+         (= dP0 dP)
+         (let ((sp (try (together coef) (lambda (e) #f))))
+           (and sp
+                (not (equal? (try (expand (denom sp)) (lambda (e) 0)) 0))))
+         (let loop ((l fm0) (specs '()) (ok #t))
+           (if (or (not ok) (null? l))
+               (and ok
+                    (equal? (tg-genus-of fm0 tg-v q)
+                            (tg-genus-of specs tg-v q))
+                    (tg-pairwise-coprime? specs tg-v))
+               (let* ((f0 (car (car l)))
+                      (e (cdr (car l)))
+                      (dg (tg-poly-deg f0 tg-v))
+                      (fs (try (expand (subst pairs f0)) (lambda (er) 'tg-err))))
+                 (cond ((or (equal? fs 'tg-err) (< dg 0))
+                        (loop (cdr l) specs #f))
+                       ((= dg 0)
+                        (loop (cdr l) specs
+                              (and ok (tg-poly-const-nonzero? fs tg-v))))
+                       (else
+                        (let ((ds (tg-poly-deg fs tg-v))
+                              (gd (try (poly-gcd fs (diff tg-v fs)) (lambda (er) 'err))))
+                          (if (and (= ds dg)
+                                   (not (equal? gd 'err))
+                                   (tg-poly-const-nonzero? gd tg-v))
+                              (loop (cdr l) (append specs (list (cons fs e))) ok)
+                              (loop (cdr l) specs #f)))))))))))
+
+; (list g P) для k-й специализации; #f — вырожденная структура (берётся следующая)
+(define (tg-specialize prep off)
   (let* ((coef (cadr prep))
          (P (caddr prep))
          (q (nth prep 4))
-         (ps (append (tg-params coef) (tg-params P)))
-         (ps2 (foldl (lambda (acc s) (if (member? s acc) acc (append acc (list s)))) '() ps)))
-    (if (null? ps2)
+         (ps (tg-param-list prep)))
+    (if (null? ps)
         (list (list '* coef (list '^ (expand P) (/ 1 q))) (expand P))
-        (let* ((prs (tg-primes))
-               (n (length ps2))
-               (pairs (map2 (lambda (s i)
-                              (list s (if (< i (length prs)) (nth prs i) (+ 101 i))))
-                            ps2 (range n)))
-               (coef2 (try (subst pairs coef) (lambda (e) #f)))
-               (P2 (try (expand (subst pairs P)) (lambda (e) #f))))
-          (and coef2 P2
-               (list (list '* coef2 (list '^ P2 (/ 1 q))) P2))))))
+        (let ((pairs (tg-subst-pairs ps off)))
+          (if (not (tg-spec-structure-valid? prep pairs))
+              #f
+              (let ((coef2 (try (subst pairs coef) (lambda (e) #f)))
+                    (P2 (try (expand (subst pairs P)) (lambda (e) #f))))
+                (and coef2 P2
+                     (list (list '* coef2 (list '^ P2 (/ 1 q))) P2))))))))
 
 ; ---------- точность остатка: H = dG, G регулярна в конечных точках ----------
 
@@ -380,40 +486,79 @@
 
 ; ---------- ступень ----------
 
-(define (tg-finish prep sp w x f)
-  (let* ((g (car sp))
-         (P (cadr sp))
-         (q (nth prep 4))
-         (no-params? (and (null? (tg-params (cadr prep)))
-                          (null? (tg-params (caddr prep)))))
-         (sr (try (alg-single-radical g) (lambda (e) #f))))
+; результат алгебраического Риша по одной специализации:
+; (answer G P n) | 'tg-none | 'tg-unknown
+(define (tg-alg-eval g Pn q)
+  (let ((sr (try (alg-single-radical g) (lambda (e) #f))))
     (if (not (and sr (polynomial? (car sr) tg-v) (> (cadr sr) 1)))
-        #f
-        (let* ((Pn (car sr))
+        'tg-unknown
+        (let* ((P (car sr))
                (n (cadr sr))
-               (A (try (alg-rad-subst g Pn n) (lambda (e) #f)))
-               (R (and A (try (alg-hermite-reduce A Pn n tg-v) (lambda (e) #f)))))
+               (A (try (alg-rad-subst g P n) (lambda (e) #f)))
+               (R (and A (try (alg-hermite-reduce A P n tg-v) (lambda (e) #f)))))
           (if (not R)
-              #f
+              'tg-unknown
               (let ((G0 (simplify (car R)))
                     (H (simplify (cadr R))))
                 (cond
-                 ((equal? H 0)
-                  (if no-params?
-                      (tg-answer G0 (expand (caddr prep)) q w x f)
-                      #f))
-                 ((not (equal? (try (alg-holo-finite? H Pn n tg-v) (lambda (e) 'err)) #t))
-                  #f)
+                 ((equal? H 0) (list 'answer G0 P n))
+                 ((equal? (try (alg-holo-finite? H P n tg-v) (lambda (e) 'err)) #t)
+                  (let ((ex (try (tg-exact-solve H P n tg-v) (lambda (e) 'err))))
+                    (cond ((equal? ex 'err) 'tg-unknown)
+                          ((equal? ex 'unknown) 'tg-unknown)
+                          ((equal? ex #f) 'tg-none)
+                          (else
+                           (list 'answer
+                                 (try (simplify (list '+ G0 ex)) (lambda (e) (list '+ G0 ex)))
+                                 P n)))))
                  (else
-                  (let ((ex (try (tg-exact-solve H Pn n tg-v) (lambda (e) 'err))))
-                    (cond
-                     ((equal? ex 'err) #f)
-                     ((equal? ex 'unknown) #f)
-                     ((equal? ex #f) 'tg%none)
-                     (else
-                      (if no-params?
-                          (tg-answer ex (expand (caddr prep)) q w x f)
-                          #f))))))))))))
+                  ; конечные полюсы: логарифмическая часть Трагера (для n=3 — hypn3, для n=2 — gv)
+                  (let ((lg (cond ((= n 3)
+                                   (try (hypn3-log-part H P tg-v) (lambda (e) 'unknown)))
+                                  ((= n 2)
+                                   (try (gv-log-part H (expand (list '- (list '^ tg-y 2) P)) tg-v tg-y)
+                                        (lambda (e) 'unknown)))
+                                  (else 'unknown))))
+                    (cond ((equal? lg 'nonelementary) 'tg-none)
+                          ((and (list? lg) (equal? (car lg) 'logs))
+                           (list 'answer
+                                 (simplify (list '+ G0 (if (= n 3)
+                                                           (hypn3-logs->expr 0 lg)
+                                                           (gv-logs->expr 0 lg))))
+                                 P n))
+                          (else 'tg-unknown)))))))))))
+
+(define (tg-finish prep w x f)
+  (let* ((q (nth prep 4))
+         (no-params? (null? (tg-param-list prep)))
+         (P0 (expand (caddr prep))))
+    (if no-params?
+        (let ((sp (tg-specialize prep 0)))
+          (if (not sp)
+              #f
+              (let ((res (tg-alg-eval (car sp) (cadr sp) q)))
+                (cond ((equal? res 'tg-none) 'tg%none)
+                      ((and (pair? res) (equal? (car res) 'answer))
+                       (tg-answer (cadr res) P0 q w x f))
+                      (else #f)))))
+        ; (б) сертификат параметрической формы — только если две независимые специализации
+        ; сохраняют структуру и обе дают «не точна»; иначе #f
+        (let loop ((off 0) (none-count 0))
+          (cond ((>= none-count 2) 'tg%none)
+                ((>= off 6) #f)
+                (else
+                 (let ((sp (tg-specialize prep off)))
+                   (if (not sp)
+                       (loop (+ off 1) none-count)
+                       (let ((res (tg-alg-eval (car sp) (cadr sp) q)))
+                         (cond ((equal? res 'tg-none)
+                                (loop (+ off 1) (+ none-count 1)))
+                               ((and (pair? res) (equal? (car res) 'answer))
+                                #f)
+                               (else
+                                (if (= none-count 0)
+                                    #f
+                                    (loop (+ off 1) none-count)))))))))))))
 
 (define (int-trigalg f x)
   (let ((ad (tg-trig-arg f x)))
@@ -423,25 +568,27 @@
                 (prep (tg-prepare f slope tg-v)))
            (and prep
                 (equal? (car prep) 'alg)
-                (let ((sp (tg-specialize prep)))
-                  (and sp (tg-finish prep sp w x f))))))))
+                (tg-finish prep w x f))))))
 
 (define (int-trigalg-fallback f0 x)
-  (let ((f (int-norm f0)))
-    (and (not (int-ne-proved? f x))
-         (tg-trig-arg f x)
-         (let ((r (with-step ('int-substitution "Подстановка θ = tg(w/2)"
-                              (int-form f x)
-                              :comment "тригонометрические головы одного линейного аргумента: θ = tg(w/2), подынтегральное — алгебраическая функция над ℚ(θ); алгебраический Эрмит и проверка вычетов/точности остатка"
-                              :after (lambda (v) (if v (int-p v) "")))
-                    (let ((rr (call-with-time-limit
-                               (let ((rem (int-task-remaining)))
-                                 (if (and rem (< rem int-trigalg-time-limit))
-                                     (max rem 1) int-trigalg-time-limit))
-                               (lambda () (int-guard-raw (lambda () (int-trigalg f x)))))))
-                      (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
-      (cond ((equal? r 'tg%none)
-             (risch::rs-ne-add! (int-norm f) x)
-             #f)
-            ((and r (not (equal? r 'unknown)) (not (int-has-integrate? r))) r)
-            (else #f))))))
+  ; дешёвая проверка структуры ДО int-norm и условий: символьный показатель, x вне тригонометрии,
+  ; чужие головы (exp/log/гиперболика) — сразу #f, без входа в шаг и без траты бюджета
+  (and (tg-trig-arg f0 x)
+       (let ((f (int-norm f0)))
+         (and (not (int-ne-proved? f x))
+              (tg-trig-arg f x)
+              (let ((r (with-step ('int-substitution "Подстановка θ = tg(w/2)"
+                                   (int-form f x)
+                                   :comment "тригонометрические головы одного линейного аргумента: θ = tg(w/2), подынтегральное — алгебраическая функция над ℚ(θ); алгебраический Эрмит и проверка вычетов/точности остатка"
+                                   :after (lambda (v) (if v (int-p v) "")))
+                         (let ((rr (call-with-time-limit
+                                    (let ((rem (int-task-remaining)))
+                                      (if (and rem (< rem int-trigalg-time-limit))
+                                          (max rem 1) int-trigalg-time-limit))
+                                    (lambda () (int-guard-raw (lambda () (int-trigalg f x)))))))
+                           (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
+                (cond ((equal? r 'tg%none)
+                       (risch::rs-ne-add! (int-norm f) x)
+                       #f)
+                      ((and r (not (equal? r 'unknown)) (not (int-has-integrate? r))) r)
+                      (else #f)))))))

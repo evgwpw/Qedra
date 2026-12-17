@@ -55,3 +55,22 @@
          (fake (list '* 1001/1000 a)))
     (assert-true (int-check a e 'x))
     (assert-true (not (int-check fake e 'x)))))
+
+; --- пункт 0 карточки 2: вне класса (символьный показатель, x вне тригонометрии) — сразу #f ---
+(deftest "risch-alg-trig: символьный показатель и x вне тригонометрии — не наш класс"
+  (let ((e1 '(* (^ (+ a (* b (^ (cos (+ e1 (* f x))) -1))) m) (cos (+ e1 (* f x)))))
+        (e2 '(* (^ (+ c (* d x)) -2) (^ (cos (+ a (* b x))) -1) (^ (sin (+ a (* b x))) -3))))
+    (assert-true (not (integrate::tg-trig-arg e1 'x)))
+    (assert-true (not (integrate::tg-trig-arg e2 'x)))
+    (conditions-clear)
+    (assert-true (not (integrate::int-trigalg-fallback e1 'x)))
+    (assert-true (not (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary)))
+                           (conditions))))))
+
+; --- пункт 1 карточки 2: специализация проверяет структуру P (степень, бесквадратность, род) ---
+(deftest "risch-alg-trig: вырожденная специализация параметров отвергается"
+  (let* ((e '(* (^ (+ a (* b (^ (cos x) -1))) 1/3)))
+         (f (integrate::int-norm e))
+         (prep (integrate::tg-prepare f 1 integrate::tg-v)))
+    (assert-true (integrate::tg-spec-structure-valid? prep '((a 2) (b 3))))
+    (assert-true (not (integrate::tg-spec-structure-valid? prep '((a 2) (b -2)))))))

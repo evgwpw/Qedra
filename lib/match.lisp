@@ -373,6 +373,11 @@
          (and (every? (lambda (f) (ac-skippable? ctx f op)) fixed)
               (ac-bind-identities op fixed seg binds ctx k)))
         ((and (not (ac-identities? ctx)) (< (length items) (length fixed))) #f)
+        ; TIME.AC: без сегментной и без образца, способного взять группу, каждый образец берёт ≤ 1 аргумента — лишние
+        ; аргументы не разобрать, ветвь пуста (то же в F#: fixedF)
+        ((and (not seg) (ac-explicit? ctx) (> (length items) (length fixed))
+              (not (any? (lambda (f) (ac-group-can? op f ctx)) fixed)))
+         #f)
         (else (let ((fx (ac-bound-first op fixed binds ctx)))
                 (ac-try op (car fx) (cdr fx) '() items items seg binds ctx k)))))
 
@@ -431,6 +436,35 @@
                                      (ac-skippable? ctx (nth (cddr p) 1) '^)))
                (else #f)))))
 
+; TIME.AC: может ли образец p (аргумент узла op) совпасть со значением-группой (op g1 … gm), m ≥ 2, — надмножество по
+; форме (#t при сомнении): отсекаются только заведомо пустые ветви, решения и их порядок прежние. Переменная — да; AC-узел
+; той же операции — да; AC-узел другой операции видит группу одним аргументом: его берёт один образец (способный взять
+; (op …)), остальные — необязательные, либо сегментная; степень (^ B ?r.) — через B; константа — если сама (op …);
+; голова-переменная — да; прочие узлы — нет. То же в F#: AcMatchBuiltins.fs valCan/groupCan.
+(define (ac-val-can? op p)
+  (let ((tag (car p)))
+    (cond ((equal? tag 'V) #t)
+          ((equal? tag 'K) (let ((x (cadr p))) (and (pair? x) (equal? (car x) op))))
+          ((equal? tag 'N) (and (equal? (cadr p) '^) (= (length (cddr p)) 2)
+                                (ac-node-optional? (nth (cddr p) 1))
+                                (ac-val-can? op (nth (cddr p) 0))))
+          ((equal? tag 'A)
+           (let ((fixed (caddr p)))
+             (or (equal? (cadr p) op)
+                 (if (nth p 3)
+                     (every? ac-node-optional? fixed)
+                     (let loop ((before '()) (after fixed))
+                       (and (pair? after)
+                            (or (and (ac-val-can? op (car after))
+                                     (every? ac-node-optional? before)
+                                     (every? ac-node-optional? (cdr after)))
+                                (loop (cons (car after) before) (cdr after)))))))))
+          (else #t))))
+(define (ac-group-can? op p ctx)
+  (and (ac-flat-can? p ctx)
+       (or (not (ac-identities? ctx))
+           (if (equal? (car p) 'N) (ac-val-can? op (nth (cddr p) 0)) (ac-val-can? op p)))))
+
 ; все выборки по k элементов из items (в порядке аргументов): (f выбранные остальные) → #f — искать дальше
 (define (ac-each-choice items k chosen rest f ctx)
   (cond ((vref ctx 2) #f)
@@ -452,13 +486,17 @@
 
 ; all — все оставшиеся аргументы узла (до выбора p); p берёт группу из k ≥ 2 из них, остальное — остаток для rest и seg
 (define (ac-try-group op p rest all seg binds ctx k)
-  (and (ac-flat-can? p ctx) (pair? all) (pair? (cdr all)) (not (vref ctx 2))
+  ; TIME.AC: ac-group-can? вместо ac-flat-can? — образец, не совпадающий по форме ни с одной группой, перебор не начинает
+  (and (ac-group-can? op p ctx) (pair? all) (pair? (cdr all)) (not (vref ctx 2))
        ; остаток группы: каждому образцу, кроме необязательной переменной (?x. — Default), нужен свой аргумент
        ; (в источнике a_ против пустой подпоследовательности не совпадает; вырожденные обязательные — путь одиночных)
        (let* ((need (length (filter (lambda (f) (not (ac-node-optional? f))) rest)))
               (n (length all))
-              ; без сегментной переменной и образцов дальше группа берёт всё
-              (kmin (if (and (null? rest) (not seg)) n 2))
+              ; без сегментной переменной и без образца остатка, способного взять группу, остаток берёт ≤ |rest|
+              ; аргументов (TIME.AC): группы меньше n − |rest| не перебираются; при пустом rest группа берёт всё
+              (kmin (if (and (not seg) (not (any? (lambda (f) (ac-group-can? op f ctx)) rest)))
+                        (max 2 (- n (length rest)))
+                        2))
               (kmax (- n need))
               ; FLAT.COST: связанная переменная совпадёт только с группой, равной её значению (op t1 … tm) —
               ; перебираются лишь выборки размера m, равные (t1 … tm) по порядку, в порядке ac-each-choice
