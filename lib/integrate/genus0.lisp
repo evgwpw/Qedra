@@ -215,7 +215,11 @@
               :after int-p)
     (alg-run (lambda () (gn-integrate-raw e x sr)))))
 
-(define (gn-integrate-raw e x sr)
+(define (gn-integrate-raw e x sr) (gn-integrate-with e x sr (lambda (g) (integrate g 't))))
+
+; RISCH.ONLY.FIX: тот же путь с заданным интегратором рациональной функции от t (risch-only: только база Риша — Эрмит + ЛРТ,
+; без каскада); integ → первообразная или #f
+(define (gn-integrate-with e x sr integ)
   (let* ((P (car sr)) (q (cadr sr)) (y 'y)
          (pp (gn-param P q x))
          (u (list '^ P (/ 1 q))))
@@ -229,7 +233,7 @@
                     (string-append "x = " (alg-mp xt) ", y = " (alg-mp yt2) "; обратно t = " (alg-mp inv2))
                     (list '= (list '^ 'y q) (int-p P)) (list 'list xt yt2))
           (if (not (contains-sym? g 'y))
-              (let* ((G (try (integrate g 't) (lambda (err) #f))))
+              (let* ((G (try (integ g) (lambda (err) #f))))
                 (if (not G) #f
                     (let* ((ans (try (simplify (subst (list 't (subst (list y u) inv2)) G))
                                      (lambda (err) #f))))

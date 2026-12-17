@@ -857,6 +857,12 @@
 ; ответ Риша (проверен, как в risch-integrate; частичный F + c·(integrate R x) — с условиями Риша); доказано неэлементарно —
 ; невычисленная (integrate f x) с условиями Риша (risch-generic и т. п.) и (risch-nonelementary (integrate f x)) для неё же;
 ; иначе — невычисленная (integrate f x) без условий («не знаю»). risch-integrate и каскад не меняются.
+; RISCH.ONLY.FIX: весь Риш, а не только трансцендентная часть — если башня не построена (рациональный или алгебраический вход),
+; идут рациональная база (Эрмит + Ротштейн — Трагер / ЛРТ, rat-integrate-log) для рациональной функции x и алгебраическая
+; часть Риша — Трагера (integrate::alg-int-strategy: редукция Эрмита на кривой y^n = P, полюсы на ∞, логарифмическая часть
+; Трагера, вердикт голоморфности остатка) для одного радикала от многочлена или двух квадратичных. Ответ — с проверкой
+; дифференцированием (int-check); сертификат алгебраической части — её же условие risch-nonelementary. Rubi, подстановки,
+; таблицы и эвристики каскада не вызываются.
 (define (risch-only e x)
   (let* ((cc (capture-conditions (lambda () (risch-integrate e x))))
          (r (car cc)) (cs (cadr cc))
@@ -867,7 +873,48 @@
            (record-condition (list 'risch-nonelementary u)
                              (string-append rs-ne-reason (or (try (rs-special-hint (integrate::int-norm e) x) (lambda (err) #f)) "")))
            u)
-          (else u))))
+          (else (let ((en (integrate::int-norm e)))
+                  (or (rs-only-rational en x)
+                      (rs-only-genus0 en x)
+                      (rs-only-algebraic en x u)
+                      u))))))
+
+; кривая y^q = P рода 0 (кратный корень P или гладкая коника): рациональная параметризация (integrate::gn-param) сводит
+; ∫R(x, y) dx к рациональной функции параметра t — её интеграл берёт та же база Риша (rs-only-rational), не каскад;
+; ответ — с сертификатом производной (gn-ok?) и int-check. Идёт до алгебраической части: на кривой рода 0 её отказ
+; не должен давать сертификат раньше ответа.
+(define (rs-only-genus0 e x)
+  (let ((sr (and (integrate::int-algebraic-in? e x) (integrate::gn-single-radical e))))
+    (and sr (pair? (cdr sr))
+         (or (integrate::gn-repeated? (car sr) x) (integrate::gn-conic? (car sr) (cadr sr) x))
+         (let ((r (call-quietly
+                   (lambda ()
+                     (int-guard
+                      (lambda ()
+                        (integrate::alg-run
+                         (lambda () (integrate::gn-integrate-with e x sr (lambda (g) (rs-only-rational g 't)))))))))))
+           (and r (not (contains-sym? r 'integrate)) (int-check r e x) r)))))
+
+; рациональная функция x (параметры без x): Эрмит + ЛРТ над ℚ(параметры) — база башни Риша (rs-int на пустой башне)
+(define (rs-only-rational e x)
+  (and (integrate::ipg-rational? e x) (contains-sym? e x)
+       (let ((r (call-quietly (lambda () (int-guard (lambda () (rs-int (rs-tower x) e)))))))
+         (and r (equal? (cadr r) 0)
+              (let ((F (rs-finish-expr (car r) '() x)))
+                (and (not (contains-sym? F 'integrate)) (int-check F e x) F))))))
+
+; алгебраическая часть (Трагер): ответ (проверен внутри alg-int-answer) | невычисленная u с сертификатом | #f
+(define (rs-only-algebraic e x u)
+  (let* ((cc (capture-conditions
+              (lambda () (call-quietly (lambda () (int-guard (lambda () (integrate::alg-int-strategy e x 0))))))))
+         (r (car cc)) (cs (cadr cc))
+         (ne (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) cs)))
+    (cond ((and r (not (contains-sym? r 'integrate)) (int-check r e x)) (rs-replay cs) r)
+          ((and (not r) ne)
+           (rs-replay (filter (lambda (c) (not (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary)))) cs))
+           (record-condition (list 'risch-nonelementary u) (cadr (car (filter (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) cs))))
+           u)
+          (else #f))))
 
 ; (risch-nonelementary? e x) → #t: доказано, что элементарной первообразной нет (в том числе при частичном ответе);
 ; #f: найдена элементарная первообразная; unknown: алгоритм не решил

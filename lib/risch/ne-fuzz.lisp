@@ -124,6 +124,39 @@
 (define (nf-pure-fakes)
   (map2 (lambda (s k) (list (nf-cat "mix-pure-" (to-string k)) 'pure s s)) nf-ne-pure (range (length nf-ne-pure))))
 
+; RISCH.ONLY.FIX: связанные показатели — f и первообразная G заданы явно (вид корпуса t_1_1_4_2/440–443, t_1_2_3_2/536–538):
+; степени x^m, x^(m·p+m+n+1), (…)^p с параметрами, связанными так, что ∫f элементарен при ВСЕХ значениях (подстановка
+; t = x^(m·p+n+1)). Башня Риша берёт такие x-степени независимыми уровнями (risch-generic), и любой сертификат здесь ложен.
+; G′ = f проверяется численно при x > 0 (nf-pair-ok?) — независимо от Риша.
+(define nf-linked-pairs
+  '(("(a*x^m + b*x^(m*p + m + 1))^p" "(a*x^m + b*x^(m*p + m + 1))^(p + 1)/(b*(p + 1)*(m*p + 1)*x^(m*(p + 1)))")
+    ("x^n*(a*x^m + b*x^(m*p + m + n + 1))^p" "(a*x^m + b*x^(m*p + m + n + 1))^(p + 1)/(b*(p + 1)*(m*p + n + 1)*x^(m*(p + 1)))")
+    ("(a*x^2 + b*x^(2*p + 3))^p" "(a*x^2 + b*x^(2*p + 3))^(p + 1)/(b*(p + 1)*(2*p + 1)*x^(2*p + 2))")
+    ("x*(a*x^m + b*x^(m*p + m + 2))^p" "(a*x^m + b*x^(m*p + m + 2))^(p + 1)/(b*(p + 1)*(m*p + 2)*x^(m*(p + 1)))")
+    ("x^m*(a + b*x^(m + 1))^p" "(a + b*x^(m + 1))^(p + 1)/(b*(m + 1)*(p + 1))")
+    ("x^(m*p + n)*(a + b*x^(m*p + n + 1))^p" "(a + b*x^(m*p + n + 1))^(p + 1)/(b*(p + 1)*(m*p + n + 1))")
+    ("(a + b/x^(1/(2*p + 1)))^(2*p)" "x*(a + b/x^(1/(2*p + 1)))^(2*p + 1)/a")
+    ("(a + b/x^(1/(p + 1)))^p" "x*(a + b/x^(1/(p + 1)))^(p + 1)/a")
+    ("x^m*(a + b*x^(-(m + 1)/(p + 1)))^p" "x^(m + 1)*(a + b*x^(-(m + 1)/(p + 1)))^(p + 1)/(a*(m + 1))")
+    ("exp(x)*x^(m - 1)*(m + x)" "x^m*exp(x)")))
+(define (nf-linked-fakes)
+  (map2 (lambda (pr k) (list (nf-cat "fake-linked-" (to-string k)) 'linked (cadr pr) (car pr)))
+        nf-linked-pairs (range (length nf-linked-pairs))))
+; G′ = f численно: x ∈ {0,7; 1,9; 3,3}, параметры — два набора; #t — все точки сошлись (относительно 1e−8)
+(define (nf-pair-ok? fs gs)
+  (let* ((f (math-read fs)) (dG (diff 'x (math-read gs)))
+         (sets '(((a 1.3) (b 0.7) (m 0.45) (n 1.2) (p 1.7)) ((a 0.6) (b 2.1) (m 2.3) (n 0.35) (p 0.4))))
+         (ok #t))
+    (for-each (lambda (ps)
+                (for-each (lambda (x0)
+                            (let* ((s (cons (list 'x x0) ps))
+                                   (u (eval-num (subst s f))) (v (eval-num (subst s dG))))
+                              (if (not (and (number? u) (number? v) (< (abs (- u v)) (* 0.00000001 (+ 1 (abs u))))))
+                                  (set! ok #f))))
+                          '(0.7 1.9 3.3)))
+              sets)
+    ok))
+
 ; подделка: (id тип G-строка f-строка); f = G′ в записи входного языка
 (define (nf-fake id type gs)
   (let* ((G (math-read gs)) (f (diff 'x G)))
