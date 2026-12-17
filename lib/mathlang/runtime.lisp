@@ -458,6 +458,8 @@
                     (step_log_clear step-log-clear) (record_step record-step)
                     ; шаг 21k.6: алгоритм Риша без каскада и таблица спецфункций неэлементарного остатка
                      (risch_integrate risch-integrate) (risch_special risch-special)
+                     ; RISCH.NE.AUDIT: только Риш, исход формой integrate с условиями (прогон Риша по корпусу стенда)
+                     (risch_only risch-only)
                      ; шаг LA.4: линейная алгебра из mathlang (результат — tensor/пара tensor)
                      (jordan_form math-jordan-form) (jordan_blocks math-jordan-blocks)
                      (mat_exp math-mat-exp) (mat_power math-mat-power) (mat_fn math-mat-fn)

@@ -125,7 +125,7 @@
 | `denest` (шаг A1.5–A1.6) | `sqrt-denest denest-check? alg-simplify alg-equal-expr? radical-roots` — денестинг радикалов глубины 2 (критерий BFHT) с сертификатом, нормальная форма выражений в ℚ(α), точные корни биквадратных уравнений |
 | `integrate` (`integrate/*.lisp`) | `integrate int-check int-rule int-add-strategy int-num int-guard` |
 | `rubi` (`rubi/*.lisp`, пилот RUBI.1) | `rubi-integrate` — правила Rubi как данные (`rubi/rules`, ленивая загрузка); утилиты и движок приватны (`rubi::имя`), в каскад `integrate` не подключён |
-| `risch` (`risch/*.lisp`, шаги 21k) | `risch-integrate risch-nonelementary? risch-special` |
+| `risch` (`risch/*.lisp`, шаги 21k) | `risch-integrate risch-nonelementary? risch-only risch-special` |
 | `summation` (`summation/*.lisp`, шаги 21l) | `sum-symbolic sum-strategies sum-add-strategy sum-guard sum-check sum-check-how sum-unevaluated sum-faulhaber sum-form` (core), `hyper-ratio hyper-termp poly-shift poly-int-roots poly-int-roots-param poly-dispersion hyper-lin hyper-frac-mul hyper-poly-mul` (hyper/gosper), `gosper-degree-bound` (gosper), `abramov-decompose abramov-sum` (abramov), `recurrence-check recurrence-order wz-prove-identity wz-certificate zeilberger zb-par-gosper zb-shift-ratio zb-shift-ratios zb-par-numer` (zeilberger), `rsolve rsolve-first-order rsolve-const-coeffs` (hyper-solve) |
 | `series` | `series series? taylor series->expr series-coeff series-order` и `ser-bad? ser-lg ser-var ser-val ser-cs ser-compute ser-precision-err?` (для `limit`), `ser-with-logx` (для `gruntz`) |
 | `gruntz` (шаг 21j.1) | `gruntz-limitinf gruntz-mrv gruntz-compare gruntz-sign gruntz-leadterm` — пределы exp-log-функций при x → +∞ по Грунцу (MRV) |

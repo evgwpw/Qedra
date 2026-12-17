@@ -744,6 +744,14 @@
   "example": null
  },
  {
+  "name": "risch_only",
+  "signature": "risch_only(f, x)",
+  "template": "risch_only(▢, x)",
+  "summary": "только Риш: ответ, иначе невычисленный интеграл (с условием, если неэлементарность доказана)",
+  "topic": "Интегралы",
+  "example": null
+ },
+ {
   "name": "risch_special",
   "signature": "risch_special(f, x)",
   "template": "risch_special(▢, x)",
