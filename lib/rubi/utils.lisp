@@ -939,8 +939,13 @@
 (define (rubi-inert-alias u)
   (let ((al (try (rubi-rename-trig-heads u *rubi-inert-head-alist*) (lambda (err) #f))))
     (and al (not (equal? al u)) al)))
-; ActivateTrig[u] — IUF.m:6180: шесть инертных имён возвращаются к активным.
-(define (rubi-activate-trig u) (rubi-rename-trig-heads u *rubi-active-head-alist*))
+; ActivateTrig[u] — IUF.m:6180: шесть инертных имён возвращаются к активным. ReplaceAll в системе источника
+; вычисляет результат: Sin[I z] -> I Sinh[z], Sec[I z] -> Sech[z] и т. п. (см. rubi-hyp-from-imag), иначе,
+; например, FunctionOfQ[Tanh[x], ActivateTrig[u], x] видел Sec[I x] вместо Sech[x] (4.7.5 #58: 6.5.7/168).
+(define (rubi-activate-trig u)
+  (let* ((a (rubi-rename-trig-heads u *rubi-active-head-alist*))
+         (h (rubi-hyp-from-imag a)))
+    (if (equal? h a) a (simplify h))))
 ; Есть ли в выражении инертная голова (i-sin…i-csc) — нужно границам активации (проверка ответа, печать).
 (define (rubi-inert-head-present? u)
   (cond ((not (pair? u)) #f)
@@ -2541,7 +2546,10 @@
 ; До RUBI.CH567.1 здесь проверялась только голова верхнего узла: (x*asin(x)) давало True, а asin(a) — False,
 ; хотя в исходнике наоборот; утилита стоит в условиях 71 правила глав 5-7.
 (define (rubi-inverse-function-free-q u x)
-  (cond ((not (pair? u)) #t)
+  (cond ; метки отказа Int в порте — атомы (в источнике это Unintegrable[...,x]/Int[...,x],
+        ; CalculusQ и FreeQ[x] дают False): не считать их свободными от x
+        ((member? u '(unintegrable unknown rubi-no-rule rubi-eval-error)) #f)
+        ((not (pair? u)) #t)
         ((or (rubi-inverse-function-q u) (rubi-calculus-q u)
              (equal? (car u) 'hypergeometric-2f1) (equal? (car u) 'appell-f1))
          (rubi-freeq u x))
@@ -2628,7 +2636,10 @@
                       ; переписываем в sinh/cosh и сокращаем — после TrigExpand кратного угла.
                       (q4 (if (and q (rubi-freeq q x))
                               q
-                              (try (simplify (rubi-hyp-ratio-heads (list '/ ue dv))) (lambda (err) #f)))))
+                              (let* ((e (list '/ ue dv)) (ru (rubi-hyp-ratio-heads e)))
+                                (if (equal? ru e)
+                                    q
+                                    (try (simplify ru) (lambda (err) #f)))))))
                  (if (and q4 (rubi-freeq q4 x)) q4 #f)))))
         (else #f)))
 
@@ -2768,6 +2779,28 @@
   (if (and (pair? u) (equal? (car u) '*))
       (apply append (map rubi-flatten-prod (cdr u)))
       (list u)))
+; Числовые множители произведения система источника перемножает сразу: (-I)·(-I·i-sin) -> -1·i-sin.
+; DeactivateTrigAux строит (-I)·sinh -> (-I)·(-I·i-sin) вложенным произведением; без свёртки
+; FixInertTrigFunction (клауза a_.·i-sin[v_], IUF.m:6449 и др.) связывает a только с внешним -I,
+; и коэффициент -1 теряется (4.3.1.3 #3 → 6.4.2/108,110,117,119). Свёртка — только числа и %i
+; (целые степени %i через simplify), остальные множители не трогаем.
+(define (rubi-inert-fold-num u)
+  (cond ((not (pair? u)) u)
+        ((equal? (car u) 'quote) u)
+        ((equal? (car u) '*)
+         (let loop ((fs (map rubi-inert-fold-num (rubi-flatten-prod u))) (nums '()) (rest '()))
+           (if (null? fs)
+               (let* ((ns (reverse nums))
+                      (cf (if (null? ns) 1 (try (simplify (cons '* ns))
+                                                (lambda (err) (if (null? (cdr ns)) (car ns) (cons '* ns))))))
+                      (rs (reverse rest)))
+                 (cond ((null? rs) cf)
+                       ((equal? cf 1) (if (null? (cdr rs)) (car rs) (cons '* rs)))
+                       (else (cons '* (cons cf rs)))))
+               (cond ((number? (car fs)) (loop (cdr fs) (cons (car fs) nums) rest))
+                     ((equal? (car fs) '%i) (loop (cdr fs) (cons '%i nums) rest))
+                     (else (loop (cdr fs) nums (cons (car fs) rest)))))))
+        (else (cons (car u) (map rubi-inert-fold-num (cdr u))))))
 (define (rubi-imag-arg u)
   (cond ((equal? u '%i) 1)
         ((and (pair? u) (equal? (car u) '+))
@@ -2843,7 +2876,10 @@
                  ((equal? h 'cot) (cot u))
                  ((equal? h 'sec) (sec u))
                  (else (csc u)))))
-    (if (and (pair? r) (equal? (car r) h)) (simplify (rubi-hyp-from-imag r)) r)))
+    (if (and (pair? r) (equal? (car r) h))
+        (let ((r2 (rubi-hyp-from-imag r)))
+          (if (equal? r2 r) r (simplify r2)))
+        r)))
 (define (rubi-eval-sin u) (rubi-eval-trig-auto 'sin u))
 (define (rubi-eval-cos u) (rubi-eval-trig-auto 'cos u))
 (define (rubi-eval-tan u) (rubi-eval-trig-auto 'tan u))
@@ -3964,7 +4000,8 @@
         (simplify (cons '+ (map (lambda (t) (rubi-normalize-trig-reduce t x)) (cdr v))))
         (rubi-normalize-trig-reduce v x))))
 
-; ExpandTrig[u,x] (IUF.m:3362) = ActivateTrig[ExpandIntegrand[u,x]] (ActivateTrig в порте — тождество)
+; ExpandTrig[u,x] (IUF.m:3362) = ActivateTrig[ExpandIntegrand[u,x]].
+; ActivateTrig здесь не вызывается: с ним 4.1.10/323 уходит в предел перебора (REPORT-INERT-HEADS-12).
 (define (rubi-expand-trig-1 u x)
   (try (rubi-expand-integrand u x) (lambda (err) u)))
 
@@ -5061,6 +5098,48 @@
     (and (pair? dfs)
          (let* ((den (car dfs)) (p (rubi-ei-xsqrt-den x (cadr den))))
            (cons (rubi-other-factor fs den) p)))))
+; ExpandBinomial[a,b,m,n,u,x] — IUF.m:3860-3873: u^m/(a+b*u^n) по корням с сокращением
+; показателей на GCD[m,n]; 1/(r +- s*u^g), а не по n корням исходной степени.
+(define (rubi-ei-expand-binomial a b m n u x)
+  (let* ((g (rubi-gcd m n))
+         (ng (/ n g))
+         (pos (and (odd? ng) (rubi-posq (simplify (list '/ a b)))))
+         (val (if pos
+                  (simplify (list '/ a b))
+                  (simplify (list '/ (list '* -1 a) b))))
+         (q (rubi-rt val ng))
+         (r (if (number? q) (numer q) q))
+         (s (if (number? q) (denom q) 1))
+         (ug (if (equal? g 1) u (list '^ u g))))
+    (if (equal? ng 2)
+        (simplify (list '- (list '/ s (list '* 2 b (list '+ r (list '* s ug))))
+                        (list '/ s (list '* 2 b (list '- r (list '* s ug))))))
+        (let* ((cop (equal? (rubi-gcd (+ m g) n) 1))
+               (ratio (simplify (if pos
+                                    (list '/ (list '* -1 r) s)
+                                    (list '/ r s))))
+               (rp (list '^ ratio (/ m g)))
+               (terms
+                (let loop ((k 1) (acc '()))
+                  (if (> k ng)
+                      (reverse acc)
+                      (let* ((sign (list '^ -1 (if cop
+                                                  (/ (* -2 k m) n)
+                                                  (/ (* 2 k (+ m g)) n))))
+                             (sg (list '^ -1 (/ (* 2 k g) n)))
+                             (den (if pos
+                                      (if cop
+                                          (list '+ r (list '* sg s ug))
+                                          (list '+ (list '* sg r) (list '* s ug)))
+                                      (if cop
+                                          (list '- r (list '* sg s ug))
+                                          (list '- (list '* sg r) (list '* s ug)))))
+                             (term (simplify
+                                    (list '/ (list '* r rp sign)
+                                          (list '* a n den)))))
+                        (loop (+ k 1) (cons term acc)))))))
+          (simplify (cons '+ terms))))))
+
 ; CONVEYOR.4.1.2.2: IUF.m:3757-3759 ExpandIntegrand[u_.*v_^p_,x] := ExpandIntegrand[NormalizeIntegrand[v^p,x],u,x] /;
 ; Not[IntegerQ[p]] — множитель с нецелым показателем выносится, раскладывается остальное (DistributeOverTerms, IUF.m:3384).
 ; Так ExpandTrig правила 4.1.2.2.m:97 раскладывает (g cos)^p/((a+b sin)(c+d sin)) на два слагаемых (4.1.2.2/1531).
@@ -5161,8 +5240,10 @@
                 (a (car abn)) (b (cadr abn)) (n (caddr abn))
                 (num (rubi-other-factor fs den))
                 (cdm (rubi-ei-monomial-num num x))
-                (cc (car cdm)) (dd (cadr cdm)) (m (caddr cdm))
-                (q (rubi-rt (list '/ (list '* -1 a) b) n))
+                (cc (car cdm)) (dd (cadr cdm)) (m (caddr cdm)))
+           (if (and (equal? cc 0) (equal? dd 1))
+               (rubi-ei-expand-binomial a b m n x x)
+               (let* ((q (rubi-rt (list '/ (list '* -1 a) b) n))
                 (r (if (number? q) (numer q) q))
                 (s (if (number? q) (denom q) 1))
                 (rs (simplify (list '/ r s)))
@@ -5179,7 +5260,8 @@
                                                       (list '- r
                                                             (list '* (list '^ -1 (/ (* 2 k) n)) s 'x)))))
                                          acc))))))
-           (simplify (cons '+ terms))))
+           (simplify (cons '+ terms))))))
+
 
         ; IUF.m:3704-3707: 1/(a+b*x+c*x^2) по корням трёхчлена:
         ;   (b-q+2*c*x)*(b+q+2*c*x)/(4*c), q=Sqrt[b^2-4*a*c],
