@@ -373,13 +373,16 @@
          (ps (tg-param-list prep)))
     (if (null? ps)
         (list (list '* coef (list '^ (expand P) (/ 1 q))) (expand P))
-        (let ((pairs (tg-subst-pairs ps off)))
-          (if (not (tg-spec-structure-valid? prep pairs))
-              #f
-              (let ((coef2 (try (subst pairs coef) (lambda (e) #f)))
-                    (P2 (try (expand (subst pairs P)) (lambda (e) #f))))
-                (and coef2 P2
-                     (list (list '* coef2 (list '^ P2 (/ 1 q))) P2))))))))
+        (let ((q3 (and (= q 3) (tg-q3-specialize prep off))))
+          (if q3
+              q3
+              (let ((pairs (tg-subst-pairs ps off)))
+                (if (not (tg-spec-structure-valid? prep pairs))
+                    #f
+                    (let ((coef2 (try (subst pairs coef) (lambda (e) #f)))
+                          (P2 (try (expand (subst pairs P)) (lambda (e) #f))))
+                      (and coef2 P2
+                           (list (list '* coef2 (list '^ P2 (/ 1 q))) P2))))))))))
 
 ; ---------- точность остатка: H = dG, G регулярна в конечных точках ----------
 
@@ -512,21 +515,28 @@
                                  (try (simplify (list '+ G0 ex)) (lambda (e) (list '+ G0 ex)))
                                  P n)))))
                  (else
-                  ; конечные полюсы: логарифмическая часть Трагера (для n=3 — hypn3, для n=2 — gv)
-                  (let ((lg (cond ((= n 3)
-                                   (try (hypn3-log-part H P tg-v) (lambda (e) 'unknown)))
-                                  ((= n 2)
-                                   (try (gv-log-part H (expand (list '- (list '^ tg-y 2) P)) tg-v tg-y)
-                                        (lambda (e) 'unknown)))
-                                  (else 'unknown))))
-                    (cond ((equal? lg 'nonelementary) 'tg-none)
-                          ((and (list? lg) (equal? (car lg) 'logs))
-                           (list 'answer
-                                 (simplify (list '+ G0 (if (= n 3)
-                                                           (hypn3-logs->expr 0 lg)
-                                                           (gv-logs->expr 0 lg))))
-                                 P n))
-                          (else 'tg-unknown)))))))))))
+                  ; конечные полюсы: q=3 — свой путь (гиперэллиптическая модель, Кантор над K),
+                  ; затем прежняя логарифмическая часть Трагера (hypn3 для n=3, gv для n=2)
+                  (let ((q3 (if (= n 3)
+                                (try (tg-q3-eval H P) (lambda (e) 'unknown))
+                                'unknown)))
+                    (cond
+                      ((equal? q3 'tg-none) 'tg-none)
+                      (else
+                       (let ((lg (cond ((= n 3)
+                                        (try (hypn3-log-part H P tg-v) (lambda (e) 'unknown)))
+                                       ((= n 2)
+                                        (try (gv-log-part H (expand (list '- (list '^ tg-y 2) P)) tg-v tg-y)
+                                             (lambda (e) 'unknown)))
+                                       (else 'unknown))))
+                         (cond ((equal? lg 'nonelementary) 'tg-none)
+                               ((and (list? lg) (equal? (car lg) 'logs))
+                                (list 'answer
+                                      (simplify (list '+ G0 (if (= n 3)
+                                                                (hypn3-logs->expr 0 lg)
+                                                                (gv-logs->expr 0 lg))))
+                                      P n))
+                               (else 'tg-unknown))))))))))))))
 
 (define (tg-finish prep w x f)
   (let* ((q (nth prep 4))
