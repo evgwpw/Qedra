@@ -493,15 +493,48 @@
 (define (int-guard-raw thunk)
   (if int-catch? (try (thunk) (lambda (err) #f)) (thunk)))
 
-; Бюджет времени на верхний вызов (call-with-time-limit): исчерпан — #f и условие (timeout ...); ответ не подменяется.
-; int-time-limit — секунды или #f (без ограничения); тест подменяет через set! и восстанавливает в finally.
+; STEPS.LIMIT.3: бюджеты каскада — в работе (builtin work-count: шаги интерпретатора + алгебра F#), а не по часам: исход
+; не зависит от сборки (Debug/Release) и загрузки машины. Бюджет записан в секундах Release («номинальные секунды»), в работу
+; переводится int-work-per-second (замер research/integration-suites/steps-limit-3.md); часы — только потолок от зависаний
+; (int-clock-ceiling-factor × бюджет). Общий бюджет задачи (int-task-budget в api.lisp, int-time-limit) ограничивает и каждую
+; ступень: ступень получает меньшее из своего бюджета и остатка задачи; остаток исчерпан — ступень не запускается.
+(define int-work-per-second 25000000)   ; медиана работы на секунду cpu, Release: 25,6 млн (290 задач ≥ 200 мс; p10 14, p90 52)
+(define int-clock-ceiling-factor 5)
+(define int-task-work-end #f)   ; граница work-count общего бюджета задачи (#f — бюджета задачи нет)
+(define (int-task-left-seconds)
+  (and int-task-work-end (/ (- int-task-work-end (work-count)) int-work-per-second)))
+(define (int-budget-seconds secs)
+  (let ((left (int-task-left-seconds)))
+    (cond ((not left) secs)
+          ((not secs) (max 0 left))
+          (else (max 0 (min secs left))))))
+; (int-call-with-budget секунды thunk) → (ok v) | (timeout), как call-with-time-limit; секунды — номинальные (Release)
+; Вложенный бюджет, который не кончится раньше объемлющего (int-budget-end), своей границы не ставит: срабатывает внешний,
+; как прежде с часами (внутренние 2,5 с предпроверки внутри 1 с integrate — сдаётся integrate, а не предпроверка).
+(define int-budget-end #f)   ; граница work-count ближайшего объемлющего int-call-with-budget
+(define (int-call-with-budget secs thunk)
+  (let ((s (int-budget-seconds secs)))
+    (cond ((not s) (list 'ok (thunk)))
+          ((<= s 0) (list 'timeout))
+          (else
+           (let ((end (+ (work-count) (* s int-work-per-second))) (old int-budget-end))
+             (if (and old (>= end old))
+                 (list 'ok (thunk))
+                 (begin
+                   (set! int-budget-end end)
+                   (unwind-protect
+                     (call-with-work-limit (* int-clock-ceiling-factor (max s 1)) (* s int-work-per-second) thunk)
+                     (set! int-budget-end old)))))))))
+
+; Бюджет на верхний вызов (int-call-with-budget): исчерпан — #f и условие (timeout ...); ответ не подменяется.
+; int-time-limit — номинальные секунды или #f (без ограничения); тест подменяет через set! и восстанавливает в finally.
 (define int-time-limit 20)
 (define int-in-budget #f)
 (define int-phase #f)   ; (форма x) на время предпроверки Риша, иначе #f (журнал попыток при исчерпании бюджета)
 (define (int-budgeted thunk)
   (set! int-in-budget #t)
   (let ((r (unwind-protect
-             (call-with-time-limit int-time-limit (lambda () (int-guard-raw thunk)))
+             (int-call-with-budget int-time-limit (lambda () (int-guard-raw thunk)))
              (set! int-in-budget #f))))
     (if (equal? (car r) 'ok)
         (cadr r)
@@ -542,7 +575,7 @@
 (define (int-strategy f e x d)
   (if (and int-in-budget (= d 0))
       (let ((r (unwind-protect
-                 (call-with-time-limit int-strategy-limit
+                 (int-call-with-budget int-strategy-limit
                                        (lambda () (int-guard (lambda () (f e x d)))))
                  #f)))
         (if (and (pair? r) (equal? (car r) 'ok))
@@ -558,7 +591,7 @@
 (define int-combinatorial-limit 3)
 (define (int-with-combinatorial-limit d thunk)
   (if (and int-in-budget (= d 0))
-      (let ((r (unwind-protect (call-with-time-limit int-combinatorial-limit thunk) #f)))
+      (let ((r (unwind-protect (int-call-with-budget int-combinatorial-limit thunk) #f)))
         (if (and (pair? r) (equal? (car r) 'ok))
             (cadr r)
             (begin (attempt-fail (string-append "переборный приём не уложился в "

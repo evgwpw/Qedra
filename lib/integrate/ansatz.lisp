@@ -628,7 +628,9 @@
                   (map (lambda (i) (+ i (car (car ranges)))) (range (+ 1 (- (cdr (car ranges)) (car (car ranges)))))))))
 
 ; ---------- главный перебор ----------
-(define (an-out-of-time?) (> (clock-us) an-deadline))
+; STEPS.LIMIT.3: бюджет анзаца — работа (work-count), часы — потолок от зависаний (int-clock-ceiling-factor × бюджет)
+(define an-clock-deadline 0)
+(define (an-out-of-time?) (or (> (work-count) an-deadline) (> (clock-us) an-clock-deadline)))
 
 ; профиль по этапам (мс): ((ключ . мс) …); печатается в (int-ansatz-stats) как (prof …)
 (define an-prof '())
@@ -1022,7 +1024,9 @@
   (set! an-prof '())
   (an-reset!)
   (set! an-x x) (set! an-wcons '()) (set! an-wfail #f)
-  (set! an-deadline (+ (clock-us) (* tlim 1000000)))
+  (let ((s (or (int-budget-seconds tlim) 0)))
+    (set! an-deadline (+ (work-count) (* s int-work-per-second)))
+    (set! an-clock-deadline (+ (clock-us) (* int-clock-ceiling-factor (max s 1) 1000000))))
   (let ((f (simplify (an-fix (int-hyp f0)))))
     (cond ((not (an-has-x? f)) #f)
           ((contains-sym? f '%i) #f)

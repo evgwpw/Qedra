@@ -79,6 +79,42 @@ let ownStepsExpired (_prev: int64, _prevReason: string, own: int64) : bool = ste
 let rebaseStepLimit (removed: int64) : unit =
     if stepLimit <> System.Int64.MaxValue then stepLimit <- stepLimit - removed
 
+// Бюджет работы (STEPS.LIMIT.3): шаги + работа алгебры F# (algWork — число умножений коэффициентов в MPoly, × algWeight).
+// Шаговый бюджет Rubi (stepLimit) алгебру не считает (шаг CHECKWORK), бюджеты каскада integrate — считают: иначе долгий
+// together/НОД внутри ступени не расходует её бюджет и держит часы (research/integration-suites/steps-limit-3.md).
+// workLimit = Int64.MaxValue — бюджета нет. Вложенный бюджет не продлевает внешний.
+let mutable algWork : int64 = 0L
+let mutable workLimit : int64 = System.Int64.MaxValue
+let mutable workLimitReason : string = ""
+
+// Вес одного умножения коэффициентов в шагах: ≈ 4 мкс на умножение (together 8, НОД 2,2, rat-integrate-log 4,0) / ≈ 0,09 мкс
+// на шаг типичной задачи каскада (steps-limit-3.md)
+let algWeight : int64 = 45L
+
+let workNow () : int64 = stepsNow () + algWork * algWeight
+
+// Учёт умножения коэффициентов (горячий путь MPoly.mul: одно сложение)
+let inline chargeAlg () : unit = algWork <- algWork + 1L
+let chargeAlgN (n: int64) : unit = algWork <- algWork + n
+
+let pushWorkLimit (n: int64) : int64 * string * int64 =
+    let prev = workLimit
+    let prevReason = workLimitReason
+    let own = workNow () + max 0L n
+    if own < prev then
+        workLimit <- own
+        workLimitReason <- sprintf "бюджет работы %d" n
+    (prev, prevReason, own)
+
+let popWorkLimit (prev: int64, prevReason: string, _own: int64) : unit =
+    workLimit <- prev
+    workLimitReason <- (if prev = System.Int64.MaxValue then "" else prevReason)
+
+let ownWorkExpired (_prev: int64, _prevReason: string, own: int64) : bool = workNow () >= own
+
+let rebaseWorkLimit (removed: int64) : unit =
+    if workLimit <> System.Int64.MaxValue then workLimit <- workLimit - removed
+
 let popDeadline (prev: int64, prevReason: string, _own: int64) : unit =
     deadlineTicks <- prev
     deadlineReason <- (if prev = 0L then "" else prevReason)
@@ -113,12 +149,15 @@ let checkDeadline () : unit =
         if stepLimit <> System.Int64.MaxValue && stepsNow () >= stepLimit then
             request stepLimitReason
             throwCancelled ()
+        if workLimit <> System.Int64.MaxValue && workNow () >= workLimit then
+            request workLimitReason
+            throwCancelled ()
 
 // Проверка: флаг поднят или истёк бюджет — CancelledException. Дедлайн смотрим не на каждом вызове
 // (Stopwatch.GetTimestamp ≈ 20 нс), а раз в 64 проверки — задержка реакции остаётся микроскопической.
 let inline check () : unit =
     if requested then throwCancelled ()
-    elif deadlineTicks <> 0L || stepLimit <> System.Int64.MaxValue then checkDeadline ()
+    elif deadlineTicks <> 0L || stepLimit <> System.Int64.MaxValue || workLimit <> System.Int64.MaxValue then checkDeadline ()
 
 // Проверка из F#-алгебры: то же + вес работы в счёт бюджета шагов (учитывается только при активном бюджете шагов)
 let inline checkWork () : unit =
@@ -133,10 +172,13 @@ let suspended (f: unit -> 'a) : 'a =
     let wasDeadline = deadlineTicks
     if was then requested <- false
     let wasSteps = stepLimit
+    let wasWork = workLimit
     deadlineTicks <- 0L
     stepLimit <- System.Int64.MaxValue
+    workLimit <- System.Int64.MaxValue
     try f ()
     finally
         deadlineTicks <- wasDeadline
         stepLimit <- wasSteps
+        workLimit <- wasWork
         if was then requested <- true

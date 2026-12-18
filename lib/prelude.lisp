@@ -488,6 +488,8 @@
 (load (string-append lib-dir "sos.lisp"))
 ; Шаг DI.1: несобственные определённые интегралы (definite-integral, definite-check, definite-convergence)
 (load (string-append lib-dir "definite.lisp"))
+; Шаг DEF.PARAM: дифференцирование по параметру под знаком интеграла (последняя ступень integrate с пределами)
+(load (string-append lib-dir "definite-param.lisp"))
 ; Шаг CV: вариационное исчисление (euler-lagrange, var-first-integrals, variational-solve, …)
 (load (string-append lib-dir "variational.lisp"))
 ; Шаг SFn.1: Γ, B, ψ, гипергеометрические ₚFq, hyperexpand, сертификаты (specfun-simplify, hyperexpand, specfun-check)

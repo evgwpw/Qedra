@@ -733,7 +733,9 @@
                  (rest (filter (lambda (u) (not (di-free? u x))) fs))
                  (v (and (pair? rest) (di-table-term rest x rng a b))))
             (cond ((not v) #f)
-                  ((di-head? v 'divergent) v)
+                  ; DEF.PARAM: расходимость одного слагаемого суммы не доказывает расходимость суммы
+                  ; (Фруллани (e^{−ax} − e^{−bx})/x: особенности в нуле сокращаются) — тогда маршрут молчит
+                  ((di-head? v 'divergent) (if (null? (cdr (di-terms f))) v #f))
                   (else (loop (cdr l) (+ acc (* (di-prod cs) v))))))))))
 
 ; ---------- ∫₀^{2π} R(cos θ, sin θ) dθ ----------

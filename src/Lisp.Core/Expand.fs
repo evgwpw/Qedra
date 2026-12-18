@@ -56,6 +56,9 @@ let expand (expr: LispValue) : LispValue =
                         match d with
                         | LispList (LispSym "+" :: items) -> items
                         | other -> [other])
+                    // STEPS.LIMIT.3: раскрытие — работа алгебры (≈ 16 мкс на слагаемое со сбором подобных — 4 единицы по ≈ 4 мкс)
+                    Cancel.chargeAlgN (4L * int64 allTerms.Length)
+                    Cancel.check ()
                     LispList (LispSym "+" :: allTerms) |> simplify
                 | _ -> LispList (LispSym "*" :: args)
     expandOnce (simplify expr) |> simplify

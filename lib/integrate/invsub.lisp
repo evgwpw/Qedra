@@ -284,6 +284,6 @@
                   (let* ((rem (int-task-remaining))
                          (lim (if rem (min int-invsub-time-limit (- rem int-invsub-reserve)) int-invsub-time-limit))
                          (rr (and (>= lim 1/2)
-                                  (call-with-time-limit lim (lambda () (int-guard-raw (lambda () (int-invsub f x))))))))
+                                  (int-call-with-budget lim (lambda () (int-guard-raw (lambda () (int-invsub f x))))))))
                     (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
          (and r (not (equal? r 'unknown)) r))))

@@ -675,7 +675,7 @@
   (set! bk-why #f) (set! bk-info '()) (set! bk-t0 (clock-us))
   (if (> bk-depth 0)
       (bk-fail! 'nested)
-      (let ((r (call-with-time-limit int-blake-time-limit
+      (let ((r (int-call-with-budget int-blake-time-limit
                                      (lambda () (try (bk-run f x) (lambda (e) (bk-fail! 'error) #f))))))
         (cond ((and (pair? r) (equal? (car r) 'ok))
                (if (cadr r) (begin (set! bk-why #f) (cadr r)) #f))

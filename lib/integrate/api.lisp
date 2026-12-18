@@ -167,7 +167,7 @@
 (define int-precheck-limit 2.5)
 (define (int-precheck n x)
   (let ((r (unwind-protect
-             (call-with-time-limit int-precheck-limit
+             (int-call-with-budget int-precheck-limit
                                    (lambda () (int-guard-raw (lambda () (risch::rs-precheck-ne n x)))))
              #f)))
     (if (and (pair? r) (equal? (car r) 'ok))
@@ -707,6 +707,23 @@
        (let ((v (int-guard (lambda () (definite-by-residues e x a b)))))
          (and v (not (equal? v 'unknown)) v))))
 
+; DEF.PARAM: последняя ступень определённого интеграла — дифференцирование по параметру (lib/definite-param.lisp;
+; ответ только после сверки с квадратурой). Зовётся из int-definite-nofloor после int-dimensional-step, лишь когда весь прежний путь оставил
+; невычисленную форму (в т. ч. после отказа от значения с 0^(−k)) и расходимость не доказана; вложенные integrate
+; внутри ступени её не повторяют.
+(define (int-definite-param-stage e x a b r)
+  (if (and (int-unevaluated? r)
+           (not (let ((cv (int-guard (lambda () (definite-convergence e x a b))))) (and (pair? cv) (equal? (car cv) 'divergent)))))
+      (let ((v (int-guard (lambda () (definite-param e x a b)))))
+        (if v
+            (begin
+              (if (step-log-enabled?)
+                  (record-step 'di-method "Выбор метода" "приём Фейнмана (дифференцирование по параметру)"
+                               (list 'integral e x a b) v 'main))
+              v)
+            r))
+      r))
+
 (define (int-definite-raw e x a b)
   (let ((r (int-definite-raw1 e x a b)))
     (if (and (not (int-inf? a)) (not (int-inf? b)) (int-unevaluated? r))
@@ -756,8 +773,10 @@
   (let ((old int-no-refusal-steps))
     (set! int-no-refusal-steps #t)
     ; значение с делением на нуль (0^(−k), например atan(a/0) из подстановки) — не ответ: невычисленная форма
-    (unwind-protect (int-dimensional-step e x a b (let ((r (int-definite-raw e x a b)))
-                                                     (if (int-zero-div? r) (list 'integrate e x a b) r)))
+    (unwind-protect (int-definite-param-stage
+                     e x a b
+                     (int-dimensional-step e x a b (let ((r (int-definite-raw e x a b)))
+                                                     (if (int-zero-div? r) (list 'integrate e x a b) r))))
                     (set! int-no-refusal-steps old))))
 
 (define (int-parse-args e more)
@@ -971,26 +990,27 @@
 ; capture-conditions и переносятся только при приёмке ответа; глобальные признаки верхней формы
 ; восстанавливаются. Ответ с оставшимся integrate не принимается.
 (define int-resid-full-on #f)
-; SF.1: общий бюджет задачи. Верхний integrate ставит срок; остаток тратит из него же,
+; SF.1: общий бюджет задачи. Верхний integrate ставит границу; остаток тратит из него же,
 ; а не получает новый 20-секундный лимит (int-ansatz-complete идёт уже вне int-budgeted).
-(define int-task-deadline #f)
-
+; STEPS.LIMIT.3: граница — в работе (int-task-work-end, core.lisp), не по часам; каждая ступень каскада (int-in-task)
+; получает не больше остатка задачи — сумма ступеней больше не превышает int-time-limit (r235: 499 TIMEOUT — сумма ступеней > 20 с).
 (define (int-task-budget thunk)
-  (if int-task-deadline
+  (if int-task-work-end
       (thunk)
-      (let ((old int-task-deadline))
-        (set! int-task-deadline (and int-time-limit (+ (clock-us) (* int-time-limit 1000000))))
-        (unwind-protect (thunk) (set! int-task-deadline old)))))
+      (let ((old int-task-work-end))
+        (set! int-task-work-end (and int-time-limit (+ (work-count) (* int-time-limit int-work-per-second))))
+        (unwind-protect (thunk) (set! int-task-work-end old)))))
 
-(define (int-task-remaining)
-  (and int-task-deadline (/ (- int-task-deadline (clock-us)) 1000000.0)))
+; остаток бюджета задачи в номинальных секундах (#f — бюджета задачи нет)
+(define (int-task-remaining) (int-task-left-seconds))
 
-(define (int-resid-budget thunk)
-  (let ((rem (int-task-remaining)))
-    (cond ((and rem (<= rem 0)) #f)
-          ((not rem) (thunk))
-          (else (let ((r (call-with-time-limit rem thunk)))
-                  (and (pair? r) (equal? (car r) 'ok) (cadr r)))))))
+; thunk — ступень каскада в остатке бюджета задачи: исчерпан — default (ответ, полученный раньше, не теряется)
+(define (int-in-task-or thunk default)
+  (let ((r (int-call-with-budget #f thunk)))
+    (if (and (pair? r) (equal? (car r) 'ok)) (cadr r) default)))
+(define (int-in-task thunk) (int-in-task-or thunk #f))
+
+(define (int-resid-budget thunk) (int-in-task thunk))
 
 (define (int-resid-conditions cs)
   (for-each (lambda (c) (record-condition (car c) (cadr c))) cs)
@@ -1313,27 +1333,34 @@
           ((null? lims) (int-task-budget
                          (lambda ()
                           (int-sf-real-final
-                         (or (let ((P (int-param-integrate f x))) (and P (int-refine-by-rubi P f x)))
+                         ; STEPS.LIMIT.3: каждая ступень — в остатке бюджета задачи (int-in-task); уточняющие ступени
+                         ; (refine/complete) при исчерпании возвращают прежний ответ
+                         (or (let ((P (int-in-task (lambda () (int-param-integrate f x)))))
+                               (and P (int-in-task-or (lambda () (int-refine-by-rubi P f x)) P)))
                              (let* ((F (int-antiderivative f x))
-                                    (G (and F (int-resid-complete
-                                               (int-rubi-complete (int-ansatz-complete-cheap (int-refine-by-rubi F f x) f x) f x)
-                                               f x))))
+                                    (F1 (and F (int-in-task-or (lambda () (int-refine-by-rubi F f x)) F)))
+                                    (F2 (and F1 (int-in-task-or (lambda () (int-ansatz-complete-cheap F1 f x)) F1)))
+                                    (F3 (and F2 (int-in-task-or (lambda () (int-rubi-complete F2 f x)) F2)))
+                                    (G (and F3 (int-in-task-or (lambda () (int-resid-complete F3 f x)) F3))))
                                (or (and G (not (int-partial-open? G)) G)
                                    ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
                                    ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,
                                    ; а частичный ответ возвращается, только если и они отказали
-                                   (and G (or (int-blake-fallback f x) (int-subst-fallback f x) (int-nested-fallback f x) (int-heur-fallback f x) G))
-                                   (int-rubi-fallback (int-pre-trig f) x)
-                                   (int-hz-fallback f x)
-                                   (int-pg-fallback f x)
-                                   (int-blake-fallback f x)
-                                   (int-subst-fallback f x)
-                                   (int-nested-fallback f x)
-                                   (int-heur-fallback f x)
-                                   (int-invsub-fallback f x)
-                                   (int-trigalg-fallback f x)
-                                   (int-ansatz-fallback f x)
-                                   (int-partial-fallback f x)
+                                   (and G (or (int-in-task (lambda () (int-blake-fallback f x)))
+                                              (int-in-task (lambda () (int-subst-fallback f x)))
+                                              (int-in-task (lambda () (int-nested-fallback f x)))
+                                              (int-in-task (lambda () (int-heur-fallback f x))) G))
+                                   (int-in-task (lambda () (int-rubi-fallback (int-pre-trig f) x)))
+                                   (int-in-task (lambda () (int-hz-fallback f x)))
+                                   (int-in-task (lambda () (int-pg-fallback f x)))
+                                   (int-in-task (lambda () (int-blake-fallback f x)))
+                                   (int-in-task (lambda () (int-subst-fallback f x)))
+                                   (int-in-task (lambda () (int-nested-fallback f x)))
+                                   (int-in-task (lambda () (int-heur-fallback f x)))
+                                   (int-in-task (lambda () (int-invsub-fallback f x)))
+                                   (int-in-task (lambda () (int-trigalg-fallback f x)))
+                                   (int-in-task (lambda () (int-ansatz-fallback f x)))
+                                   (int-in-task (lambda () (int-partial-fallback f x)))
                                    (begin (int-note-refusal-steps f x)
                                           (int-unevaluated-final f x)))))
                          f x))))

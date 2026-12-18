@@ -82,7 +82,9 @@ let rec mulConst (q: Q) (p: MPoly) : MPoly =
 
 let rec mul (a: MPoly) (b: MPoly) : MPoly =
     match a, b with
-    | Const x, Const y -> Const (ratMul x y)
+    | Const x, Const y ->
+        Cancel.chargeAlg ()                   // STEPS.LIMIT.3: работа алгебры — в бюджет работы каскада (не в шаги Rubi)
+        Const (ratMul x y)
     | Poly (v, ca), Poly (w, cb) when v = w ->
         let res = Array.create (ca.Length + cb.Length - 1) zero
         for i in 0 .. ca.Length - 1 do
@@ -220,6 +222,7 @@ let rec divExact (a: MPoly) (b: MPoly) : MPoly option =
                     let mutable ok = true
                     let mutable k = da - db
                     while ok && k >= 0 do
+                        Cancel.check ()       // STEPS.LIMIT.3: деление с константными коэффициентами не проходит через проверку в mul
                         match divExact r.[k + db] lcb with
                         | None -> ok <- false
                         | Some c ->
@@ -256,6 +259,7 @@ let private pdivCore (a: MPoly) (b: MPoly) : MPoly * MPoly * int =
         for k in da - db .. -1 .. 0 do
             let top = k + db
             let c = r.[top]
+            Cancel.check ()                   // STEPS.LIMIT.3: см. divExact
             if isZero c then skipped <- skipped + 1
             else
                 for j in 0 .. top - 1 do

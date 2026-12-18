@@ -138,7 +138,7 @@
 ; (int-nested-subst f x) → F (F′ = f, int-check + численная проверка F) или #f; причина — (int-nested-stats)
 (define (int-nested-subst f x)
   (set! nb-why 'form)
-  (let ((r (call-with-time-limit int-nested-time-limit
+  (let ((r (int-call-with-budget int-nested-time-limit
                                  (lambda () (try (nb-run f x) (lambda (e) (set! nb-why 'error) #f))))))
     (cond ((and (pair? r) (equal? (car r) 'ok)) (cadr r))
           (else (set! nb-why 'timeout) #f))))

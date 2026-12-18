@@ -60,3 +60,18 @@ let ``STEPS.LIMIT.2: долгая алгебра F# (перебор подмно
     Assert.Equal(System.Int64.MaxValue, Cancel.stepLimit)
     // после снятия бюджета — снова обычный результат
     Assert.Equal(1, (UniFactor.factorSquarefree f).Length)
+
+[<Fact>]
+let ``STEPS.LIMIT.3: долгая алгебра F# (умножение многочленов) прерывается бюджетом работы, шаговый бюджет её не считает`` () =
+    let s = McpHost.Server()
+    // (1+x+…+x^299)^2 — одно обращение к expand: ≈ 90 тыс. умножений коэффициентов, шагов Lisp почти нет
+    evalIn s "(define big (cons '+ (map (lambda (k) (list '^ 'x k)) (range 300))))" |> ignore
+    // шаговый бюджет (как у Rubi) алгебру не считает — 300 тыс. шагов хватает
+    Assert.StartsWith("(ok", evalIn s "(call-with-step-limit 300000 (lambda () (expand (list '* big big)) 1))")
+    // бюджет работы — считает: 100 тыс. работы мало (≈ 90 тыс. умножений × вес)
+    Assert.Equal("(timeout)", evalIn s "(call-with-work-limit #f 100000 (lambda () (expand (list '* big big)) 1))")
+    Assert.Equal("(ok 1)", evalIn s "(call-with-work-limit #f 100000000 (lambda () (expand (list '* big big)) 1))")
+    // work-count растёт на алгебре
+    Assert.Equal("#t", evalIn s "(let ((w0 (work-count))) (expand (list '* big big)) (> (- (work-count) w0) 300000))")
+    Assert.Equal(System.Int64.MaxValue, Cancel.workLimit)
+    Assert.False(Cancel.requested)

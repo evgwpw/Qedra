@@ -96,7 +96,7 @@
   (let ((cc (unwind-protect
               (capture-conditions
                (lambda ()
-                 (let ((rr (call-with-time-limit 3 (lambda () (int-guard-raw (lambda () (integrate f2 x)))))))
+                 (let ((rr (int-call-with-budget 3 (lambda () (int-guard-raw (lambda () (integrate f2 x)))))))
                    (and (pair? rr) (equal? (car rr) 'ok) (cadr rr)))))
               (set! ip-depth (- ip-depth 1)))))
     cc))
@@ -106,7 +106,7 @@
   (let ((sp (ip-split f x)))
     (and sp
          (let* ((node (car sp)) (H (cadr sp)) (p (caddr sp)) (R (nth sp 3))
-                (vc (capture-conditions (lambda () (call-with-time-limit 3 (lambda () (int-guard-raw (lambda () (integrate R x))))))))
+                (vc (capture-conditions (lambda () (int-call-with-budget 3 (lambda () (int-guard-raw (lambda () (integrate R x))))))))
                 (vr (car vc)) (v (and (pair? vr) (equal? (car vr) 'ok) (cadr vr))))
            (and (ip-algebraic-closed? v x)
                 (let* ((dH (int-diff x H))
@@ -164,7 +164,7 @@
          (consts (filter (lambda (t) (x-free? t x)) terms)))
     (and (<= (length terms) 8) (pair? free) (pair? rest)
          (let* ((G (simplify (cons '+ free)))
-                (cc (capture-conditions (lambda () (call-with-time-limit 4 (lambda () (int-guard-raw (lambda () (integrate G x))))))))
+                (cc (capture-conditions (lambda () (int-call-with-budget 4 (lambda () (int-guard-raw (lambda () (integrate G x))))))))
                 (rr (car cc)) (r (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))
            (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
                 (let* ((Hs (simplify (cons '+ (append rest consts))))
@@ -179,9 +179,7 @@
        (let ((r (with-step ('int-by-parts "Частичный ответ по частям" (int-form f x)
                             :comment "по частям: dv = R dx берётся алгебраически, остаток строго проще по мере (показатель головы, затем степень знаменателя); либо отделяется берущаяся часть суммы"
                             :after (lambda (v) (if v (int-p v) "")))
-                  (let ((rr (call-with-time-limit
-                             (let ((rem (int-task-remaining)))
-                               (if (and rem (< rem int-partial-time-limit)) (max rem 1) int-partial-time-limit))
+                  (let ((rr (int-call-with-budget int-partial-time-limit
                              (lambda () (int-guard-raw (lambda () (or (ip-parts f x) (ip-split-sum f x))))))))
                     (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
          (and r (not (equal? r 'unknown)) r))))

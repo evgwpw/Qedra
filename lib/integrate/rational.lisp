@@ -763,7 +763,7 @@
 (define (int-rs-expand rs)
   (or (int-rs-expand-q2 rs)
       ; раскрытие в радикалах — с бюджетом времени (int-rs-radical-time-limit, по умолчанию 3 с): при исчерпании rootsum остаётся как был
-      (let ((r (call-with-time-limit int-rs-radical-time-limit (lambda () (int-rs-expand-radical rs)))))
+      (let ((r (int-call-with-budget int-rs-radical-time-limit (lambda () (int-rs-expand-radical rs)))))
         (and (pair? r) (equal? (car r) 'ok) (cadr r)))))
 
 ; (root-sum tv Q (* tv (log S))) — вещественное выражение | #f: перебор d, факторизация Q над Q(sqrt d)
