@@ -212,10 +212,104 @@
 ; структуру. Без этого в ответе оставалась разложенная степень c^(1/2) x^(-1/2) вместо (c x^q)^(1/2):
 ; ответ верен не при всех значениях c (потери t_1_1_3_2/28xx на полном прогоне).
 (define (rubi-subst-pat u pat v)
-  (cond ((symbol? pat) (subst (list (list pat v)) u))
+  (cond ((symbol? pat)
+         ; RUBI-18: SubstAux источника (IUF.m:5192-5207, 5222-5264) при подстановке по символу: вырожденные биномы
+         ; a + b*x / a + b*x^2 в переменной подстановки при v = c*F[z]^k сворачиваются в a*(1 -+ F[z]^2),
+         ; как Simplify источника (см. rubi-subst-aux). Значение v не вида c*F[z]^k — прежний subst.
+         (let ((vf (rubi-subst-trig-factor v pat)))
+           (if vf (simplify (rubi-subst-aux u pat v vf)) (subst (list (list pat v)) u))))
         ((and (pair? pat) (equal? (car pat) '^) (= (length pat) 3))
          (simplify (rubi-subst-pow u (cadr pat) (caddr pat) v)))
         (else (rubi-subst-map u pat v))))
+; RUBI-18: SubstAux (IUF.m:5192-5207). Источник в Subst (IUF.m:5140) подставляет x -> v через SubstAux: подвыражение
+; a + b*x (для v = c*F[z]^2) или a + b*x^2 (для v = c*F[z]) в переменной подстановки x при
+;   F из {sin, cos, sec, csc, cosh, tanh, coth, sech} и EqQ[a + b*c, 0] (степень c — 1 или 2):  a*(1 - F[z]^2),
+;   F из {tan, cot, sinh, csch} и EqQ[a - b*c, 0] (степень c — 1 или 2):                        a*(1 + F[z]^2).
+; Simplify источника сводит 1 - Cosh[z]^2 к -Sinh[z]^2 (и т. п. — таблица rubi-subst-ident) — здесь это сразу
+; таблицей, потому что simplify порта таких тождеств не знает (docs/rubi-deviations.md).
+; Без этого обратная подстановка 4.7.5 #40 (Csch^n -> x = Cosh) оставляла (Cosh^2 - 1)^-1 вместо Sinh^-2 = Csch^2,
+; и подзадача x*Sech/(Cosh^2 - 1) не имела правила (t_6_7_1/513, 512, 499, 478, 479).
+(define rubi-subst-minus-fs '(sin cos sec csc cosh tanh coth sech))
+(define rubi-subst-plus-fs '(tan cot sinh csch))
+; 1 - F^2 = sign * G^2 и 1 + F^2 = G^2 (Simplify источника); F -> (G . знак)
+(define (rubi-subst-ident h)
+  (cond ((equal? h 'sin) '(cos . 1)) ((equal? h 'cos) '(sin . 1))
+        ((equal? h 'tan) '(sec . 1)) ((equal? h 'cot) '(csc . 1))
+        ((equal? h 'sec) '(tan . -1)) ((equal? h 'csc) '(cot . -1))
+        ((equal? h 'sinh) '(cosh . 1)) ((equal? h 'cosh) '(sinh . -1))
+        ((equal? h 'tanh) '(sech . 1)) ((equal? h 'coth) '(csch . -1))
+        ((equal? h 'sech) '(tanh . 1)) ((equal? h 'csch) '(coth . 1))
+        (else #f)))
+; множитель F[z] или F[z]^k (F — голова из списков, k = 1 или 2) -> (F z k) или #f
+(define (rubi-subst-trig-head d)
+  (let ((fs (append rubi-subst-minus-fs rubi-subst-plus-fs)))
+    (cond ((and (pair? d) (member? (car d) fs) (= (length d) 2)) (list (car d) (cadr d) 1))
+          ((and (pair? d) (equal? (car d) '^) (= (length d) 3)
+                (member? (caddr d) '(1 2))
+                (pair? (cadr d)) (= (length (cadr d)) 2)
+                (member? (car (cadr d)) fs))
+           (list (car (cadr d)) (cadr (cadr d)) (caddr d)))
+          (else #f))))
+; v = c * F[z]^k (c свободно от x, F — голова из списков, k = 1 или 2) -> (c F z k) или #f.
+; Произведение и дробь c/F разносятся на множители; зависимый от x множитель F[z]^k один.
+(define (rubi-subst-trig-factor v x)
+  (let* ((fs (cond ((and (pair? v) (equal? (car v) '*)) (cdr v))
+                   ((and (pair? v) (equal? (car v) '/) (= (length v) 3))
+                    (list (cadr v) (list '^ (caddr v) -1)))
+                   (else (list v))))
+         (hits (filter (lambda (f) (rubi-subst-trig-head f)) fs)))
+    (and (= (length hits) 1)
+         (let* ((h (rubi-subst-trig-head (car hits)))
+                (rest (rubi-remove-first (car hits) fs))
+                (c (cond ((null? rest) 1)
+                         ((null? (cdr rest)) (car rest))
+                         (else (simplify (cons '* rest))))))
+           (and (rubi-freeq c x) (list c (car h) (cadr h) (caddr h)))))))
+; fs без первого вхождения d
+(define (rubi-remove-first d fs)
+  (cond ((null? fs) '())
+        ((equal? (car fs) d) (cdr fs))
+        (else (cons (car fs) (rubi-remove-first d (cdr fs))))))
+; слагаемое b*x^e (e = 1 или 2, b не зависит от x) -> b или #f
+(define (rubi-subst-x-coef t x e)
+  (let ((xe (if (= e 1) x (list '^ x 2))))
+    (cond ((equal? t xe) 1)
+          ((and (pair? t) (equal? (car t) '*))
+           (let* ((xs (filter (lambda (f) (not (rubi-freeq f x))) (cdr t)))
+                  (bs (filter (lambda (f) (rubi-freeq f x)) (cdr t))))
+             (and (= (length xs) 1) (equal? (car xs) xe) (not (null? bs))
+                  (if (null? (cdr bs)) (car bs) (cons '* bs)))))
+          (else #f))))
+; a + b*x^e при v = c*F[z]^k: e = 3 - k (IUF.m:5192-5207 — a+b*x для v=c*F^2, a+b*x^2 для v=c*F)
+(define (rubi-subst-aux-try a b e vf)
+  (let* ((c (car vf)) (h (cadr vf)) (z (caddr vf)) (k (cadddr vf)) (id (rubi-subst-ident h)))
+    (and id (= e (- 3 k))
+         (let* ((ce (if (= e 1) c (list '^ c 2)))
+                (plus? (member? h rubi-subst-plus-fs))
+                (ok? (if plus?
+                         (rubi-eqq (list '- a (list '* b ce)) 0)
+                         (rubi-eqq (list '+ a (list '* b ce)) 0))))
+           (and ok?
+                (let ((a1 (if (and (not plus?) (= (cdr id) -1)) (list '- a) a)))
+                  (simplify (list '* a1 (list '^ (list (car id) z) 2)))))))))
+(define (rubi-subst-aux-pair t1 t2 x vf e)
+  (let ((b (rubi-subst-x-coef t1 x e)))
+    (and b (rubi-freeq t2 x) (rubi-subst-aux-try t2 b e vf))))
+(define (rubi-subst-aux-node u x vf)
+  (and (pair? u) (equal? (car u) '+)
+       (let ((ts (cdr u)))
+         (and (pair? ts) (pair? (cdr ts)) (null? (cddr ts))
+              (let ((t1 (car ts)) (t2 (cadr ts)))
+                (or (rubi-subst-aux-pair t1 t2 x vf 2)
+                    (rubi-subst-aux-pair t2 t1 x vf 2)
+                    (rubi-subst-aux-pair t1 t2 x vf 1)
+                    (rubi-subst-aux-pair t2 t1 x vf 1)))))))
+; обход SubstAux (IUF.m:5222-5264, ветви вырожденных биномов и подстановка символа; остальное — как subst)
+(define (rubi-subst-aux u x v vf)
+  (cond ((not (pair? u)) (if (equal? u x) v u))
+        ((rubi-freeq u x) u)
+        (else (or (rubi-subst-aux-node u x vf)
+                  (cons (car u) (map (lambda (a) (rubi-subst-aux a x v vf)) (cdr u)))))))
 (define (rubi-subst-map u pat v)
   (cond ((equal? u pat) v)
         ((not (pair? u)) u)
