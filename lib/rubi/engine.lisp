@@ -31,6 +31,7 @@
 (define *rubi-failed* (make-hash))    ; выражение → (таблица id → #t): неудачи одного вызова rubi-integrate
 (define *rubi-cache-hits* 0)          ; сколько раз кэш неудач сэкономил попытку
 (define *rubi-cands2* (make-hash))    ; выражение → кандидаты, прошедшие отсев по головам и форме (RUBI.S8)
+(define *rubi-flat-forms* (make-hash)) ; RUBI-15: выражение → каноническая плоская запись (ac-norm) для запасного сопоставления
 (define *rubi-errors* (make-hash))    ; текст ошибки вычисления правила → число (диагностика)
 (define *rubi-loaded* #f)
 (define *rubi-depth* 0)
@@ -1350,6 +1351,7 @@
         (set! *rubi-form-ready* #t)
         (ac-trig-recip! #f)
         (set! *rubi-cands2* (make-hash))
+        (set! *rubi-flat-forms* (make-hash))
         (set! rubi::*rubi-deact-cache* (make-hash))
         ; RUBI.SYM.4: prepared-образцы таблицы Unify (inert.lisp) зависят от флага ac-norm (ключ в
         ; rubi-inert-prepared): сброс вместе с индексом держит кэш в одной форме.
@@ -1456,9 +1458,55 @@
                                             (cons (list 'sec (list 'quote rubi-eval-sec))
                                                   (cons (list 'csc (list 'quote rubi-eval-csc))
                                                         (map rubi-bind-pair binds)))))))))))
+; RUBI-15: вычислитель источника сразу вычисляет E^(q·i·π) при 2q целом: E^(iπ) = -1, E^(iπ/2) = i, ...
+; Правая часть 4.3.10 #2 строит E^(2 i k π)·E^(2 i (e+f x)) при k, кратном 1/4 (условие IntegerQ[4k] — фаза
+; tan), и после свёртки оснований показатель становится суммой iπ + 2i(e+f x); без вычисления E^(iπ) = -1
+; такая форма не упрощалась и правило 4.3.10 #2 давало тупик (t_4_1_10/336; до RUBI-15 оно не срабатывало
+; только потому, что сгруппированная сумма не подходила под образец (+ ?e. (* ?k. pi) (* ?f. x))).
+(define (rubi-exp-pi-unit m)
+  (let* ((r0 (modulo m 4))
+         (r (if (< r0 0) (+ r0 4) r0)))
+    (cond ((= r 0) 1) ((= r 1) '%i) ((= r 2) -1) (else (list '* -1 '%i)))))
+; q, если слагаемое t показателя = q·i·π (любой порядок множителей), иначе #f
+(define (rubi-exp-pi-q t)
+  (if (pair? t)
+      (let ((fs (rubi-flatten-prod t)))
+        (if (and (member? '%i fs) (member? 'pi fs))
+            (let ((rest (filter (lambda (f) (and (not (equal? f '%i)) (not (equal? f 'pi)))) fs)))
+              (cond ((null? rest) 1)
+                    ((and (null? (cdr rest)) (number? (car rest))) (car rest))
+                    (else #f)))
+            #f))
+      #f))
+(define (rubi-exp-pi-power p)
+  (let* ((terms (if (and (pair? p) (equal? (car p) '+)) (cdr p) (list p)))
+         (rest '())
+         (phase 1)
+         (changed #f))
+    (for-each (lambda (t)
+                (let ((q (rubi-exp-pi-q t)))
+                  (if (and q (integer? (* 2 q)))
+                      (begin (set! changed #t)
+                             (set! phase (simplify (list '* phase (rubi-exp-pi-unit (* 2 q))))))
+                      (set! rest (cons t rest)))))
+              terms)
+    (if (not changed)
+        (list '^ 'E p)
+        (let* ((r (reverse rest))
+               (pw (simplify (cond ((null? r) 0) ((null? (cdr r)) (car r)) (else (cons '+ r))))))
+          (simplify (list '* phase (cond ((equal? pw 0) 1) ((equal? pw 1) 'E) (else (list '^ 'E pw)))))))))
+(define (rubi-exp-pi-reduce e)
+  (cond ((not (pair? e)) e)
+        ((equal? (car e) 'quote) e)
+        (else
+         (let ((e1 (cons (car e) (map rubi-exp-pi-reduce (cdr e)))))
+           (if (and (equal? (car e1) '^) (= (length e1) 3) (equal? (cadr e1) 'E))
+               (rubi-exp-pi-power (caddr e1))
+               e1)))))
 ;; RUBI.CH3: условия, записанные simplify при вычислении правой части кандидата (2F1 при z = 1 и т. п.), не условия ответа
 (define (rubi-eval-quiet binds rhs)
-  (car (capture-conditions (lambda () (eval (list (quote let) (rubi-eval-binds binds) rhs))))))
+  (rubi-exp-pi-reduce
+   (car (capture-conditions (lambda () (eval (list (quote let) (rubi-eval-binds binds) rhs)))))))
 (define (rubi-eval rhs binds)
   (if (not *rubi-prof*)
       (rubi-eval-quiet binds rhs)
@@ -1790,7 +1838,8 @@
 (define (rubi-int-body ne orig x)
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
-         (ne (rubi-group-free (rubi-norm-input ne x) x))
+         ; RUBI-15: E^(q·i·π) (2q целое) вычисляется вычислителем исходника сразу (см. rubi-exp-pi-reduce)
+         (ne (rubi-group-free (rubi-exp-pi-reduce (rubi-norm-input ne x)) x))
          ; RUBI.FF.4: самая глубокая подзадача прогона — по ней ставится причина budget (стек к этому
          ; моменту уже размотан исключением, поэтому запоминаем на входе, а не при отказе)
          (_ (if (and *rubi-trace* (> *rubi-depth* *rubi-trace-deep*))
@@ -2164,14 +2213,28 @@
 ; мост нужен явно: если образец инертной главы не совпал с выражением как есть, он сопоставляется с той же
 ; записью после переименования шести голов (только имена — без сдвига фазы и без Fix/Unify: это дело шлюза
 ; 4.1.0.1 #1 и rubi-inert-normalize-trig). rubi-inert-alias — в utils.lisp.
+; RUBI-15: `ne` — запись движка с перегруппированными x-свободными множителями (rubi-group-free: обход того,
+; что ac-match связывал переменную с одним множителем). Times/Plus источника — Flat, и образцы с явной мнимой
+; единицей различают множители одного произведения: 4.1.10 #3 (sin[e_. + f_.*Complex[0,fz_]*x_]/(c_+d_.*x_))
+; ждёт f_.=2 при 2·i·f·x, а в сгруппированном (* (* 2 %i f) x) %i и f спрятаны во вложенном произведении.
+; %i у источника — числовой множитель (Times его не заворачивает); поэтому для образцов с %i при отказе
+; сопоставления на `ne` кандидат проверяется на канонической плоской форме (ac-norm ne) — той записи, которую
+; видит источник; Flat в сопоставителе связывает переменную с группой множителей сам.
+(define (rubi-flat-form ne)
+  (let ((v (hash-ref *rubi-flat-forms* ne #f)))
+    (if v v (let ((f (ac-norm ne))) (hash-set! *rubi-flat-forms* ne f) f))))
+(define (rubi-flat-fallback? r) (contains-sym? (nth r 2) '%i))
 (define (rubi-match-binds r ne)
   (let ((b (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
                 (lambda (err) 'rubi-match-error))))
     (if (and (not b) (equal? (rubi-rule-class r) 'inert))
         (let ((al (rubi-inert-alias ne)))
-          (or (and al (try (ac-match-prepared (rubi-prepared r) al (rubi-cond-fn r))
-                           (lambda (err) 'rubi-match-error)))
-              b))
+          (set! b (or (and al (try (ac-match-prepared (rubi-prepared r) al (rubi-cond-fn r))
+                                   (lambda (err) 'rubi-match-error)))
+                      b))))
+    (if (and (not b) (rubi-flat-fallback? r))
+        (try (ac-match-prepared (rubi-prepared r) (rubi-flat-form ne) (rubi-cond-fn r))
+             (lambda (err) 'rubi-match-error))
         b)))
 
 
@@ -2190,7 +2253,10 @@
          ; идёт по инертной записи выражения, если прямой образец не совпал с активной.
          (nb (or nb
                  (let ((al (if (equal? (rubi-rule-class r) 'inert) (rubi-inert-alias ne) #f)))
-                   (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f)))))))
+                   (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f))))))
+         ; RUBI-15: продолжение перебора решений на канонической плоской форме (см. rubi-match-binds)
+         (nb (or nb (and (rubi-flat-fallback? r)
+                         (try (ac-match-prepared (rubi-prepared r) (rubi-flat-form ne) w) (lambda (err) #f))))))
     (if nb (vset! sk 0 (cons nb (vref sk 0))))
     nb))
 
@@ -2738,7 +2804,7 @@
 (define (rubi-norm-form e)
   (let ((e0 (rubi-simplify-inert e 'x)))
     (rubi-group-free
-     (rubi-norm-input e0 'x)
+     (rubi-exp-pi-reduce (rubi-norm-input e0 'x))
      'x)))
 
 (define (rubi-integrate* e x budget)
@@ -2768,6 +2834,7 @@
                 (set! *rubi-stack-ids* (make-hash))
                 (set! *rubi-failed* (make-hash))
                 (set! *rubi-cands2* (make-hash))
+                (set! *rubi-flat-forms* (make-hash))
                 (set! rubi::*rubi-polyq-cache* (make-hash))
                 (set! rubi::*rubi-polyq-full-cache* (make-hash))
                 (set! rubi::*rubi-expand-cache* (make-hash))
