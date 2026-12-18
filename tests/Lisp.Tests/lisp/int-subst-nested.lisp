@@ -50,8 +50,9 @@
 (deftest "int-subst-nested/9: подделки формы — ступень отказывает, не отвечает"
   ; два разных основания радикалов (x и x+1) — единой подстановки нет
   (assert-true (not (sn-direct "sqrt(1+sqrt(x))*sqrt(1+x)")))
-  ; x вне радикала внутри основания: t не рационализирует
-  (assert-true (not (sn-direct "sqrt(x+sqrt(x+1))")))
+  ; x вне радикала внутри основания: t = N не рационализирует; с BH.CLASSES такую башню берёт параметризация внутреннего
+  ; радикала (w = √(x+1), nb-tower) — ответ обязан пройти int-check
+  (assert-true (let ((F (sn-direct "sqrt(x+sqrt(x+1))"))) (and F (int-check F (math-eval "sqrt(x+sqrt(x+1))") 'x))))
   ; не радикальная голова (exp): форма отвергается без перебора
   (assert-true (not (sn-direct "sqrt(1+sqrt(x))*exp(x)")))
   ; радикал без вложенного — ступень не применима

@@ -5,6 +5,8 @@
 ; f·dx/dt — рациональная функция t; ∫ по t — обычный каскад (рациональный интегратор), обратная подстановка t = N, int-check по
 ; ИСХОДНОМУ f и численная проверка самой F. Распознавание точное и дешёвое (обход дерева): иная форма — отказ без перебора.
 ; Место в каскаде: после скрытой подстановки (int-subst-fallback), до приёма по структуре и анзаца; бюджет int-nested-time-limit.
+; BH.CLASSES: иная форма — общая башня над кривой рода 0 (nb-tower, ниже): внутренний радикал параметризуется рационально
+; (линейное/дробно-линейное основание, √ квадратичного с рациональной точкой), внешние — любые радикалы от R(x, L).
 ; Внутренние имена: nb-.
 (module integrate
   (export int-nested-subst int-nested-stats))
@@ -135,10 +137,158 @@
                                    (set! nb-why #f) F)
                                   (else (set! nb-why 'check-fails) #f))))))))))))
 
+; ---------- BH.CLASSES: башня радикалов над кривой рода 0 — параметризация внутреннего радикала ----------
+; Внутренний радикал L = Q^(1/m) (основание Q без радикалов, одно на всю башню) задаёт кривую рода 0, если Q линейна или
+; дробно-линейна (любое m: w = L, x = (wᵐ − c)/d или обратная дробно-линейная) или m = 2 и Q квадратична с рациональной точкой над полем коэффициентов (подстановки Эйлера:
+; старший коэффициент — квадрат A²: w = A·x + √Q; свободный — квадрат C²: w = (√Q − C)/x; рациональный корень r: w = √Q/(x − r)).
+; Тогда x = X(w) и √Q = ρ(w) рациональны по w — это тождества (w задано через главное значение √Q), и каждый внешний радикал
+; B(x, L)^(p/q) становится радикалом от рациональной функции R(w): ∫ f dx = ∫ g(w) dw — интеграл с одним уровнем радикалов меньше
+; (классическое сведение башни: внутреннее поле ℚ(x, L) = ℚ(w) чисто трансцендентно). ∫ по w — обычный каскад; ответ G(W(x)),
+; принимается только после int-check по исходному f и численной сверки (ветви радикалов R(w) не предполагаются).
+
+; основания радикалов без радикалов внутри, вложенные в основание другого радикала: список (Q . показатели)
+(define (nb-inner-bases rs x)
+  (let* ((inner (filter (lambda (r) (null? (nb-collect (car r) x))) rs))
+         (qs (su-dedup (map car inner))))
+    (map (lambda (q) (cons q (map cdr (filter (lambda (r) (equal? (car r) q)) inner)))) qs)))
+
+; c без x: c = s², s — выражение без радикалов (число или произведение множителей чётной степени) → s, иначе #f
+(define (nb-num-sqrt n)
+  (and (number? n) (>= n 0)
+       (let ((s (try (simplify (list '^ n 1/2)) (lambda (e) #f))))
+         (and s (number? s) (or (integer? s) (equal? (type-of s) 'rational)) s))))
+(define (nb-poly-sqrt p)
+  (let ((fl (try (factor-list (expand p)) (lambda (e) #f))))
+    (and fl (number? (car fl))
+         (every? (lambda (pe) (even? (cadr pe))) (cdr fl))
+         (let ((c (nb-num-sqrt (car fl))))
+           (and c (simplify (cons '* (cons c (map (lambda (pe) (list '^ (car pe) (quotient (cadr pe) 2))) (cdr fl))))))))))
+(define (nb-const-sqrt c)
+  (let* ((tg (try (together c) (lambda (e) #f)))
+         (sn (and tg (nb-poly-sqrt (numer tg))))
+         (sd (and sn (nb-poly-sqrt (denom tg)))))
+    (and sn sd (try (simplify (list '/ sn sd)) (lambda (e) #f)))))
+
+(define (nb-at Q x v) (try (simplify (subst (list '= x v) Q)) (lambda (e) #f)))
+; Q = α·x² + β·x + γ (α ≠ 0, α, β, γ без x) → (α β γ) или #f
+(define (nb-quadratic Q x)
+  (let* ((g (nb-at Q x 0)) (p (nb-at Q x 1)) (m (nb-at Q x -1))
+         (a (and g p m (try (simplify (list '/ (list '+ p m (list '* -2 g)) 2)) (lambda (e) #f))))
+         (b (and a (try (simplify (list '/ (list '- p m) 2)) (lambda (e) #f)))))
+    (and a b (not (contains-sym? (list a b g) x)) (not (equal? a 0))
+         (equal? (try (simplify (expand (list '- Q (list '+ (list '* a (list '^ x 2)) (list '* b x) g)))) (lambda (e) 'err)) 0)
+         (list a b g))))
+
+; параметризации: список (X ρ W) — x = X(w), Q^(1/m) = ρ(w), w = W(x, Q^(1/m))
+(define (nb-params Q m x w)
+  (let ((L (list '^ Q (/ 1 m))))
+    (cond ((nb-linear Q x)
+           (let ((c (car (nb-linear Q x))) (d (cadr (nb-linear Q x))))
+             (list (list (list '/ (list '- (list '^ w m) c) d) w L))))
+          ((nb-moebius Q x)
+           ; Q = (n₀ + n₁x)/(d₀ + d₁x): wᵐ = Q ⇔ x = (n₀ − d₀wᵐ)/(d₁wᵐ − n₁)
+           (let* ((nd (nb-moebius Q x)) (n0 (nth nd 0)) (n1 (nth nd 1)) (d0 (nth nd 2)) (d1 (nth nd 3)) (wm (list '^ w m)))
+             (list (list (list '/ (list '- n0 (list '* d0 wm)) (list '- (list '* d1 wm) n1)) w L))))
+          ((not (= m 2)) '())
+          (else
+           (let ((abg (nb-quadratic Q x)))
+             (if (not abg) '()
+                 (let* ((al (car abg)) (be (cadr abg)) (ga (caddr abg))
+                        (A (nb-const-sqrt al)) (C (and (not (equal? ga 0)) (nb-const-sqrt ga)))
+                        (roots (nb-rational-roots Q x)))
+                   (append
+                    ; √Q = w − A·x: x = (w² − γ)/(β + 2A·w)
+                    (if A (let ((X (list '/ (list '- (list '^ w 2) ga) (list '+ be (list '* 2 A w)))))
+                            (list (list X (list '- w (list '* A X)) (list '+ (list '* A x) L))))
+                        '())
+                    ; √Q = x·w + C: x = (2C·w − β)/(α − w²)
+                    (if C (let ((X (list '/ (list '- (list '* 2 C w) be) (list '- al (list '^ w 2)))))
+                            (list (list X (list '+ (list '* X w) C) (list '/ (list '- L C) x))))
+                        '())
+                    ; √Q = w·(x − r), Q = α(x − r)(x − s): x = (r·w² − α·s)/(w² − α)
+                    (if (and (pair? roots) (not A))
+                        (let* ((r (car roots)) (s (nb-other-root al be r))
+                               (X (list '/ (list '- (list '* r (list '^ w 2)) (list '* al s)) (list '- (list '^ w 2) al))))
+                          (list (list X (list '* w (list '- X r)) (list '/ L (list '- x r)))))
+                        '())))))))))
+
+; дробно-линейное Q = (n₀ + n₁x)/(d₀ + d₁x), d₁ ≠ 0, n₁d₀ − n₀d₁ ≠ 0 → (n₀ n₁ d₀ d₁) или #f
+(define (nb-moebius Q x)
+  (let* ((tg (try (together Q) (lambda (e) #f)))
+         (N (and tg (numer tg))) (D (and tg (denom tg)))
+         (ln (and N (if (contains-sym? N x) (nb-linear N x) (list N 0))))
+         (ld (and D (contains-sym? D x) (nb-linear D x))))
+    (and ln ld
+         (not (equal? (try (simplify (expand (list '- (list '* (cadr ln) (car ld)) (list '* (car ln) (cadr ld))))) (lambda (e) 0)) 0))
+         (list (car ln) (cadr ln) (car ld) (cadr ld)))))
+
+(define (nb-other-root al be r) (simplify (list '- (list '/ (list '* -1 be) al) r)))
+; рациональные (над полем коэффициентов) корни квадратичного Q: линейные множители factor-list
+(define (nb-rational-roots Q x)
+  (let ((fl (try (factor-list (expand Q)) (lambda (e) #f))))
+    (if (not fl) '()
+        (filter (lambda (r) r)
+                (map (lambda (pe) (let ((lin (nb-linear (car pe) x)))
+                                    (and lin (try (simplify (list '/ (list '* -1 (car lin)) (cadr lin))) (lambda (e) #f)))))
+                     (cdr fl))))))
+
+; Q^r → ρ^(m·r) на любой глубине (в том числе в основаниях других радикалов); прочее без изменений
+(define (nb-tower-rw e x Q m rho)
+  (cond ((not (op-expr? e)) e)
+        ((not (contains-sym? e x)) e)
+        (else
+         (let ((r (nb-rad e x)))
+           (if (and r (equal? (car r) Q))
+               (list '^ rho (* m (cdr r)))
+               (cons (car e) (map (lambda (a) (nb-tower-rw a x Q m rho)) (cdr e))))))))
+
+; переменная параметра своего уровня башни (на уровне ниже — другая: подстановка x → X(w) не должна совпасть с w)
+(define (nb-tower-var) (string->symbol (string-append "nb-t" (to-string nb-depth))))
+
+; есть радикал, в основании которого стоит радикал (форма башни; как в nb-applicable?, без проверки глубины)
+(define (nb-tower-shape? f x)
+  (let ((rs (nb-collect f x)))
+    (and (pair? rs) (not (equal? rs 'bad))
+         (any? (lambda (r) (pair? (let ((c (nb-collect (car r) x))) (if (equal? c 'bad) '() c)))) rs))))
+
+(define (nb-tower-one f x Q m par)
+  (let* ((w (nb-tower-var)) (X (car par)) (rho (cadr par)) (W (caddr par))
+         (f1 (nb-tower-rw f x Q m rho))
+         (f2 (replace-expr f1 x X))
+         (dX (try (diff w X) (lambda (e) #f)))
+         (g (and dX (try (simplify (list '* f2 dX)) (lambda (e) #f)))))
+    (cond ((or (not g) (contains-sym? g x)) (set! nb-why 'tower-rewrite) #f)
+          (else
+           (set! nb-depth (+ nb-depth 1))
+           ; башня глубже двух уровней: g — снова башня (на уровень ниже) — сразу тот же приём по w, затем общий каскад
+           (let ((G (unwind-protect (try (or (and (nb-tower-shape? g w) (nb-tower g w)) (integrate g w)) (lambda (e) #f))
+                                    (set! nb-depth (- nb-depth 1)))))
+             (cond ((or (not G) (equal? G 'unknown) (int-has-integrate? G)) (set! nb-why 'tower-integral-fails) #f)
+                   (else
+                    (let* ((F0 (replace-expr G w W))
+                           (F (try (simplify F0) (lambda (e) F0))))
+                      (cond ((and (not (contains-sym? F w)) (not (he-piecewise-new? F f))
+                                  (int-check F f x) (su-num-ok? F f x))
+                             (set! nb-why #f) F)
+                            (else (set! nb-why 'tower-check-fails) #f))))))))))
+
+(define (nb-tower f x)
+  (let* ((rs (nb-collect f x))
+         (ib (and (pair? rs) (not (equal? rs 'bad)) (nb-inner-bases rs x))))
+    (if (not (and ib (= (length ib) 1)))
+        (begin (set! nb-why 'tower-form) #f)
+        (let* ((Q (car (car ib))) (m (nb-den-all (cdr (car ib))))
+               (ps (nb-params Q m x (nb-tower-var))))
+          (if (null? ps)
+              (begin (set! nb-why 'tower-no-param) #f)
+              (let loop ((ps ps))
+                (cond ((null? ps) #f)
+                      (else (or (nb-tower-one f x Q m (car ps)) (loop (cdr ps)))))))))))
+
 ; (int-nested-subst f x) → F (F′ = f, int-check + численная проверка F) или #f; причина — (int-nested-stats)
 (define (int-nested-subst f x)
   (set! nb-why 'form)
   (let ((r (int-call-with-budget int-nested-time-limit
-                                 (lambda () (try (nb-run f x) (lambda (e) (set! nb-why 'error) #f))))))
+                                 (lambda () (try (or (nb-run f x) (nb-tower f x)) (lambda (e) (set! nb-why 'error) #f))))))
     (cond ((and (pair? r) (equal? (car r) 'ok)) (cadr r))
           (else (set! nb-why 'timeout) #f))))
