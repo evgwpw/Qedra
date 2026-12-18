@@ -22,7 +22,7 @@
 (define (int-dimensional-step e x a b r)
   (if (and int-dimensional-enabled (int-unevaluated? r))
       (let ((v (int-guard (lambda ()
-                            (let ((c (call-with-time-limit int-dimensional-time-limit (lambda () (int-dimensional e x a b)))))
+                            (let ((c (int-call-with-budget int-dimensional-time-limit (lambda () (int-dimensional e x a b)))))
                               (and (pair? c) (equal? (car c) 'ok) (cadr c)))))))
         (if v
             (begin (record-condition '(numeric-identification)

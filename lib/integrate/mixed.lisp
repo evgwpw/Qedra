@@ -468,7 +468,7 @@
                  #f))))))
 
 (define (mx-risch e x c g v sx)
-  (let ((r (call-with-time-limit mx-time-limit (lambda () (mx-risch-run e x c g v sx)))))
+  (let ((r (int-call-with-budget mx-time-limit (lambda () (mx-risch-run e x c g v sx)))))
     (if (equal? (car r) 'ok)
         (cadr r)
         (begin

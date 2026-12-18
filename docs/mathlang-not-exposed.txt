@@ -51,6 +51,7 @@ algo-count algo-stats-register algorithm-register call-with-step capture-conditi
 conditions-clear li2-complex modbasis-add! modbasis-new modbasis-rank modbasis-solve rational-bits
 record-condition step-log-enabled? steps-text steps-translate
 call-with-limits call-with-step-count call-with-step-limit cpu-us step-count step-count-reset!
+call-with-work-limit work-count
 
 [prelude — списки; lisp-only] механика Lisp: в языке это оператор, синтаксис или значение другого типа
 append-map member? vector-map vector-map2

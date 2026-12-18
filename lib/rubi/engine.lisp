@@ -94,7 +94,10 @@
 ; отсекали готовый ответ, а 3 000 на пилоте стоили 61 OK. Самая быстрая наблюдённая скорость —
 ; ≈15 000 попыток/с, значит 5 с настенного бюджета позволяют ≈75 000 попыток: 100 000 заведомо
 ; выше и внутри бюджета не срабатывает.
-(define *rubi-tries-limit* 100000)
+; RUBI-16: с плоским сопоставлением для ВСЕХ образцов (Flat как в источнике) 4.1.10/336, 345 идут
+; путём источника (4.3.10 #2 с tan[e+k·π+f·x], k=1/2: E^(iπ)→−1) и берутся за 102 488 / 101 142
+; попытки — прежний предел 100 000 отсекал готовый ответ; 120 000 — та же страховка, не бюджет.
+(define *rubi-tries-limit* 120000)
 ; EX.EXPLAIN: журнал шагов правил Rubi (рамка rubi-step). #f — рамки не пишутся (ни в steps, ни в attempts):
 ; объяснение отказа Rubi остаётся, но перебор правил (сколько и каких успело до бюджета) не зависит от скорости
 ; машины. Движок и проверки не меняются, пишется только журнал.
@@ -1655,41 +1658,9 @@
         (rubi-int-note r ne)
         r))))
 
-; RUBI.S15: переменная образца ?b в (* ?b x) и у исходника Rubi (Flat) берёт ВСЕ x-свободные множители, а ac-match -
-; ровно один (match.lisp: ?x - один аргумент). Поэтому в слагаемых суммы x-свободные множители группируются во
-; вложенное произведение: (+ a (* -1 r x)) -> (+ a (* (* -1 r) x)); без этого a + b*x с b = -r*s, c - a*d/b + ...
-; (все подзадачи после подстановок) не находили ни одного правила.
-(define (rubi-group-term t x)
-  (if (and (pair? t) (equal? (car t) '*))
-      (let ((free (filter (lambda (f) (not (contains-sym? f x))) (cdr t)))
-            (dep (filter (lambda (f) (contains-sym? f x)) (cdr t))))
-        (if (and (pair? free) (pair? (cdr free)) (pair? dep))
-            (cons '* (cons (cons '* free) dep))
-            t))
-      t))
-(define (rubi-group-free e x)
-  (cond ((not (pair? e)) e)
-        ((not (contains-sym? e x)) e)
-        ((equal? (car e) '+)
-         (let* ((ts (map (lambda (t) (rubi-group-term (rubi-group-free t x) x)) (cdr e)))
-                (free (filter (lambda (t) (not (contains-sym? t x))) ts))
-                (dep (filter (lambda (t) (contains-sym? t x)) ts)))
-           ; RUBI.D3: Plus в исходнике Rubi - Flat: `a_ + b_.*x_^2` берёт ВСЕ x-свободные слагаемые как a_
-           ; (c - a*d/b + d*x^2/b: a = c - a*d/b); ac-match связывает ?a с одним слагаемым - группируем
-           ; x-свободные слагаемые во вложенную сумму, как x-свободные множители выше
-           (if (and (pair? free) (pair? (cdr free)) (pair? dep))
-               (cons '+ (cons (cons '+ free) dep))
-               (cons '+ ts))))
-        ; RUBI.CH3.2: показатель экспоненты F^(c d x) — тот же Flat: g_.*(e_.+f_.*x_) берёт ВСЕ x-свободные множители
-        ; (правила 2.1/2.3: F^(g (e+f x)), F^(c v)); без группировки exp(-4 x/n)*(a+b x)^p не находило ни одного правила
-        ((and (equal? (car e) '^) (= (length e) 3) (not (contains-sym? (cadr e) x)))
-         (list '^ (cadr e) (rubi-group-term (rubi-group-free (caddr e) x) x)))
-        ; INT.53b (Д2): аргумент функции — произведение с несколькими x-свободными множителями (sin(3·i·x) после
-        ; DeactivateTrig sinh(3x)): `Sin[e_.+f_.*x_]` источника берёт f = 3·i (Flat), а ac-match связывает ?f. с одним
-        ; множителем. Группируем так же, как показатель экспоненты выше (только вызовы функций, не + * ^).
-        ((and (symbol? (car e)) (not (member? (car e) '(+ * ^))) (pair? (cdr e)))
-         (cons (car e) (map (lambda (a) (rubi-group-term (rubi-group-free a x) x)) (cdr e))))
-        (else (cons (car e) (map (lambda (a) (rubi-group-free a x)) (cdr e))))))
+; RUBI-16: Flat-Times/Plus источника — общий: сопоставитель (MATCH.FLAT) связывает переменную с группой аргументов сам,
+; поэтому обход rubi-group-free (перегруппировка x-свободных множителей во вложенное произведение) снят; движок
+; сопоставляет образцы с канонической плоской записью (rubi-flat-form = ac-norm) для ВСЕХ образцов.
 ; RUBI.SYM.4: исходник Rubi сводит отрицательную степень тригонометрической функции к обратной голове
 ; (1/Cos[u] -> Sec[u], 1/Sin[u] -> Csc[u], 1/Tan[u] -> Cot[u], и обратно: 1/Sec[u] -> Cos[u]), причём
 ; Sec[u]^2 и 1/Cos[u]^2 — один и тот же объект, поэтому правило не может их различить. Вход задачи
@@ -1839,7 +1810,8 @@
   (if *rubi-prof* (set! *rubi-p-calls* (+ *rubi-p-calls* 1)))
   (let* ((tn (and *rubi-prof* (clock-us)))
          ; RUBI-15: E^(q·i·π) (2q целое) вычисляется вычислителем исходника сразу (см. rubi-exp-pi-reduce)
-         (ne (rubi-group-free (rubi-exp-pi-reduce (rubi-norm-input ne x)) x))
+         ; RUBI-16: без rubi-group-free — вход в сопоставление плоский, как у источника (Flat)
+         (ne (rubi-exp-pi-reduce (rubi-norm-input ne x)))
          ; RUBI.FF.4: самая глубокая подзадача прогона — по ней ставится причина budget (стек к этому
          ; моменту уже размотан исключением, поэтому запоминаем на входе, а не при отказе)
          (_ (if (and *rubi-trace* (> *rubi-depth* *rubi-trace-deep*))
@@ -1925,7 +1897,7 @@
 ; — simplify суммы; если инертные Int не сократились, это прежний отказ.
 ; ключ инертного Int слагаемого: x-зависимые множители (постоянный множитель IntTerm выносит, IUF.m:7712) в виде вложенного Int
 (define (rubi-inert-key u x)
-  (simplify (rubi-group-free (rubi-norm-input (rubi-nonfree-factors u x) x) x)))
+  (simplify (rubi-norm-input (rubi-nonfree-factors u x) x)))
 ; запись таблицы: (ключ ключ-после-DeactivateTrig слагаемое). Шлюз 4.1.0.1 #1 переводит cos x в sin(x + π/2) и в слагаемом-отказе, и во
 ; вложенном Int правила — в источнике оба Int стоят в деактивированной записи, поэтому совпадать надо и по ней
 (define (rubi-inert-entry u x)
@@ -2213,29 +2185,22 @@
 ; мост нужен явно: если образец инертной главы не совпал с выражением как есть, он сопоставляется с той же
 ; записью после переименования шести голов (только имена — без сдвига фазы и без Fix/Unify: это дело шлюза
 ; 4.1.0.1 #1 и rubi-inert-normalize-trig). rubi-inert-alias — в utils.lisp.
-; RUBI-15: `ne` — запись движка с перегруппированными x-свободными множителями (rubi-group-free: обход того,
-; что ac-match связывал переменную с одним множителем). Times/Plus источника — Flat, и образцы с явной мнимой
-; единицей различают множители одного произведения: 4.1.10 #3 (sin[e_. + f_.*Complex[0,fz_]*x_]/(c_+d_.*x_))
-; ждёт f_.=2 при 2·i·f·x, а в сгруппированном (* (* 2 %i f) x) %i и f спрятаны во вложенном произведении.
-; %i у источника — числовой множитель (Times его не заворачивает); поэтому для образцов с %i при отказе
-; сопоставления на `ne` кандидат проверяется на канонической плоской форме (ac-norm ne) — той записи, которую
-; видит источник; Flat в сопоставителе связывает переменную с группой множителей сам.
+; RUBI-15/RUBI-16: Times/Plus источника — Flat: ac-match-prepared ждёт каноническую плоскую запись (ac-norm), и
+; MATCH.FLAT связывает переменную с группой множителей/слагаемых сам. Поэтому образец сопоставляется с `rubi-flat-form`
+; (= ac-norm ne, кэш на вызов) для ВСЕХ образцов, без ограничения «только %i» (RUBI-15) и без rubi-group-free (снят).
 (define (rubi-flat-form ne)
   (let ((v (hash-ref *rubi-flat-forms* ne #f)))
     (if v v (let ((f (ac-norm ne))) (hash-set! *rubi-flat-forms* ne f) f))))
-(define (rubi-flat-fallback? r) (contains-sym? (nth r 2) '%i))
 (define (rubi-match-binds r ne)
-  (let ((b (try (ac-match-prepared (rubi-prepared r) ne (rubi-cond-fn r))
-                (lambda (err) 'rubi-match-error))))
+  (let* ((fe (rubi-flat-form ne))
+         (b (try (ac-match-prepared (rubi-prepared r) fe (rubi-cond-fn r))
+                 (lambda (err) 'rubi-match-error))))
     (if (and (not b) (equal? (rubi-rule-class r) 'inert))
-        (let ((al (rubi-inert-alias ne)))
+        (let ((al (rubi-inert-alias fe)))
           (set! b (or (and al (try (ac-match-prepared (rubi-prepared r) al (rubi-cond-fn r))
                                    (lambda (err) 'rubi-match-error)))
                       b))))
-    (if (and (not b) (rubi-flat-fallback? r))
-        (try (ac-match-prepared (rubi-prepared r) (rubi-flat-form ne) (rubi-cond-fn r))
-             (lambda (err) 'rubi-match-error))
-        b)))
+    b))
 
 
 ; sk — вектор из одного элемента: список уже испробованных решений и отвергнутых условием образца (повторно
@@ -2243,20 +2208,18 @@
 ; комбинаторного перебора, у источника предела нет.
 (define rubi-max-rebinds 20)
 (define (rubi-next-binds r ne sk)
-  (let* ((cf (rubi-cond-fn r))
+  (let* ((fe (rubi-flat-form ne))
+         (cf (rubi-cond-fn r))
          (w (lambda (b)
               (cond ((member? b (vref sk 0)) #f)
                     ((or (not cf) (equal? (cf b) #t)) #t)
                     (else (vset! sk 0 (cons b (vref sk 0))) #f))))
-         (nb (try (ac-match-prepared (rubi-prepared r) ne w) (lambda (err) #f)))
+         (nb (try (ac-match-prepared (rubi-prepared r) fe w) (lambda (err) #f)))
          ; RUBI.INERT.HEADS: тот же мост, что и в rubi-match-binds — перебор решений инертной главы
          ; идёт по инертной записи выражения, если прямой образец не совпал с активной.
          (nb (or nb
-                 (let ((al (if (equal? (rubi-rule-class r) 'inert) (rubi-inert-alias ne) #f)))
-                   (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f))))))
-         ; RUBI-15: продолжение перебора решений на канонической плоской форме (см. rubi-match-binds)
-         (nb (or nb (and (rubi-flat-fallback? r)
-                         (try (ac-match-prepared (rubi-prepared r) (rubi-flat-form ne) w) (lambda (err) #f))))))
+                 (let ((al (if (equal? (rubi-rule-class r) 'inert) (rubi-inert-alias fe) #f)))
+                   (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f)))))))
     (if nb (vset! sk 0 (cons nb (vref sk 0))))
     nb))
 
@@ -2573,6 +2536,13 @@
              (try (rubi-2f1-check f e x) (lambda (err) #f)))
         (rubi-hyp-exp-check f e x)
         (rubi-hyp2-fallback f e x)
+        ; RUBI-16: ответ с эллиптикой и ветвями √ (4.5.2.1 #40: коэффициент из Sqrt[...] и EllipticPi) формальная
+        ; численная сверка производной на пробных точках не берёт ('skip — точки вне области вещественности), а
+        ; финальная приёмка его принимает (int-check-F-final-ok?: при 'skip не отказ). Раньше поиск отвергал такой
+        ; ответ и уходил перебирать остальные правила (4.5.2.1/208: 100 млн шагов). У источника производной сверки
+        ; нет; принимаем то же, что примет финальная приёмка.
+        (and (equal? how 'skip) (rubi-has-ell? f)
+             (try (rubi-final-check-ok? f e x) (lambda (err) #f)))
         (rubi-expand-args-check f e x))))
 
 ; CONVEYOR.6.7.1: Simplify исходника (IUF.m:7459 и т. п.) приводит аргументы функций к одной форме:
@@ -2633,6 +2603,17 @@
 ; (risch-special, integrate) записывает корень степенью 1/2 — без канонизации один и тот же интеграл (∫e^(x²),
 ; 2.3 #11, ответ содержит Sqrt[Pi]) получал две разные записи в зависимости от пути решения. Канонизируется
 ; только корень атома (pi, 2, E): √(1/2·pi) и √(2/pi) в ответах Френеля остаются как есть (их так и ждут).
+; RUBI-16: после перевода тригонометрии мнимого аргумента в гиперболическую (ActivateTrig) ответ
+; может остаться с внешним множителем %i, который сокращается только после раскрытия по сумме:
+; −i·(i·Chi·sinh + i·Shi·cosh) → Chi·sinh + Shi·cosh (sf-real/3b; Simplify системы источника).
+; Раскрываем только ответ с %i и принимаем, если %i исчез; иначе — прежняя форма.
+(define (rubi-expand-imag-cancel e)
+  (if (contains-sym? e '%i)
+      (let* ((x (try (expand e) (lambda (err) #f)))
+             (y (and x (try (rubi-activate-trig x) (lambda (err) #f))))
+             (v (and y (try (simplify y) (lambda (err) #f)))))
+        (if (and v (not (contains-sym? v '%i))) v e))
+      e))
 (define (rubi-sqrt-atom-to-pow e)
   (cond ((not (pair? e)) e)
         ((and (equal? (car e) 'sqrt) (equal? (length e) 2) (not (pair? (cadr e))))
@@ -2803,9 +2784,7 @@
 ; RUBI.D2: нормализованный вход задачи (как его видит rubi-int) - для форм корпуса в диагностике
 (define (rubi-norm-form e)
   (let ((e0 (rubi-simplify-inert e 'x)))
-    (rubi-group-free
-     (rubi-exp-pi-reduce (rubi-norm-input e0 'x))
-     'x)))
+    (rubi-exp-pi-reduce (rubi-norm-input e0 'x))))
 
 (define (rubi-integrate* e x budget)
   (let* ((xx 'x)
@@ -2890,7 +2869,15 @@
                           (f2 (and f1 (car (capture-conditions (lambda () (rubi-final-check-ok? r2 (simplify ec) x)))))))
                      (if (and f1 f2)
                        ; TIDY.4: √u·√v → √c при числовом u·v, только при 'ok численной проверки свёрнутого (api.lisp)
-                       (integrate::int-fold-sqrts-checked r2 (simplify e) x)
+                       ; RUBI-16: форму с %i после ActivateTrig можно раскрыть и привести к вещественной
+                       ; (sf-real/3b: −i·(i·Chi·sinh + i·Shi·cosh) → Chi·sinh + Shi·cosh); принимаем её,
+                       ; только если она проходит те же две проверки, иначе оставляем r2.
+                       (let* ((rc (rubi-expand-imag-cancel r2))
+                              (okc (or (equal? rc r2)
+                                       (and (rubi-int-check-search rc ec x)
+                                            (car (capture-conditions
+                                                  (lambda () (rubi-final-check-ok? rc (simplify ec) x))))))))
+                         (integrate::int-fold-sqrts-checked (if okc rc r2) (simplify e) x))
                        ; RUBI.CH567.2: диагностика финальной приёмки — какой её шаг отверг ответ
                        ; (form: формальная проверка поиска, F: численная производная самого ответа).
                        (begin

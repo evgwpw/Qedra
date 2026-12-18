@@ -651,8 +651,8 @@
   (assert-equal -2 (rubi::rubi-numeric-factor (quote (+ (* -2 m) (* -4 n)))))
   (assert-equal (quote (+ m (* 2 n))) (rubi::rubi-nonnumeric-factors (quote (+ (* 2 m) (* 4 n)))))
   (assert-equal (quote (* 2 x)) (rubi::rubi-frac-part (quote (* 2 (+ 1/2 x)))))
-  ; группировка x-свободных множителей слагаемого: ?b в (* ?b x) берёт все
-  (assert-equal (quote (+ (* (* -1 r) x) (^ r 2) (^ x 2))) (rubi::rubi-group-free (quote (+ (* -1 r x) (^ r 2) (^ x 2))) (quote x))))
+  ; RUBI-16: каноническая форма сопоставления плоская (Flat Times/Plus источника; rubi-group-free снят)
+  (assert-equal (quote (+ (* -1 r x) (^ r 2) (^ x 2))) (rubi::rubi-flat-form (quote (+ (* -1 r x) (^ r 2) (^ x 2))))))
 
 (deftest "rubi/S12: PosQ/NegQ (PosAux), BinomialQ/TrinomialQ/MonomialQ по структуре, EqQ/NeQ с одним аргументом"
   ; PosQ/NegQ: число по знаку, символ положителен, произведение - по знаку множителей, сумма - по первому члену
@@ -818,13 +818,14 @@
     (assert-true (member? '(dead (^ x 3) 1 1) log))
     (assert-true (member? '(seen (^ x 3)) log))))
 
-; RUBI.D3: Plus во Flat (исходник Rubi) - `a_ + b_.*x_^2` берёт все x-свободные слагаемые как a_
-(deftest "rubi/D3: x-свободные слагаемые суммы группируются во вложенную сумму"
-  (assert-equal '(^ (+ (+ c (* -1 a d)) (* b (^ x 2))) -1/2)
-                (rubi::rubi-group-free '(^ (+ c (* -1 a d) (* b (^ x 2))) -1/2) 'x))
+; RUBI.D3/RUBI-16: Plus/Times источника — Flat для ВСЕХ образцов; обход rubi-group-free снят,
+; сопоставление идёт по канонической плоской записи (ac-norm), группами связывает MATCH.FLAT.
+(deftest "rubi/D3: каноническая форма сопоставления плоская (Flat Plus/Times, без rubi-group-free)"
+  (assert-equal '(^ (+ c (* -1 a d) (* b (^ x 2))) -1/2)
+                (rubi::rubi-flat-form '(^ (+ c (* -1 a d) (* b (^ x 2))) -1/2)))
   ; одно свободное слагаемое и сумма без x-зависимых не меняются
-  (assert-equal '(+ c (* b x)) (rubi::rubi-group-free '(+ c (* b x)) 'x))
-  (assert-equal '(+ c d) (rubi::rubi-group-free '(+ c d) 'x)))
+  (assert-equal '(+ c (* b x)) (rubi::rubi-flat-form '(+ c (* b x))))
+  (assert-equal '(+ c d) (rubi::rubi-flat-form '(+ c d))))
 
 ; RUBI.E1: EllipticF/E/Pi исходника Rubi принимают параметр m = k^2, наши elliptic-f/e/pi - модуль k
 (deftest "rubi/E1: перевод параметра m эллиптических функций в модуль k"

@@ -105,6 +105,43 @@ let private runLimited (who: string) (secs: float option) (steps: float option) 
     finally
         if not popped && stop () then Cancel.clear ()
 
+// STEPS.LIMIT.3: то же для бюджета работы (Cancel.pushWorkLimit) и потолка по часам
+let private runLimitedWork (secs: float option) (work: float option) (thunk: LispValue) : LispValue =
+    Cancel.stepSource <- stepsTotal
+    let prevT = secs |> Option.map Cancel.pushDeadline
+    let prevW = work |> Option.map (fun n -> Cancel.pushWorkLimit (int64 n))
+    let mutable popped = false
+    let stop () =
+        if popped then false
+        else
+            popped <- true
+            let expired =
+                (match prevT with Some p -> Cancel.ownExpired p | None -> false)
+                || (match prevW with Some p -> Cancel.ownWorkExpired p | None -> false)
+            (match prevT with Some p -> Cancel.popDeadline p | None -> ())
+            (match prevW with Some p -> Cancel.popWorkLimit p | None -> ())
+            expired
+    try
+        try
+            let v = Objects.applyHook thunk []
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else LispList [ LispSym "ok"; v ]
+        with
+        | :? Cancel.CancelledException ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+        | LispError (_, _, LispList [ LispSym "timeout"; _ ]) ->
+            if stop () then
+                Cancel.clear ()
+                LispList [ LispSym "timeout" ]
+            else reraise ()
+    finally
+        if not popped && stop () then Cancel.clear ()
+
 let all : (string * LispValue) list = [
     // (groebner-basis-raw многочлены порядок стратегия предел) — приведённый базис Грёбнера во внутреннем представлении
     // lib\groebner.lisp (F#-версия Бухбергера, Groebner.fs); стратегия — normal | sugar; предел — число редукций S-пар
@@ -160,8 +197,20 @@ let all : (string * LispValue) list = [
         | [t; n; thunk] ->
             runLimited "call-with-limits" (limitArg "call-with-limits" t) (limitArg "call-with-limits" n) thunk
         | _ -> failwith "call-with-limits: (call-with-limits секунды шаги thunk)")
+    // STEPS.LIMIT.3: (work-count) — работа: шаги (step-count total) + вес проверок F#-алгебры + умножения коэффициентов MPoly
+    // (Cancel.workNow); (call-with-work-limit секунды работа thunk) → (ok v) | (timeout) — бюджет на work-count (долгий together/НОД
+    // его расходует и прерывается), секунды — потолок по часам (#f — без него). Бюджет шагов Rubi (call-with-limits) алгебру не считает.
+    builtin "work-count" (fun _ ->
+        Cancel.stepSource <- stepsTotal
+        LispInteger (bigint (Cancel.workNow ())))
+    builtin "call-with-work-limit" (fun args ->
+        match args with
+        | [t; n; thunk] ->
+            runLimitedWork (limitArg "call-with-work-limit" t) (limitArg "call-with-work-limit" n) thunk
+        | _ -> failwith "call-with-work-limit: (call-with-work-limit секунды работа thunk)")
     builtin "step-count-reset!" (fun _ ->
         Cancel.rebaseStepLimit (stepsTotal ())
+        Cancel.rebaseWorkLimit (stepsTotal ())
         Debug.stepEval <- 0L
         Debug.stepBuiltin <- 0L
         Debug.stepMatch <- 0L

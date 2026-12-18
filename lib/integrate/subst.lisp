@@ -354,7 +354,7 @@
   (set! su-why 'no-u) (set! su-rank 0) (set! su-info '())
   (if (> su-depth 0)
       (begin (set! su-why 'nested) #f)
-      (let ((r (call-with-time-limit int-subst-time-limit
+      (let ((r (int-call-with-budget int-subst-time-limit
                                      (lambda () (try (su-run f x) (lambda (e) (set! su-why 'error) #f))))))
         (cond ((and (pair? r) (equal? (car r) 'ok))
                (if (cadr r) (begin (set! su-why #f) (cadr r)) #f))

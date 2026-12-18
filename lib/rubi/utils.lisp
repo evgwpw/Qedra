@@ -2468,7 +2468,14 @@
                 (w (if (and (equal? w u) (rubi-frac-power-in? u))
                         (try (factor u) (lambda (err) u))
                         w))
-                (v (if (<= (rubi-leaf-count w) (+ (rubi-leaf-count u) 2)) w u)))
+                ; RUBI-16: плоская форма входа (Flat источника) даёт меньший LeafCount, чем прежняя
+                ; перегруппированная запись, и порт-`together` без Simplify источника оставляет знаменатель
+                ; неразложенным (LeafCount[v] > LeafCount[u]+2); `factor` возвращает форму с меньшим LeafCount.
+                (w2 (if (<= (rubi-leaf-count w) (+ (rubi-leaf-count u) 2))
+                        w
+                        (let ((wf (try (factor w) (lambda (err) w))))
+                          (if (< (rubi-leaf-count wf) (rubi-leaf-count w)) wf w))))
+                (v (if (<= (rubi-leaf-count w2) (+ (rubi-leaf-count u) 2)) w2 u)))
            (if (or (rubi-sumq v)
                    (and (rubi-productq v)
                         (any? (lambda (f) (and (rubi-powerq f) (= (length f) 3)

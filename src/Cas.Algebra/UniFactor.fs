@@ -48,6 +48,8 @@ let mulP (p: int) (a: int[]) (b: int[]) : int[] =
     else
         let r = Array.zeroCreate<int64> (a.Length + b.Length - 1)
         for i in 0 .. a.Length - 1 do
+            Cancel.chargeAlgN (1L + int64 b.Length / 512L)   // STEPS.LIMIT.3: работа (≈ 5 нс на умножение по модулю p; единица ≈ 4 мкс)
+            Cancel.check ()
             if a.[i] <> 0 then
                 for j in 0 .. b.Length - 1 do
                     r.[i + j] <- (r.[i + j] + int64 a.[i] * int64 b.[j]) % int64 p
@@ -80,6 +82,8 @@ let divModP (p: int) (a: int[]) (b: int[]) : int[] * int[] =
         let q = Array.zeroCreate<int> (a.Length - db)
         let inv = int64 (invP p b.[db])
         for k in a.Length - 1 - db .. -1 .. 0 do
+            Cancel.chargeAlgN (1L + int64 db / 512L)   // STEPS.LIMIT.3: см. mulP
+            Cancel.check ()
             let c = r.[k + db] % int64 p * inv % int64 p
             q.[k] <- int c
             if c <> 0L then
@@ -191,6 +195,8 @@ let private mulM m (a: ZPoly) (b: ZPoly) : ZPoly =
     else
         let r = Array.create (a.Length + b.Length - 1) 0I
         for i in 0 .. a.Length - 1 do
+            Cancel.chargeAlgN (1L + int64 b.Length / 32L)   // STEPS.LIMIT.3: ≈ 0,1 мкс на умножение по модулю M
+            Cancel.check ()
             if not a.[i].IsZero then
                 for j in 0 .. b.Length - 1 do
                     r.[i + j] <- r.[i + j] + a.[i] * b.[j]
@@ -204,6 +210,8 @@ let private divModMonicM (m: BigInteger) (a: ZPoly) (h: ZPoly) : ZPoly * ZPoly =
         let r = Array.copy a
         let q = Array.create (a.Length - dh) 0I
         for k in a.Length - 1 - dh .. -1 .. 0 do
+            Cancel.chargeAlgN (1L + int64 dh / 32L)   // STEPS.LIMIT.3: ≈ 0,1 мкс на умножение по модулю M
+            Cancel.check ()
             let c = modM m r.[k + dh]
             q.[k] <- c
             if not c.IsZero then

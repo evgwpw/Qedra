@@ -26,7 +26,7 @@
 (define (dp-log! e) (set! dp-last-info (append dp-last-info (list e))))
 
 (define (dp-head? e h) (and (pair? e) (equal? (car e) h)))
-(define (dp-inf? v) (or (equal? v 'inf) (equal? v '-inf)))
+(define (dpar-inf? v) (or (equal? v 'inf) (equal? v '-inf)))
 (define (dp-q? c) (or (integer? c) (equal? (type-of c) 'rational)))
 (define (dp-num v) (let ((r (try (eval-num v) (lambda (e) #f)))) (if (and (number? r) (< (abs r) 1e300)) (* 1.0 r) #f)))
 (define (dp-factors e) (if (dp-head? e '*) (cdr e) (list e)))
@@ -37,7 +37,7 @@
 (define (dp-closed? e x)
   (and e (not (contains-sym? e x))
        (not (any? (lambda (h) (contains-sym? e h)) dp-bad-heads))
-       (not (dp-inf? e))))
+       (not (dpar-inf? e))))
 
 ; символы выражения (не головы), кроме x и констант
 (define (dp-syms e x)
@@ -190,7 +190,7 @@
 (define (definite-param-quad f x a b)
   (let* ((kind (cond ((and (equal? a '-inf) (equal? b 'inf)) 'line)
                      ((equal? b 'inf) 'up) ((equal? a '-inf) 'down) (else 'finite)))
-         (lo (if (dp-inf? a) 0.0 (dp-num a))) (hi (if (dp-inf? b) 0.0 (dp-num b)))
+         (lo (if (dpar-inf? a) 0.0 (dp-num a))) (hi (if (dpar-inf? b) 0.0 (dp-num b)))
          (fn (lambda (t) (dp-num (subst (list x t) f))))
          (scale (+ 1.0 (max (abs (or lo 0.0)) (abs (or hi 0.0))))))
     (and lo hi (or (not (equal? kind 'finite)) (< lo hi))
@@ -219,8 +219,8 @@
 (define (dp-check1 f x a b I ps vals)
   (let* ((env (map2 list ps vals))
          (g (simplify (subst env f)))
-         (an (if (dp-inf? a) a (simplify (subst env a))))
-         (bn (if (dp-inf? b) b (simplify (subst env b))))
+         (an (if (dpar-inf? a) a (simplify (subst env a))))
+         (bn (if (dpar-inf? b) b (simplify (subst env b))))
          (Iv (dp-num (subst env I)))
          (q (dp-try (lambda () (definite-param-quad g x an bn)))))
     (cond ((or (not q) (not Iv)) 'skip)
@@ -254,20 +254,20 @@
 
 ; значение выражения при p → p0 (подстановка, иначе предел; справа для конечного p0, параметр положителен)
 (define (dp-at e p p0)
-  (let ((v (and (not (dp-inf? p0)) (dp-try (lambda () (simplify (subst (list p p0) e)))))))
+  (let ((v (and (not (dpar-inf? p0)) (dp-try (lambda () (simplify (subst (list p p0) e)))))))
     (if (and v (dp-closed? v 'dp-none) (or (dp-num v) (pair? (dp-syms v 'dp-none))))
         v
-        (let ((l (dp-try (lambda () (call-quietly (lambda () (if (dp-inf? p0) (limit e p p0) (limit e p p0 'plus))))))))
+        (let ((l (dp-try (lambda () (call-quietly (lambda () (if (dpar-inf? p0) (limit e p p0) (limit e p p0 'plus))))))))
           (and (dp-closed? l 'dp-none) l)))))
 
 ; I(p0): f(x, p0) ≡ 0 → 0; иначе интеграл при p0 (для p0 = ∞ — только поточечный предел 0)
 (define (dp-value-at f x a b p p0 mode)
-  (if (dp-inf? p0)
+  (if (dpar-inf? p0)
       ; поточечный предел f → 0 при p → ∞ в пробных точках промежутка (мажоранта не доказывается — условие
       ; differentiation-under-integral и численная проверка ответа)
-      (let ((pts (cond ((and (dp-inf? a) (dp-inf? b)) '(-1 1/2 2))
-                       ((dp-inf? b) (map (lambda (t) (list '+ a t)) '(1/2 1 3)))
-                       ((dp-inf? a) (map (lambda (t) (list '- b t)) '(1/2 1 3)))
+      (let ((pts (cond ((and (dpar-inf? a) (dpar-inf? b)) '(-1 1/2 2))
+                       ((dpar-inf? b) (map (lambda (t) (list '+ a t)) '(1/2 1 3)))
+                       ((dpar-inf? a) (map (lambda (t) (list '- b t)) '(1/2 1 3)))
                        (else (map (lambda (t) (list '+ a (list '* t (list '- b a)))) '(1/3 1/2 2/3))))))
         (and (every? (lambda (t)
                        (let ((l (dp-try (lambda () (call-quietly (lambda () (limit (simplify (subst (list x t) f)) p 'inf)))))))
@@ -331,8 +331,8 @@
   (let* ((lim (lambda (pt side)
                 (let ((r (dp-try (lambda () (call-quietly (lambda () (if side (limit G x pt side) (limit G x pt))))))))
                   (and (dp-closed? r x) r))))
-         (gb (if (dp-inf? b) (lim b #f) (lim b 'minus)))
-         (ga (if (dp-inf? a) (lim a #f) (lim a 'plus))))
+         (gb (if (dpar-inf? b) (lim b #f) (lim b 'minus)))
+         (ga (if (dpar-inf? a) (lim a #f) (lim a 'plus))))
     (and gb ga (simplify (list '+ gb (list '* -1 ga))))))
 
 ; ---------- ОДУ по параметру и постоянная ----------
