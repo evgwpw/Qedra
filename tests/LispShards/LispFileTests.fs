@@ -135,13 +135,21 @@ let private slowCases : Set<string * string> =
           "pde-bvp2.lisp", "PDE.6b.2: полупрямая — постоянное g и общее f: g·erfc(x/(2√(kt))) + отражённая свёртка; нулевое g — как PDE.5"
           "pde-bvp2.lisp", "PDE.6b.2: цилиндр с φ — u(1) = 0, u(r,φ,2) = r cos φ, u(r,φ,0) = r sin φ: J₁ с sh по z; partial; подделки"
           "pde-bvp2.lisp", "PDE.6b.2: тепло в круге — две гармоники r cos φ + r² sin 2φ (две суммы); пропущенная гармоника → #f; единичный множитель R"
-          "pde-bvp2.lisp", "PDE.6b.2: полупрямая, u(0,t) = t, u(x,0) = 0 — интеграл Дюамеля с ядром x/(2√(πk)(t−τ)^{3/2})e^{−x²/(4k(t−τ))}, partial" ]
+          "pde-bvp2.lisp", "PDE.6b.2: полупрямая, u(0,t) = t, u(x,0) = 0 — интеграл Дюамеля с ядром x/(2√(πk)(t−τ)^{3/2})e^{−x²/(4k(t−τ))}, partial"
+          // DEF.PARAM: подделки с расходящимися/неберущимися J (каскад integrate до отказа) и квадратуры колебательного хвоста — секунды
+          "definite-param.lisp", "DEF.PARAM подделка: a/(1+a²x²), a·e^{−ax}, a·x·e^{−ax²} — вывод «0» отвергнут проверкой"
+          "definite-param.lisp", "DEF.PARAM подделка: ∫₀^π ln(1 − 2a cos x + a²) — 0 при a < 1, 2π ln a при a > 1: не одна формула"
+          "definite-param.lisp", "DEF.PARAM подделка: ∫₀^∞ (cos ax − cos bx)/x (условная сходимость) — отказ или ln(b/a)"
+          "definite-param.lisp", "DEF.PARAM подделка: ∫₀^∞ sin(ax)/x — разрыв по a в 0: отказ или π/2 (при a > 0)"
+          "definite-param.lisp", "DEF.PARAM подделка: ∫₀¹ (x² − 1)/(x ln x) расходится — ln s из ∂/∂s не выдаётся"
+          "definite-param.lisp", "DEF.PARAM: Фруллани ∫₀^∞ (e^{−ax} − e^{−bx})/x = ln(b/a) (постоянная из a = b)"
+          "definite-param.lisp", "DEF.PARAM: ∫₀^∞ (1 − cos ax)/x² = πa/2 (проверка — колебательный хвост, Ричардсон)" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер CI 2026-12-08, Release, с; пересчёт — tools/tests/shard-weights.mjs); не перечисленные — 1.
 let private fileWeights : Map<string, float> =
     Map [ "integrate-steps.lisp", 114.1; "mixed.lisp", 65.2; "dimensional.lisp", 44.5; "blake.lisp", 24.9; "integrate.lisp", 24.6; "pde-bvp.lisp", 24.3
-          "intdiv.lisp", 23.2; "risch.lisp", 21.2; "definite.lisp", 19.1; "ratint.lisp", 18.5; "heur.lisp", 18.2; "int-guard.lisp", 17.9
+          "intdiv.lisp", 23.2; "risch.lisp", 21.2; "definite.lisp", 19.1; "definite-param.lisp", 5.3; "ratint.lisp", 18.5; "heur.lisp", 18.2; "int-guard.lisp", 17.9
           "pde-selfsim.lisp", 15.8; "ansatz.lisp", 13.8; "algebra-steps.lisp", 12.2; "pde-transform.lisp", 11.4; "pde-green.lisp", 11.3; "complex-analysis.lisp", 10.8
           "dg-killing.lisp", 10.0; "intalg.lisp", 9.7; "pde-sep.lisp", 9.5; "multiint.lisp", 8.5; "integrate-rubi.lisp", 8.3; "chebyshev.lisp", 8.0
           "prob-func.lisp", 7.8; "int-subst-nested.lisp", 7.8; "cantor.lisp", 7.1; "two-rad.lisp", 6.9; "dg-cartan.lisp", 6.8; "curves.lisp", 6.6

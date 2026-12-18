@@ -707,6 +707,23 @@
        (let ((v (int-guard (lambda () (definite-by-residues e x a b)))))
          (and v (not (equal? v 'unknown)) v))))
 
+; DEF.PARAM: последняя ступень определённого интеграла — дифференцирование по параметру (lib/definite-param.lisp;
+; ответ только после сверки с квадратурой). Зовётся из int-definite-nofloor после int-dimensional-step, лишь когда весь прежний путь оставил
+; невычисленную форму (в т. ч. после отказа от значения с 0^(−k)) и расходимость не доказана; вложенные integrate
+; внутри ступени её не повторяют.
+(define (int-definite-param-stage e x a b r)
+  (if (and (int-unevaluated? r)
+           (not (let ((cv (int-guard (lambda () (definite-convergence e x a b))))) (and (pair? cv) (equal? (car cv) 'divergent)))))
+      (let ((v (int-guard (lambda () (definite-param e x a b)))))
+        (if v
+            (begin
+              (if (step-log-enabled?)
+                  (record-step 'di-method "Выбор метода" "приём Фейнмана (дифференцирование по параметру)"
+                               (list 'integral e x a b) v 'main))
+              v)
+            r))
+      r))
+
 (define (int-definite-raw e x a b)
   (let ((r (int-definite-raw1 e x a b)))
     (if (and (not (int-inf? a)) (not (int-inf? b)) (int-unevaluated? r))
@@ -756,8 +773,10 @@
   (let ((old int-no-refusal-steps))
     (set! int-no-refusal-steps #t)
     ; значение с делением на нуль (0^(−k), например atan(a/0) из подстановки) — не ответ: невычисленная форма
-    (unwind-protect (int-dimensional-step e x a b (let ((r (int-definite-raw e x a b)))
-                                                     (if (int-zero-div? r) (list 'integrate e x a b) r)))
+    (unwind-protect (int-definite-param-stage
+                     e x a b
+                     (int-dimensional-step e x a b (let ((r (int-definite-raw e x a b)))
+                                                     (if (int-zero-div? r) (list 'integrate e x a b) r))))
                     (set! int-no-refusal-steps old))))
 
 (define (int-parse-args e more)
