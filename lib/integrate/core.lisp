@@ -498,8 +498,14 @@
 ; переводится int-work-per-second (замер research/integration-suites/steps-limit-3.md); часы — только потолок от зависаний
 ; (int-clock-ceiling-factor × бюджет). Общий бюджет задачи (int-task-budget в api.lisp, int-time-limit) ограничивает и каждую
 ; ступень: ступень получает меньшее из своего бюджета и остатка задачи; остаток исчерпан — ступень не запускается.
-(define int-work-per-second 25000000)   ; медиана работы на секунду cpu, Release: 25,6 млн (290 задач ≥ 200 мс; p10 14, p90 52)
-(define int-clock-ceiling-factor 5)
+; STEPS.LIMIT.4 (research/integration-suites/steps-limit-4.md): после перевода умножений MPoly на учёт по длине чисел
+; (Cancel.mulWork) работа на секунду cpu стала ровнее и ниже (500 задач регрессионной выборки ≥ 200 мс: p10 9,7, p50 13,8,
+; p90 21,7 млн/с; при весе 45 было 14/26/63: задачи с малыми коэффициентами — 100 млн/с, их стадии сдавались в 3–5 раз раньше
+; срока, 113 сертификатов). Перевод — верхний край (24 млн): стадия не сдаётся раньше срока на задачах с дешёвой работой;
+; недоучтённую работу (together/simplify над радикалами и экспонентами, 6.7.1: 2–3 млн/с) держит потолок по часам,
+; 1,5 × бюджет (было 5 ×: ступень Риша 6 с шла 30–40 с и съедала время Rubi).
+(define int-work-per-second 24000000)
+(define int-clock-ceiling-factor 1.5)
 (define int-task-work-end #f)   ; граница work-count общего бюджета задачи (#f — бюджета задачи нет)
 (define (int-task-left-seconds)
   (and int-task-work-end (/ (- int-task-work-end (work-count)) int-work-per-second)))

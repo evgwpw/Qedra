@@ -83,7 +83,10 @@ let rec mulConst (q: Q) (p: MPoly) : MPoly =
 let rec mul (a: MPoly) (b: MPoly) : MPoly =
     match a, b with
     | Const x, Const y ->
-        Cancel.chargeAlg ()                   // STEPS.LIMIT.3: работа алгебры — в бюджет работы каскада (не в шаги Rubi)
+        // STEPS.LIMIT.3/4: работа алгебры — в бюджет работы каскада (не в шаги Rubi), по длине операндов (Cancel.chargeMulBits)
+        let (xn: BigInteger), (xd: BigInteger) = x
+        let (yn: BigInteger), (yd: BigInteger) = y
+        Cancel.chargeMulBits (xn.GetBitLength() + xd.GetBitLength() + yn.GetBitLength() + yd.GetBitLength())
         Const (ratMul x y)
     | Poly (v, ca), Poly (w, cb) when v = w ->
         let res = Array.create (ca.Length + cb.Length - 1) zero

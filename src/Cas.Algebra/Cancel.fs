@@ -79,7 +79,7 @@ let ownStepsExpired (_prev: int64, _prevReason: string, own: int64) : bool = ste
 let rebaseStepLimit (removed: int64) : unit =
     if stepLimit <> System.Int64.MaxValue then stepLimit <- stepLimit - removed
 
-// Бюджет работы (STEPS.LIMIT.3): шаги + работа алгебры F# (algWork — число умножений коэффициентов в MPoly, × algWeight).
+// Бюджет работы (STEPS.LIMIT.3): шаги + работа алгебры F# (algWork — единицы UniFactor/Expand, × algWeight; mulWork — MPoly, ниже).
 // Шаговый бюджет Rubi (stepLimit) алгебру не считает (шаг CHECKWORK), бюджеты каскада integrate — считают: иначе долгий
 // together/НОД внутри ступени не расходует её бюджет и держит часы (research/integration-suites/steps-limit-3.md).
 // workLimit = Int64.MaxValue — бюджета нет. Вложенный бюджет не продлевает внешний.
@@ -91,11 +91,18 @@ let mutable workLimitReason : string = ""
 // на шаг типичной задачи каскада (steps-limit-3.md)
 let algWeight : int64 = 45L
 
-let workNow () : int64 = stepsNow () + algWork * algWeight
+// STEPS.LIMIT.4: умножение коэффициентов MPoly учитывается сразу в шагах и по размеру операндов (mulWork), а не единым весом algWeight:
+// на задачах с малыми коэффициентами (Риш/структура тригонометрии: 3–5 млн умножений за 1–2 с, время почти целиком в шагах
+// вычислителя ≈ 0,07 мкс) вес 45 завышал работу в 10–20 раз, и стадия сдавалась в 3–4 раза раньше срока (113 потерянных
+// сертификатов неэлементарности, research/integration-suites/steps-limit-4.md). Стоимость умножения в ℚ растёт с длиной чисел:
+// 1 шаг + 1 шаг на 16 бит суммарной длины числителей и знаменателей обоих сомножителей (малые — ≈ 1–5 шагов, 200 бит — ≈ 13).
+let mutable mulWork : int64 = 0L
 
-// Учёт умножения коэффициентов (горячий путь MPoly.mul: одно сложение)
-let inline chargeAlg () : unit = algWork <- algWork + 1L
+let workNow () : int64 = stepsNow () + algWork * algWeight + mulWork
+
+// Учёт работы алгебры: единицы по 45 шагов (UniFactor, Expand) и умножение коэффициентов MPoly по длине операндов (в битах)
 let chargeAlgN (n: int64) : unit = algWork <- algWork + n
+let chargeMulBits (bits: int64) : unit = mulWork <- mulWork + 1L + (bits >>> 4)
 
 let pushWorkLimit (n: int64) : int64 * string * int64 =
     let prev = workLimit
