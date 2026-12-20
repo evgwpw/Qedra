@@ -552,16 +552,23 @@
 
 ; ---------- INT.FIX3.b: ветвь логарифма — честное условие x > 0 ----------
 
-(deftest "INT.FIX3.b: ответ с log(x²) → 2log x верен только при x > 0 — условие записано"
-  ; невязка F′ − f на отрицательных точках есть, на положительных сходится → условие, а не молчаливый ответ
+(deftest "INT.FIX3.b: ответ с log(x²) точен и при x < 0 (константа ветви) — условие не требуется"
+  ; RISCH.BRANCH.CONST (tower.lisp): разность log(x²) − 2·log x входит константой %bcN, поэтому условие x > 0 не нужно:
+  ; производная ответа совпадает с f и на отрицательных точках, int-check принимает
   (let* ((e (math-eval "(2*log(x^2)-6*x^8-8*x-2)/(x*log(x^2)+x^9+4*x^3-8*x^2)"))
-         (cc (capture-conditions (lambda () (integrate e 'x)))))
-    (assert-true (pair? (cadr cc)))
-    (assert-equal (car (car (car (cadr cc)))) '>))
-  ; разложение произведения логарифмов: log(x³−x) → log x + log(−1+x) + log(1+x)
+         (cc (capture-conditions (lambda () (integrate e 'x))))
+         (F (car cc)))
+    (assert-true (not (contains-sym? F 'integrate)))
+    (assert-true (int-check F e 'x))
+    (assert-equal (cadr cc) '())
+    (let* ((env (list (list 'x -2.5)))
+           (u (eval-num (subst env e))) (v (eval-num (subst env (diff 'x F)))))
+      (assert-true (< (abs (- u v)) (* 0.000001 (+ 1 (abs u)))))))
+  ; разложение произведения логарифмов: log(x³−x) — ответ также без условия
   (let* ((e (math-eval "((x^5-x^3)*log(x^3-x)+(-x^6+x^5+x^4-x^3)*exp(x)-8*x^5+6*x^3-4*x^2+4)/(x^7-x^5)"))
          (cc (capture-conditions (lambda () (integrate e 'x)))))
-    (assert-true (pair? (cadr cc)))))
+    (assert-true (int-check (car cc) e 'x))
+    (assert-equal (cadr cc) '())))
 
 (deftest "INT.FIX3.b: без ветви условия не появляется"
   (assert-equal (cadr (capture-conditions (lambda () (integrate (math-eval "x^2") 'x)))) '())

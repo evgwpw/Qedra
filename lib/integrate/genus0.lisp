@@ -153,6 +153,24 @@
        (let ((dg (try (degree (expand P) x) (lambda (e) #f))))
          (and dg (or (= dg 1) (= dg 2))))))
 
+; RISCH.ONLY.REST (3): род 0 вне коник с некратными корнями — y^q = P, P линейный (deg 1, кратных корней нет)
+; при любом q ≥ 2: кривая рациональна (для q = 2 линейный случай уже покрыт gn-conic?)
+(define (gn-genus0-linear? P q x)
+  (and (> q 1) (polynomial? P x)
+       (let ((dg (try (degree (expand P) x) (lambda (e) #f))))
+         (and dg (= dg 1)))))
+
+; (gn-linear-param P q x) → (xt yt inv) | #f: P = c1·x + c0 (числовые c1 ≠ 0, c0) — тривиальная
+; параметризация x = (t^q − c0)/c1, y = t, обратно t = y (кривая y^q = P(x) рациональна при любом q)
+(define (gn-linear-param P q x)
+  (let ((Pe (expand P)))
+    (and (polynomial? Pe x)
+         (let ((dg (try (degree Pe x) (lambda (e) #f)))
+               (c1 (try (coeff Pe x 1) (lambda (e) #f)))
+               (c0 (try (coeff Pe x 0) (lambda (e) #f))))
+           (and dg (= dg 1) (number? c1) (number? c0) (not (= c1 0))
+                (list (simplify (list '/ (list '- (list '^ 't q) c0) c1)) 't 'y))))))
+
 ; ---------- параметризация с обратной и ветвью ----------
 
 ; R3.1: (gn-param P q x) → (xt yt inv mode) | #f — кривая y^q = P(x) рода 0 по параметру 't:
@@ -164,11 +182,12 @@
          (fb (if (and (list? par) (= (length par) 2)
                       (parametrization-check F x y par 't))
                  par
-                 (gn-superelliptic Pe x y q))))
+                 (or (gn-linear-param Pe q x)
+                     (gn-superelliptic Pe x y q)))))
     (if (not fb)
         #f
         (let* ((xt (nth fb 0)) (yt (nth fb 1))
-               (inv (if (= (length fb) 4) (nth fb 2) 'unknown))
+               (inv (if (>= (length fb) 3) (nth fb 2) 'unknown))
                (inv (if (equal? inv 'unknown)
                         (parametrize-curve-inverse F x y 't (list xt yt))
                         inv))

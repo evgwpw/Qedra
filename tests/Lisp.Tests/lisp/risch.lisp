@@ -250,18 +250,20 @@
     (assert-true (rt-eq? (rt-dth r 1) (list '* '(^ x -1) (list '^ (rt-th r 0) -1))))
     (assert-true (rt-back-ok? '(log (log x)) r))))
 
-(deftest "риш/башня: log(x²) = 2·log x (factor-list)"
+(deftest "риш/башня: log(x²) = 2·log x + const ветви (factor-list)"
   (let ((r (rt-build '(log (^ x 2)))))
     (assert-equal (rt-kinds r) '(log))
     (assert-equal (rt-arg r 0) 'x)
-    (assert-true (rt-eq? (cadr r) (list '* 2 (rt-th r 0))))))
+    (assert-true (rt-eq? (cadr r) (list '+ '%bc1 (list '* 2 (rt-th r 0)))))
+    (assert-equal risch::rs-branch-defs '((%bc1 (+ (* -2 (log x)) (log (^ x 2))))))))
 
 (deftest "риш/башня: log x + log(x+1) и log(x(x+1)) — одна и та же башня из двух уровней"
   (let ((r1 (rt-build '(+ (log x) (log (+ x 1))))) (r2 (rt-build '(log (* x (+ x 1))))))
     (assert-equal (rt-kinds r1) '(log log))
     (assert-true (rt-eq? (rt-dth r1 1) '(^ (+ x 1) -1)))
     (assert-equal (car r1) (car r2))
-    (assert-true (rt-eq? (cadr r2) (list '+ (rt-th r2 0) (rt-th r2 1))))))
+    (assert-true (rt-eq? (cadr r1) (list '+ (rt-th r1 0) (rt-th r1 1))))
+    (assert-true (rt-eq? (cadr r2) (list '+ '%bc1 (rt-th r2 0) (rt-th r2 1))))))
 
 (deftest "риш/башня: константы ветвей — log(2x) = θ + log 2, log 12 по простым"
   (let ((r (rt-build '(+ (log x) (log (* 2 x))))))
@@ -1668,6 +1670,15 @@
 
 (deftest "r4/риш: ((√(3+2√2) − 1 − √2)·e^{x²} + x) → x²/2"
   (assert-equal (risch-integrate (list '+ (list '* rt-hz-denest '(exp (^ x 2))) 'x) 'x) '(* 1/2 (^ x 2))))
+
+(deftest "r4/риш: скрытый нуль без ядер после const-clean не вызывает каскад integrate"
+  ; после const-clean остаётся sqrt(x) (не рациональная база и не ядро Риша): риш-интегратор отказывает,
+  ; а не берёт 2/3·x^(3/2) каскадом
+  (let ((e (list '+ (list '* rt-hz-log '(exp (^ x 2))) '(sqrt x))))
+    (assert-true (not (risch-integrate e 'x)))
+    (let ((r (risch-only e 'x)))
+      (assert-true (pair? r))
+      (assert-equal (car r) 'integrate))))
 
 (deftest "r4/риш: ненулевая константа при неэлементарном — остаток остаётся"
   (let ((r (risch-integrate '(+ (* (+ (log 6) 1) (exp (^ x 2))) x) 'x)))

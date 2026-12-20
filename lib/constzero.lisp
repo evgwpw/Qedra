@@ -503,18 +503,22 @@
   (cond ((cz-rat? c) c)
         ((not (const-closed? c)) 'unknown)
         (else
-         (let ((s (try (cz-norm c) (lambda (err) c))))
-           (cond ((cz-rat? s) s)
-                 ((equal? (type-of s) 'algebraic) 'no)
-                 ((equal? (const-class s) 'transcendental) 'no)
+         (let* ((cx (try (cz-cx c) (lambda (err) #f)))
+                (imz (and cx (const-zero? (cadr cx)))))
+           (cond ((equal? imz #f) 'no)                               ; Im ≠ 0 доказано — не вещественное, не рациональное
                  (else
-                  (let ((X (const-enclosure s 50)))
-                    (if (not X)
-                        'unknown
-                        (let ((r (cz-simplest-in X)))
-                          (cond ((> (denom r) 1000000000000) 'no)
-                                ((equal? (const-zero? (list '+ s (list '* -1 r))) #t) r)
-                                (else 'unknown)))))))))))
+                  (let ((s (try (cz-norm c) (lambda (err) c))))
+                    (cond ((cz-rat? s) s)
+                          ((equal? (type-of s) 'algebraic) 'no)
+                          ((equal? (const-class s) 'transcendental) 'no)
+                          (else
+                           (let ((X (const-enclosure s 50)))
+                             (if (not X)
+                                 'unknown
+                                 (let ((r (cz-simplest-in X)))
+                                   (cond ((> (denom r) 1000000000000) 'no)
+                                         ((equal? (const-zero? (list '+ s (list '* -1 r))) #t) r)
+                                         (else 'unknown))))))))))))))
 
 ; ---------- классификация: алгебраическое / трансцендентное / неизвестно ----------
 (define (cz-alg-expr? e)

@@ -183,6 +183,9 @@
 ; ---------- 6. обратная подстановка ----------
 (define (rs-back-subst e tb)
   (simplify (foldl (lambda (acc entry) (replace-expr acc (car entry) (cadr entry))) e tb)))
+; подстановка определений констант ветви %bcN (ядро/значение в башне)
+(define (rs-branch-subst e)
+  (foldl (lambda (acc d) (replace-expr acc (car d) (cadr d))) e rs-branch-defs))
 
 ; новый уровень: свежий θ, уровень в башне, запись в таблице (исходное выражение — через обратную подстановку аргумента)
 (define (rs-new-level st kind arg)
@@ -256,10 +259,31 @@
          (fs2 (cond (neg (cons (list (simplify (list '* c (car (car fs)))) (cadr (car fs))) (cdr fs)))
                     (whole (list (list a 1)))
                     (else fs)))
+         ; log(exp u) = u на вещественной оси — разложение точное, константа ветви не нужна
+         (exp-factor (and (= (length fs2) 1) (equal? (cadr (car fs2)) 1) (symbol? (car (car fs2)))
+                          (let ((lv (rs-level-of (car st) (car (car fs2)))))
+                            (and lv (equal? (rs-level-kind lv) 'exp)))))
          (r (rs-log-factors st fs2 (list (rs-log-const (if (or neg whole) 1 c))))))
     (if (not (rs-log-split-exact? (car r) fs2 (if (or neg whole) 1 c)))
-        (set! rs-inexact-logs (cons k rs-inexact-logs)))
-    (rs-st-map (car r) k (cadr r))))
+        (begin
+          (set! rs-inexact-logs (cons k rs-inexact-logs))
+          ; RISCH.BRANCH.CONST: для логарифма вне exp в f входит сама разность ветвей
+          ; log u − (θ-часть разложения) (локально постоянная, вместе с log c); обозначаем её %bcN
+          ; и подставляем выражение в ответе. Постоянные слагаемые разложения поглощаются %bcN,
+          ; чтобы не добавлять лишних символов в поле констант.
+          ; В аргументе exp разность ветвей учитывает rs-exp-kernel-exact (множитель ветви степени).
+          (if (and (member? k rs-direct-logs) (not exp-factor))
+              (let* ((bc (string->symbol (string-append "%bc" (to-string (+ 1 (length rs-branch-defs))))))
+                     (val (cadr r))
+                     (tw (car (car r)))
+                     (vars (rs-vars tw))
+                     (vdep (simplify (cons '+ (filter (lambda (t) (any? (lambda (v) (contains-sym? t v)) vars))
+                                                      (rs-sum-terms val)))))
+                     (def (simplify (list '- k (rs-back-subst vdep (caddr (car r)))))))
+                (set! rs-branch-defs (cons (list bc def) rs-branch-defs))
+                (rs-st-map (car r) k (simplify (list '+ vdep bc))))
+              (rs-st-map (car r) k (cadr r))))
+        (rs-st-map (car r) k (cadr r)))))
 
 ; RISCH.ONLY.FIX: разбиение log(c·∏pᵢ^mᵢ) = log c + Σ mᵢ·log pᵢ верно лишь с точностью до локально постоянного слагаемого
 ; (2πi·k: log(x²) = 2·log x + 2πi при x < 0; log(c·x) при c < 0). Для самого логарифма это константа интегрирования, но
@@ -267,6 +291,8 @@
 ; считается, только если множитель один, кратности 1, константа c — положительное рациональное (или вошла в множитель),
 ; множитель — не θ экспоненты и не совпадает со старым логарифмом с точностью до непостоянной/отрицательной константы.
 (define rs-inexact-logs '())                                         ; ядра log, разбитые не тождественно (в текущем построении)
+(define rs-branch-defs '())                                          ; константы ветви ((%bcN . выражение-в-x) …) для обратной подстановки
+(define rs-direct-logs '())                                          ; log-ядра вне аргументов exp (их разность ветвей входит в f)
 (define (rs-log-split-exact? st fs c)
   (and (= (length fs) 1) (equal? (cadr (car fs)) 1) (rational-number? c) (> c 0)
        (let* ((tw (car st)) (p (car (car fs))) (lv (and (symbol? p) (rs-level-of tw p))))
@@ -467,12 +493,13 @@
           ((equal? (car k) 'log) (rs-log-kernel st k a))
           (else (rs-exp-kernel-exact st k a)))))
 
-; RISCH.ONLY.FIX: exp-ядро, в показателе которого есть неточно разбитый логарифм (u^n, n нецелое, u = b·x², (x+1)/x, …),
-; — гиперэкспоненциальный мономом θ с Dθ/θ = Dη: Риш считает по η, но в таблицу обратной подстановки идёт САМА функция
-; u^n, делённая на вынесенный множитель (b^p): θ = (b·x²)^p/b^p, а не x^{2p}. Тогда ответ верен при всех x (вынесенный
-; множитель и θ дают ровно исходное ядро). Если ядро выразилось через уже построенные уровни (зависимая ветвь), значение
-; обязано совпасть с ядром тождественно (частное упрощается в 1), иначе частное — локально постоянный множитель
-; неизвестного знака/ветви, и честный ответ — «не знаю».
+; RISCH.ONLY.FIX + RISCH.BRANCH.CONST: exp-ядро, в показателе которого есть неточно разбитый логарифм (u^n, n нецелое,
+; u = b·x², (x+1)/x, …), — гиперэкспоненциальный моном θ с Dθ/θ = Dη: Риш считает по η, но в таблицу обратной
+; подстановки идёт САМА функция u^n, делённая на вынесенный множитель (b^p): θ = (b·x²)^p/b^p, а не x^{2p}.
+; Если ядро выразилось через уже построенные уровни (зависимая ветвь), частное «ядро / значение-в-башне» —
+; локально постоянный множитель ветви (D = 0 на интервалах постоянной ветви): обозначаем его константой %bcN
+; (с определением-отношением) и умножаем на неё значение ядра, чтобы поле считало ровно исходное ядро;
+; при обратной подстановке %bcN заменяется выражением. Если частное упрощается в 1, константа не нужна.
 (define (rs-exp-branch-sensitive? k x)
   (any? (lambda (k2) (rs-member k2 rs-inexact-logs)) (rs-kernels (cadr k) x)))
 
@@ -482,15 +509,22 @@
         st2
         (let* ((tb2 (caddr st2))
                (v (cadr (assoc k (cadr st2))))
-               (vx (simplify (rs-tidy (rs-back-subst v tb2))))
+               (vx (simplify (rs-tidy (rs-branch-subst (rs-back-subst v tb2)))))
                (kx (simplify (rs-tidy k))))
           (if (> (length (rs-levels (car st2))) (length (rs-levels (car st))))
               (let ((en (car tb2)))                                    ; новый уровень — первая запись таблицы
                 (rs-st (car st2) (cadr st2)
                        (cons (list (car en) (simplify (list '* (rs-tidy (cadr en)) kx (list '^ vx -1)))) (cdr tb2))))
-              (if (equal? (simplify (list '* kx (list '^ vx -1))) 1)
-                  st2
-                  (rs-fail "степень с нецелым показателем выражена через другой уровень с точностью до множителя ветви — не знаю" k)))))))
+              (let ((ratio (simplify (list '* kx (list '^ vx -1)))))
+                (if (equal? ratio 1)
+                    st2
+                    ; RISCH.BRANCH.CONST: частное — локально постоянный множитель ветви (D ratio = 0 на интервалах
+                    ; постоянной ветви); выносим его константой %bcN и подставляем выражение при обратной подстановке.
+                    (let ((bc (string->symbol (string-append "%bc" (to-string (+ 1 (length rs-branch-defs)))))))
+                      (set! rs-branch-defs (cons (list bc ratio) rs-branch-defs))
+                      (rs-st (car st2)
+                             (cons (list k (simplify (list '* bc v))) (cadr st2))
+                             (caddr st2))))))))))
 
 ; INT.UNINT.2c (C1): tan-уровень разрешён не только верхним: над exp/log/atan он трансцендентен
 ; (критерий — «exp(2ib) трансцендентен над K(i)» при b ∈ K без atan-уровней; второй tan/atan рядом с tan
@@ -506,12 +540,22 @@
                                  (not (contains-sym? (rs-level-arg lv) (car (car tl))))))
                 (cdr tl)))))
 
+; log-ядра вне аргументов exp: только для них разность ветвей входит в f напрямую
+(define (rs-direct-logs-of e x)
+  (cond ((not (pair? e)) '())
+        ((equal? (car e) 'exp) '())
+        (else (append (if (and (equal? (car e) 'log) (contains-sym? e x)) (list e) '())
+                      (apply append (map (lambda (a) (rs-direct-logs-of a x)) (cdr e)))))))
+
 (define (rs-build-once e x gens)
   (set! rs-prep-log-used #f)
   (set! rs-inexact-logs '())
+  (set! rs-branch-defs '())
   (let* ((p (rs-prep (rs-trig-rewrite e x) x))
          (gk (map (lambda (g) (rs-prep g x)) gens))
          (ks (rs-unique (apply append (map (lambda (z) (rs-kernels z x)) (cons p gk)))))
+         (_ (set! rs-direct-logs (rs-unique (append (rs-direct-logs-of p x)
+                                                     (apply append (map (lambda (z) (rs-direct-logs-of z x)) gk))))))
          (st (foldl rs-process-kernel (rs-st (rs-tower x) '() '()) (rs-order-kernels ks gk x)))
          (f (simplify (rs-rw p (cadr st))))
          (keep (rs-used-thetas (reverse (rs-levels (car st))) (list f)))

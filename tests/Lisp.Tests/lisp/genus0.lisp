@@ -68,3 +68,15 @@
       (assert-equal '(ok #f) r))
     (let ((r (call-with-time-limit 1 (lambda () (integrate::alg-int-strategy e 'x 0)))))
       (assert-equal '(ok #f) r))))
+
+; RISCH.ONLY.REST (3): род 0 вне коник с некратными корнями — линейный P при любом q ≥ 2
+(deftest "genus0: линейный P при q ≥ 3 — параметризация и признаки"
+  (assert-true (integrate::gn-genus0-linear? '(+ 2 (* 3 x)) 3 'x))
+  (assert-true (integrate::gn-genus0-linear? '(+ 1 x) 4 'x))
+  (assert-equal #f (integrate::gn-genus0-linear? '(+ 1 (^ x 2)) 3 'x))
+  (assert-equal #f (integrate::gn-genus0-linear? '(+ 1 x) 1 'x))
+  (let* ((F '(- (^ y 3) (+ 2 (* 3 x))))
+         (pp (integrate::gn-param '(+ 2 (* 3 x)) 3 'x)))
+    (assert-true (pair? pp))
+    (assert-true (parametrization-check F 'x 'y (list (car pp) (cadr pp)) 't))
+    (assert-equal 'principal (nth pp 3))))

@@ -594,7 +594,7 @@
               (else (cons (car e) args))))))
 
 (define (rs-finish-plain e table x k)
-  (simplify (rs-tidy (replace-expr (if (equal? k 0) (rs-back-subst e table) (rs-subst-tan-variant e table k))
+  (simplify (rs-tidy (replace-expr (rs-branch-subst (if (equal? k 0) (rs-back-subst e table) (rs-subst-tan-variant e table k)))
                                    rs-tv (integrate::int-fresh-t e x)))))
 ; 21k″: башня с tan — из нескольких равных обратных подстановок (tan w; sin 2w/(1+cos 2w); (1−cos 2w)/sin 2w) берётся самая короткая
 (define (rs-finish-expr e table x)
@@ -733,7 +733,8 @@
     (if (cadr cl) (set! rs-zero-unknown #t))
     (let ((r (cond ((equal? e1 0) 0)
                    ((and (not (equal? e1 e)) (not (rs-has-kernel? e1 x)))
-                    (let ((v (integrate e1 x))) (and (not (contains-sym? v 'integrate)) v)))
+                    ; RISCH.ONLY.REST (4): после const-clean ядер нет — только рациональная база Риша, без каскада integrate
+                    (rs-only-rational e1 x))
                    (else (rs-run-core e1 x)))))
       (let ((unk rs-zero-unknown) (ne rs-ne-proved))
         (set! rs-zero-unknown saved)
@@ -748,6 +749,10 @@
     (and r (begin (rs-replay (cadr cc)) (rs-conclude e x (car r) (cadr r))))))
 
 ; стратегия каскада: последняя, только d = 0 и только если есть exp/log/степень с x в показателе
+; кэш ответа предпроверки: int-risch, дойдя до формы, не гоняет Риш второй раз (INT.UNINT.2a: precheck -> go)
+(define rs-precheck-cache #f)
+(define (rs-precheck-clear!) (set! rs-precheck-cache #f))
+
 (define (int-risch e x d)
   (and (= d 0) (equal? (algorithm 'risch) 'on) (rs-has-kernel? e x) (not (rs-hyp-log? e))
        (with-step ('risch "Алгоритм Риша" (integrate::int-form e x)
@@ -758,7 +763,15 @@
            (set! rs-notes '())
            (set! rs-tan-used #f)
            (set! rs-ne-reason-last #f)
-           (let ((r (call-quietly (lambda () (rs-run e x)))))
+           (let* ((cch (and (not (step-log-enabled?)) rs-precheck-cache
+                            (equal? (car rs-precheck-cache) e) (equal? (cadr rs-precheck-cache) x)
+                            rs-precheck-cache))
+                  (r (if cch
+                         (begin
+                           (set! rs-precheck-cache #f)
+                           (rs-replay (nth cch 3))
+                           (nth cch 2))
+                         (call-quietly (lambda () (rs-run e x))))))
              (set! rs-log? #f)
              (if (and r rs-tan-used) (set! rs-tan-flag #t))
              (if r (rs-flush-notes!))
@@ -819,7 +832,11 @@
                          (begin (rs-replay (cadr cc)) F))))
                  ((rs-ne-known? (simplify e) x)
                   (or (and rs-rde-partials? (rs-precheck-partial e x)) #t))
-                 (else #f))))))
+                 (else
+                  ; полный ответ, не прошедший ветку log+trig: сохраняем для int-risch (там он иначе считается второй раз)
+                  (if (and r (not (contains-sym? r 'integrate)))
+                      (begin (set! rs-precheck-cache (list e x r (cadr cc))) #f)
+                      #f)))))))
 
 ; частичный ответ при полном доказательстве: прямой запуск int-risch (журнал шагов и условия — как у стратегии каскада)
 (define (rs-precheck-partial e x)
@@ -879,14 +896,15 @@
                       (rs-only-algebraic en x u)
                       u))))))
 
-; кривая y^q = P рода 0 (кратный корень P или гладкая коника): рациональная параметризация (integrate::gn-param) сводит
+; кривая y^q = P рода 0 (кратный корень P, гладкая коника или линейный P при q ≥ 2): рациональная параметризация (integrate::gn-param) сводит
 ; ∫R(x, y) dx к рациональной функции параметра t — её интеграл берёт та же база Риша (rs-only-rational), не каскад;
 ; ответ — с сертификатом производной (gn-ok?) и int-check. Идёт до алгебраической части: на кривой рода 0 её отказ
 ; не должен давать сертификат раньше ответа.
 (define (rs-only-genus0 e x)
   (let ((sr (and (integrate::int-algebraic-in? e x) (integrate::gn-single-radical e))))
     (and sr (pair? (cdr sr))
-         (or (integrate::gn-repeated? (car sr) x) (integrate::gn-conic? (car sr) (cadr sr) x))
+         (or (integrate::gn-repeated? (car sr) x) (integrate::gn-conic? (car sr) (cadr sr) x)
+             (integrate::gn-genus0-linear? (car sr) (cadr sr) x))
          (let ((r (call-quietly
                    (lambda ()
                      (int-guard

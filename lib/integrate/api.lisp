@@ -166,6 +166,7 @@
 ; считаем «не доказано» (#f) и идём обычным каскадом: верный ответ не теряется, NE не подменяется.
 (define int-precheck-limit 2.5)
 (define (int-precheck n x)
+  (risch::rs-precheck-clear!)
   (let ((r (unwind-protect
              (int-call-with-budget int-precheck-limit
                                    (lambda () (int-guard-raw (lambda () (risch::rs-precheck-ne n x)))))
@@ -1359,6 +1360,8 @@
                                    (int-in-task (lambda () (int-heur-fallback f x)))
                                    (int-in-task (lambda () (int-invsub-fallback f x)))
                                    (int-in-task (lambda () (int-trigalg-fallback f x)))
+                                   (int-in-task (lambda () (int-mixed-fallback f x)))
+                                   (int-in-task (lambda () (int-powsubst-fallback f x)))
                                    (int-in-task (lambda () (int-ansatz-fallback f x)))
                                    (int-in-task (lambda () (int-partial-fallback f x)))
                                    (begin (int-note-refusal-steps f x)

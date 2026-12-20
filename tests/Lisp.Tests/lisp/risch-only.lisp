@@ -14,7 +14,7 @@
   (let ((r (nft-ro "exp(x)/x^2")))
     (assert-true (contains-sym? (car r) 'integrate))
     (assert-true (any? (lambda (c) (equal? (car c) 'risch-nonelementary)) (cadr r))))
-  (let ((r (nft-ro "(1+x)^(1/3)/x")))
+  (let ((r (nft-ro "(x^2+1)^(1/3)/x")))
     (assert-equal (car (car r)) 'integrate)
     (assert-equal (cadr r) '())))
 
@@ -30,8 +30,9 @@
   (assert-true (nft-ro-dok? "x^3*(b*x^2)^p" '((x -1.3) (b 1.1) (p 0.35))))
   (assert-true (nft-ro-dok? "(c*x^2)^p*(a + b*x)^(-2*p - 2)" '((x -3.7) (a 2.3) (b 1.1) (c 0.7) (p 1.5))))
   (assert-true (nft-ro-dok? "(c*x)^p" '((x 1.3) (c -0.9) (p 0.45))))
-  ; (c·x²)^p·x^p: (c·x²)^p выражен через x^p с множителем ветви — «не знаю», а не c^p·x^(3p+1)/(3p+1)
-  (assert-equal (car (car (nft-ro "(c*x^2)^p*x^p"))) 'integrate))
+  ; (c·x²)^p·x^p: константа ветви — теперь ответ, а не «не знаю»
+  (assert-true (nft-ro-dok? "(c*x^2)^p*x^p" '((x -3.7) (c 0.7) (p 1.5))))
+  (assert-true (nft-ro-dok? "(c*x^2)^p*x^p" '((x -0.6) (c -1.5) (p 0.45)))))
 (deftest "risch-only: связанные показатели — ответ вместо ложного сертификата (t_1_1_4_2/440)"
   (assert-true (nft-ro-dok? "(a*x^m + b*x^(m*p + m + 1))^p" '((x 1.7) (a 1.3) (b 0.7) (m 0.45) (p 1.7))))
   (assert-true (not (any? (lambda (c) (equal? (car c) 'risch-nonelementary))
@@ -51,3 +52,15 @@
   (let ((r (nft-ro "sqrt(x^3+1)")))
     (assert-equal (car (car r)) 'integrate)
     (assert-true (member? '(risch-nonelementary (integrate (sqrt (+ 1 (^ x 3))) x)) (cadr r)))))
+
+; п. 3: род 0 вне коник с некратными корнями — P линейный при любом q ≥ 2 (кривая y^q = P(x) рациональна)
+(deftest "risch-only: род 0 вне коник с некратными корнями (P линейный, q ≥ 3)"
+  (assert-true (nft-ro-dok? "(1+x)^(1/3)/x" '((x 0.7))))
+  (assert-true (nft-ro-dok? "(1+x)^(1/3)/x" '((x 2.3))))
+  (assert-true (nft-ro-dok? "(2+3*x)^(1/3)/x" '((x 1.3))))
+  (assert-true (nft-ro-dok? "(1+x)^(1/4)/x^2" '((x 1.3))))
+  (assert-true (nft-ro-dok? "(1+x)^(1/5)*(1+2*x)^(-2)" '((x 1.3))))
+  ; порождение рода 1 (y³ = x²+1) остаётся «не знаю» без условий
+  (let ((r (nft-ro "(x^2+1)^(1/3)/x")))
+    (assert-equal (car (car r)) 'integrate)
+    (assert-equal (cadr r) '())))

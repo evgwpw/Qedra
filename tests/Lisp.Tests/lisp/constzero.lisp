@@ -140,5 +140,8 @@
   (assert-equal (const-rational-value '(* 3 (/ (log 4) (log 2)))) 6)
   (assert-equal (const-rational-value '(/ (log 3) (log 2))) 'no)
   (assert-equal (const-rational-value '(^ 2 1/2)) 'no)
+  (assert-equal (const-rational-value '(+ (log 2) (* %i pi))) 'no)
   (assert-equal (const-rational-value 'a) 'unknown)
+  (let ((r (const-clean '(* (+ (log 2) (* %i pi)) (exp x)) 'x)))
+    (assert-equal (cadr r) #f))
   (assert-equal (const-exp-simplify '(+ (log 2) (* 2 (log 3)))) 18))

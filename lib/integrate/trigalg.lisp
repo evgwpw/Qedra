@@ -602,3 +602,42 @@
                        #f)
                       ((and r (not (equal? r 'unknown)) (not (int-has-integrate? r))) r)
                       (else #f)))))))
+
+; ---------- RISCH.MIXED: множитель/рациональная часть от x × алгебраическая тригонометрия/гиперболика ----------
+
+(define int-mixed-time-limit 12)
+
+; прогон ступени: mxm-analyze (две независимые специализации) → nonelementary | answer (int-check) | unknown
+(define (int-mixed-run f0 f x)
+  (let* ((r (try (mxm-analyze f x) (lambda (e) #f)))
+         (st (and r (mxm-status r))))
+    (cond
+      ((not r) 'unknown)
+      ((equal? st 'nonelementary) 'nonelementary)
+      ((equal? st 'answer)
+       (or (try (mxm-checked-answer r f0 x) (lambda (e) #f))
+           (try (mxm-checked-answer r f x) (lambda (e) #f))
+           'unknown))
+      (else 'unknown))))
+
+(define (int-mixed-fallback f0 x)
+  ; дешёвая проверка структуры до int-norm; чистая тригонометрия без x снаружи — не этот класс
+  (and (mxm-trig-arg f0 x)
+       (let ((f (int-norm f0)))
+         (and (not (int-ne-proved? f x))
+              (mxm-trig-arg f x)
+              (let ((r (with-step ('int-substitution "Подстановка θ = tg(w/2) или th(w/2) (смешанный случай: множитель x)"
+                                   (int-form f x)
+                                   :comment "тригонометрические/гиперболические головы одного линейного аргумента и множитель от x: поле K(t), t = x — логарифмический моном над кривой y^q = P(θ); Эрмит по t, Ротштейн–Трагер по t над K и ограниченное интегрирование в K"
+                                   :after (lambda (v) (if v (int-p v) "")))
+                         (let ((rr (call-with-time-limit
+                                    (let ((rem (int-task-remaining)))
+                                      (if (and rem (< rem int-mixed-time-limit))
+                                          (max rem 1) int-mixed-time-limit))
+                                    (lambda () (int-guard-raw (lambda () (int-mixed-run f0 f x)))))))
+                           (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))))
+                (cond ((equal? r 'nonelementary)
+                       (risch::rs-ne-add! (int-norm f) x)
+                       #f)
+                      ((and r (not (equal? r 'unknown)) (not (int-has-integrate? r))) r)
+                      (else #f)))))))
