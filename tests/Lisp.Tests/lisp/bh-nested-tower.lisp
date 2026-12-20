@@ -2,7 +2,12 @@
 ; с рациональной точкой: подстановки Эйлера) параметризуется, внешний становится радикалом от рациональной функции параметра.
 ; Эталоны — задачи набора blake (ответы набора сверяются int-check), подделки ответа — отвергаются проверкой.
 
-(define (bt-direct s) (int-nested-subst (math-eval s) 'x))
+; бюджет ступени поднят на время вызова: на медленной машине CI 8 с не хватало (bh-nested-tower/4, r180) — тест проверяет метод, не скорость
+(define (bt-direct s)
+  (let ((old integrate::int-nested-time-limit))
+    (set! integrate::int-nested-time-limit 120)
+    (unwind-protect (int-nested-subst (math-eval s) 'x)
+                    (set! integrate::int-nested-time-limit old))))
 (define (bt-ok? s)
   (let ((F (bt-direct s)) (f (math-eval s)))
     (and F (not (contains-sym? F 'integrate)) (int-check F f 'x))))

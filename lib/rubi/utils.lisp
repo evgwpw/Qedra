@@ -4933,12 +4933,31 @@
                 (not (contains-sym? a x)) (not (contains-sym? b x))
                 (list a b n))))))
 
+; Верно ли, что в e только целые степени символов (нет дробных вроде a^(8/3))?
+; RUBI-19: после подстановки кубического корня (задача 130/131:
+; x^4/((b x^2+3a)^3 + 27 a^2 c x^3) -> 3 квадратичных множителя с коэффициентами a^(8/3), (-1)^(1/3))
+; rubi-apart с quad на таком знаменателе надолго увязает в solve (6 неизвестных с дробными
+; степенями; 8 с не хватает). Там — как до RUBI-19: без quad (двучлены степени >= 3 не делятся).
+(define (rubi-int-powers? e)
+  (cond ((not (pair? e)) #t)
+        ((equal? (car e) '^) (and (integer? (caddr e)) (rubi-int-powers? (cadr e))))
+        ((or (rubi-sumq e) (rubi-productq e)) (every? rubi-int-powers? (cdr e)))
+        (else #t)))
+
+(define (rubi-apart-int-coeffs? u x)
+  (every? rubi-int-powers? (rubi-coefficient-list (expand (denom u)) x)))
+
 ; рациональные дроби: разложение на простейшие (свой Apart, символьные коэффициенты)
 (define (rubi-ei-apart u x)
   (let ((d (try (denom u) (lambda (err) 1))))
     (if (or (equal? d 1) (not (contains-sym? d x)))
         #f
-        (let ((a (try (rubi-apart u x) (lambda (err) u))))
+        ; RUBI-19: ExpandExpression источника (IUF.m:3780-3798) зовёт SmartApart (Apart) по всем
+        ; множителям знаменателя; rubi-apart-deg-ok? при quad разрешает и двучлен степени >= 3
+        ; ((a + c x^4)^k): 1/((a+c x^4)^3 (d+e x)^2) раскладывается на 5 простых дробей за 0.4 с,
+        ; иначе ExpandIntegrand строит неразложенные дроби и их интегрирование упирается в шаги.
+        ; Дробные степени в коэффициентах — без quad (см. rubi-apart-int-coeffs?).
+        (let ((a (try (rubi-apart u x (rubi-apart-int-coeffs? u x)) (lambda (err) u))))
           (and (rubi-sumq a) a)))))
 
 ; c*x^m, где c свободен от x
