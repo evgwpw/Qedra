@@ -19,16 +19,43 @@
   (assert-true (rubi::rubi-function-of-trig-of-linear-q '(+ 1 (^ (cos (* 2 x)) 2)) 'x))
   (assert-true (rubi::rubi-function-of-trig-of-linear-q '(/ (sin x) (cos x)) 'x)))
 
-(deftest "rubi-c: FunctionOfTrigOfLinearQ — нелинейный аргумент или не тригонометрия"
+(deftest "rubi-c: FunctionOfTrigOfLinearQ — нелинейный аргумент, не тригонометрия, экспонента"
   (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(sin (^ x 2)) 'x)))
   (assert-true (not (rubi::rubi-function-of-trig-of-linear-q (list '^ (list 'sin (list '^ 'x 2)) '(/ 1 2)) 'x)))
-  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(+ 1 x) 'x)))
+  ; (+ 1 x): клауза 1 источника совпадает и без тригонометрии — вторая Optional-группа опущена
+  ; (Times с умолчанием 1), а (c_.+d_.*x)^m_. при m=1 есть сам a+b·x (IUF.m:4358-4360)
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(+ 1 x) 'x))
   (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(exp x) 'x))))
 
 (deftest "rubi-c: FunctionOfTrigOfLinearQ — параметр в аргументе и смешанные случаи"
-  ; e+0*x — тоже линейный аргумент, поэтому sin(a+b) годится
-  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(sin (+ a b)) 'x))
+  ; RUBI-21: sin(a+b) — НЕ подходит: аргумент свободен от x (LinearQ[a+b,x] = False, степень 0), клауза 1
+  ; образца не совпадает (нужен множитель b_.*trig_[e_.+f_.*x]), FunctionOfTrig упирается в Null
+  ; (IUF.m:4358-4361). До RUBI-21 порт считал свободный от x аргумент линейным и давал #t.
+  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(sin (+ a b)) 'x)))
   (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(* (sin x) (sin (* x x))) 'x))))
+
+(deftest "rubi-c: FunctionOfTrigOfLinearQ — клаузы источника (IUF.m:4358-4361, RUBI-21)"
+  ; клауза 1: (c_.+d_.*x)^m_.*(a_.+b_.*trig_[e_.+f_.*x])^n_.; один множитель — по умолчанию 1
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(* (sin (+ c (* d x))) (^ (+ a (* b (sin (+ c (* d x))))) -2)) 'x))
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(^ x 2) 'x))
+  ; sin(c) — аргумент свободен от x: ни образец (нужен e+f*x), ни AlgebraicTrigFunctionQ (кладёт sin(c) в False)
+  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(* (sin c) (^ (+ a (* b (sin (+ c (* d x))))) 2)) 'x)))
+  ; клауза 2: FunctionOfTrig[u,Null,x] не Null/False && AlgebraicTrigFunctionQ
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(* (sin x) (cos x)) 'x))
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(+ 1 (sin x)) 'x))
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(/ (sin x) (cos x)) 'x))
+  ; НЕ подходит: 4.1.10/244 — (e1+f*x)*sin/(a+b*sin)^2: sin и (a+b*sin)^-2 двумя множителями, а x в
+  ; числителе FunctionOfTrig обрывает (False); в источнике False (порт до RUBI-21 давал #t)
+  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q
+                     '(* (+ e1 (* f x)) (sin (+ c (* d x))) (^ (+ a (* b (sin (+ c (* d x))))) -2)) 'x)))
+  ; НЕ подходит: sin(x)+x*cos(x) — FunctionOfTrig упирается в x, образец — не произведение
+  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(+ (sin x) (* x (cos x))) 'x)))
+  ; НЕ подходит: показатель степени зависит от x
+  (assert-true (not (rubi::rubi-function-of-trig-of-linear-q '(^ (sin x) x) 'x)))
+  ; AlgebraicTrigFunctionQ: log(…) не алгебраическая; sqrt(sin x) — Power[sin x, 1/2] источника
+  (assert-true (not (rubi::rubi-algebraic-trig-function-q '(log (sin x)) 'x)))
+  (assert-true (rubi::rubi-algebraic-trig-function-q '(^ (sin x) 2) 'x))
+  (assert-true (rubi::rubi-function-of-trig-of-linear-q '(sqrt (sin x)) 'x)))
 
 ; ---------- RUBI.CH-C0b: общие утилиты IUF.m (InertTrigQ, Known*IntegrandQ, TrigSimplifyQ) ----------
 ; Источник: Rubi 4.17.3.0, commit 61e9c18, IntegrationUtilityFunctions.m; строки — в комментариях.

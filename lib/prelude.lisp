@@ -341,6 +341,12 @@
 (load (string-append lib-dir "integrate/dimensional.lisp"))
 ; Шаг INT.FLOOR: определённые интегралы с floor/ceiling — разбиение по точкам скачков (до api: int-definite зовёт ifl-definite)
 (load (string-append lib-dir "integrate/floor.lisp"))
+; Шаг MIT.BEE.OFF: определённые интегралы с abs — разбиение по нулям аргумента (после floor: использует ifl-)
+(load (string-append lib-dir "integrate/pwabs.lisp"))
+; Шаг MIT.BEE.OFF: симметрия x ↔ a + b − x (f(x) + f(a+b−x) = const)
+(load (string-append lib-dir "integrate/king.lisp"))
+; Шаг MIT.BEE.OFF: интегралы Валлиса sin^p·cos^q между кратными π/2
+(load (string-append lib-dir "integrate/trigpow.lisp"))
 ; Шаг ZETA.HURWITZ: ∫ Σ c·x^m·ζ(σ, a+bx) — интегрирование по частям по сумме целиком (до api: ступень int-hz-fallback)
 (load (string-append lib-dir "integrate/hurwitz.lisp"))
 ; Шаг INT.UNINT.3 (ступень S): подстановка t = обратная функция линейного аргумента, затем Риш по t (до api: int-invsub-fallback)

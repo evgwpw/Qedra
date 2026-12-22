@@ -509,6 +509,13 @@
 (define int-task-work-end #f)   ; граница work-count общего бюджета задачи (#f — бюджета задачи нет)
 (define (int-task-left-seconds)
   (and int-task-work-end (/ (- int-task-work-end (work-count)) int-work-per-second)))
+; TIMEOUT.CASCADE: часы задачи — граница по стене (clock-us) = старт + int-time-limit секунд; нужна только необязательным ступеням
+; после готового проверенного ответа (int-optional в api.lisp): работа (work-count) на «тяжёлых» задачах Риша идёт 5–12 млн/с вместо
+; номинальных 24, и необязательное уточнение съедало 3–18 с после ответа (r245: 7 из 22 взятых hebisch ≥ 12 с — ответ на 1–14 с,
+; уточнение Rubi 3–18 с); обязательные ступени по часам не ограничиваются (их границы — работа и потолок часов, как раньше)
+(define int-task-wall-end #f)
+(define (int-wall-left)   ; секунд до границы по стене (#f — задачи нет)
+  (and int-task-wall-end (/ (- int-task-wall-end (clock-us)) 1000000.0)))
 (define (int-budget-seconds secs)
   (let ((left (int-task-left-seconds)))
     (cond ((not left) secs)
@@ -519,6 +526,9 @@
 ; как прежде с часами (внутренние 2,5 с предпроверки внутри 1 с integrate — сдаётся integrate, а не предпроверка).
 (define int-budget-end #f)   ; граница work-count ближайшего объемлющего int-call-with-budget
 (define (int-call-with-budget secs thunk)
+  (int-call-with-budget-f secs int-clock-ceiling-factor thunk))
+; то же с своим множителем потолка часов (TIMEOUT.CASCADE: стратегии каскада, см. int-strategy-clock-factor)
+(define (int-call-with-budget-f secs factor thunk)
   (let ((s (int-budget-seconds secs)))
     (cond ((not s) (list 'ok (thunk)))
           ((<= s 0) (list 'timeout))
@@ -529,7 +539,7 @@
                  (begin
                    (set! int-budget-end end)
                    (unwind-protect
-                     (call-with-work-limit (* int-clock-ceiling-factor (max s 1)) (* s int-work-per-second) thunk)
+                     (call-with-work-limit (* factor (max s 1)) (* s int-work-per-second) thunk)
                      (set! int-budget-end old)))))))))
 
 ; Бюджет на верхний вызов (int-call-with-budget): исчерпан — #f и условие (timeout ...); ответ не подменяется.
@@ -578,6 +588,9 @@
 ; Общий бюджет стратегии — 6 с (медленные верные ответы не теряются: регрессия 3000 OK
 ; без потерь), у переборных приёмов свой, короткий — см. int-combinatorial-limit.
 (define int-strategy-limit 6)
+; TIMEOUT.CASCADE: стратегии на «тяжёлых» входах (rubi, blake, hebisch) считают 5–7 млн работы/с вместо номинальных 24 и сдаются по
+; потолку часов 6 × 1,5 = 9 с; две подряд — 18 с, а Rubi берёт те же входы за 1–3 с (8 из 12 rubi-таймаутов выборки). Потолок
+; 1,1 × (6,6 с) проверен и отвергнут: hebisch/3856 и 9553, взятые стратегией за 8,7–10 с, терялись (замер двумя сборками).
 (define (int-strategy f e x d)
   (if (and int-in-budget (= d 0))
       (let ((r (unwind-protect

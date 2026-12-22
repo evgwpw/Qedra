@@ -2643,6 +2643,19 @@
               (let ((nu (rubi-numer r)))
                 (simplify (list '+ (list '/ a nu) (list '/ (list '* b x) nu))))))
        (lambda (err) #f)))
+; AlgebraicTrigFunctionQ[u,x] — IUF.m:4396-4407: атом (в том числе голый x) -> True; тригонометрическая
+; или гиперболическая голова с линейным аргументом -> True; степень со свободным от x показателем ->
+; по основанию; произведение/сумма -> все части; иначе (log, exp, …) -> False.
+; Запись порта: Times/Plus исходника — это также головы / и - (a/b и a-b — отдельные головы).
+(define (rubi-algebraic-trig-function-q u x)
+  (cond ((not (pair? u)) #t)
+        ((and (member? (car u) (rubi-trig-heads)) (rubi-linearq (cadr u) x)) #t)
+        ((and (rubi-powerq u) (rubi-freeq (caddr u) x)) (rubi-algebraic-trig-function-q (cadr u) x))
+        ; sqrt — это Power[..., 1/2] источника (порт держит голову sqrt до нормализации)
+        ((and (equal? (car u) 'sqrt) (= (length u) 2)) (rubi-algebraic-trig-function-q (cadr u) x))
+        ((or (rubi-sumq u) (rubi-productq u) (equal? (car u) '/) (equal? (car u) '-))
+         (every? (lambda (e) (rubi-algebraic-trig-function-q e x)) (cdr u)))
+        (else #f)))
 ; FunctionOfLog[u,x] — IUF.m:4944-4968: u эквивалентно f(Log[a*x^n]) -> список {f(x), a*x^n, n}, иначе #f.
 ; Раньше была заглушка «голова u — log» (и возвращала #t, а не список).
 (define (rubi-function-of-log u x)

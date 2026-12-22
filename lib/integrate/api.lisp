@@ -272,7 +272,7 @@
                          (integrate::int-none-proved
                           (int-unevaluated-final n x))
                          (else
-                          (or (let ((res (int-final (int-tidy (simplify r) x) e x)))
+                          (or (let ((res (int-final-capped r e x)))
                                 (if (and (step-log-enabled?) res (not (equal? res r)) (not (int-trivial-rewrite? r res)))
                                     (record-step 'simplify-result "Упрощение результата" "" r res 'detail))
                                 res)
@@ -613,6 +613,19 @@
             (and v (not (int-inf? v)) (not (int-bad-log? v)) (int-finite? v)
                  (loop (cdr ps) (+ acc v))))))))
 
+; MIT.BEE.OFF: F с log(u(x)) → F с log|u(x)| (вещественная первообразная, d/dx log|u| = u'/u = d/dx log u). Только для вещественной
+; подынтегральной и F без мнимых/root-sum; нет логарифмов с x — #f (замены нет)
+(define (int-abs-logs t x)
+  (cond ((not (pair? t)) t)
+        ((and (equal? (car t) 'log) (= (length t) 2) (not (x-free? (cadr t) x)))
+         (if (and (pair? (cadr t)) (equal? (car (cadr t)) 'abs)) t (list 'log (list 'abs (cadr t)))))
+        (else (cons (car t) (map (lambda (s) (int-abs-logs s x)) (cdr t))))))
+(define (int-real-logs F e x)
+  (and (not (contains-sym? e '%i)) (not (contains-sym? F '%i)) (not (contains-sym? F 'root-sum))
+       (contains-sym? F 'log)
+       (let ((F2 (int-abs-logs F x)))
+         (and (not (equal? F2 F)) F2))))
+
 (define (int-definite-core e x a b)
   (let* ((F (begin (int-guard (lambda () (risch::rs-tan-flag-clear!))) (int-antiderivative e x)))
          (tanf (and F (int-guard (lambda () (risch::rs-tan-flag?)))))
@@ -639,6 +652,13 @@
                     (not (int-guard (lambda () (int-singular? e x a b))))
                     (int-direct-step F e x a b))
                (int-limits-step F x a b)
+               ; MIT.BEE.OFF: log(u) от отрицательного вещественного u на отрезке — первообразная log|u| (производная та же)
+               (let ((F2 (int-real-logs F e x)))
+                 (and F2
+                      (or (and (not (int-inf? a)) (not (int-inf? b)) (not (equal? cont 'open))
+                               (not (int-guard (lambda () (int-singular? e x a b))))
+                               (int-direct-step F2 e x a b))
+                          (int-limits-step F2 x a b))))
                (int-unevaluated e x (list a b)))))))
 
 ; классический путь: первообразная + подстановка пределов / пределы первообразной (его же зовёт definite как запасной)
@@ -768,7 +788,13 @@
 ; Q.1: в определённых интегралах шаг отказа Риша не пишется (свои рамки int-definite/int-limits)
 (define (int-definite e x a b)
   ; INT.FLOOR: floor/ceiling в подынтегральной — разбиение по точкам скачков (floor.lisp); при отказе — невычисленная форма
-  (if (ifl-has? e) (ifl-definite e x a b) (int-definite-nofloor e x a b)))
+  (let ((kv (or (int-guard (lambda () (tp-try e x a b)))     ; MIT.BEE.OFF: sin^p·cos^q между кратными π/2 (trigpow.lisp)
+                (int-guard (lambda () (kg-try e x a b))))))  ; MIT.BEE.OFF: f(x) + f∘φ(x) = const (king.lisp)
+    (cond (kv kv)
+          ((ifl-has? e) (ifl-definite e x a b))
+          ; MIT.BEE.OFF: abs — разбиение по нулям аргумента (pwabs.lisp); отказ — прежний путь
+          ((pw-has? e) (let ((r (pw-definite e x a b))) (if (int-unevaluated? r) (int-definite-nofloor e x a b) r)))
+          (else (int-definite-nofloor e x a b)))))
 
 (define (int-definite-nofloor e x a b)
   (let ((old int-no-refusal-steps))
@@ -998,9 +1024,54 @@
 (define (int-task-budget thunk)
   (if int-task-work-end
       (thunk)
-      (let ((old int-task-work-end))
+      (let ((old int-task-work-end) (old-wall int-task-wall-end))
         (set! int-task-work-end (and int-time-limit (+ (work-count) (* int-time-limit int-work-per-second))))
-        (unwind-protect (thunk) (set! int-task-work-end old)))))
+        (set! int-task-wall-end (and int-time-limit (+ (clock-us) (* int-time-limit 1000000))))
+        (unwind-protect (thunk) (begin (set! int-task-work-end old) (set! int-task-wall-end old-wall))))))
+
+; TIMEOUT.CASCADE: необязательная ступень после готового проверенного ответа (уточнение Rubi: ответ короче, но и без него верен).
+; Бюджет — свой (secs, номинальные), но не больше того, что осталось у задачи по работе и по стене (за вычетом int-optional-reserve); нет времени —
+; ступень не запускается; исчерпан — default (готовый ответ). Часы нужны здесь потому, что работа на тяжёлых задачах недоучтена.
+(define int-optional-reserve 1.5)
+(define (int-optional secs thunk default)
+  (let* ((left (int-wall-left))
+         (s (if left (min secs (/ (- left int-optional-reserve) int-clock-ceiling-factor)) secs)))
+    (if (<= s 0.2)
+        default
+        (let ((r (int-call-with-budget s thunk)))
+          (if (and (pair? r) (equal? (car r) 'ok)) (cadr r) default)))))
+
+; TIMEOUT.CASCADE: ограниченная ступень (secs — номинальные секунды, не больше остатка задачи): исчерпан — #f
+(define (int-capped secs thunk)
+  (let ((r (int-call-with-budget secs thunk)))
+    (and (pair? r) (equal? (car r) 'ok) (cadr r))))
+
+; TIMEOUT.CASCADE: быстрые распознаватели формы (подстановка, анзац, Блейк, вложенный радикал) до Rubi: в r245 берутся за
+; 0,05–1,1 с (редко 4–7 с), но стояли после Rubi, который на таких входах без ответа держит 10–20 с. Каждая — не больше
+; int-quick-wall секунд по часам (работа — int-quick-work номинальных: у Блейка работа идёт 100 млн/с, и предел в 1 номинальную
+; секунду обрывал его на 0,25 с при решении за 0,6–0,9 с); после отказа/исчерпания остаются на прежних местах с полным
+; бюджетом. Не после доказанной неэлементарности (там ответ в спецфункциях берёт Rubi/таблица, порядок не меняем).
+(define int-quick-work 6)
+(define int-quick-wall 2.5)
+(define (int-quick thunk)
+  (let ((r (int-call-with-budget-f int-quick-work (/ int-quick-wall (* 1.0 int-quick-work)) thunk)))
+    (and (pair? r) (equal? (car r) 'ok) (cadr r))))
+(define (int-quick-fallbacks f x)
+  (and (not (int-ne-proved? f x))
+       (or (int-quick (lambda () (int-subst-fallback f x)))
+           (int-quick (lambda () (int-ansatz-fallback f x)))
+           (int-quick (lambda () (int-blake-fallback f x)))
+           (int-quick (lambda () (int-nested-fallback f x))))))
+
+; TIMEOUT.CASCADE: доводка ответа стратегии (упрощение, проверки) — свой бюджет: на больших рациональных ответах с параметрами
+; (rubi/14: ответ стратегии на 2,4 с, доводка > 39 с) она съедала всю задачу, и Rubi, берущий ту же задачу за 2 с, не запускался.
+; Исчерпан — #f (как отказ: каскад идёт дальше). Самая долгая доводка среди взятых r245 (выборка 100 при ≥ 12 с) — 11 с.
+(define int-final-time-limit 8)
+(define (int-final-capped r e x)
+  (let ((v (int-call-with-budget int-final-time-limit (lambda () (int-final (int-tidy (simplify r) x) e x)))))
+    (if (and (pair? v) (equal? (car v) 'ok))
+        (cadr v)
+        (begin (attempt-fail (string-append "доводка ответа не уложилась в " (to-string int-final-time-limit) " с")) #f))))
 
 ; остаток бюджета задачи в номинальных секундах (#f — бюджета задачи нет)
 (define (int-task-remaining) (int-task-left-seconds))
@@ -1337,9 +1408,9 @@
                          ; STEPS.LIMIT.3: каждая ступень — в остатке бюджета задачи (int-in-task); уточняющие ступени
                          ; (refine/complete) при исчерпании возвращают прежний ответ
                          (or (let ((P (int-in-task (lambda () (int-param-integrate f x)))))
-                               (and P (int-in-task-or (lambda () (int-refine-by-rubi P f x)) P)))
+                               (and P (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi P f x)) P)))
                              (let* ((F (int-antiderivative f x))
-                                    (F1 (and F (int-in-task-or (lambda () (int-refine-by-rubi F f x)) F)))
+                                    (F1 (and F (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi F f x)) F)))
                                     (F2 (and F1 (int-in-task-or (lambda () (int-ansatz-complete-cheap F1 f x)) F1)))
                                     (F3 (and F2 (int-in-task-or (lambda () (int-rubi-complete F2 f x)) F2)))
                                     (G (and F3 (int-in-task-or (lambda () (int-resid-complete F3 f x)) F3))))
@@ -1351,6 +1422,7 @@
                                               (int-in-task (lambda () (int-subst-fallback f x)))
                                               (int-in-task (lambda () (int-nested-fallback f x)))
                                               (int-in-task (lambda () (int-heur-fallback f x))) G))
+                                   (int-in-task (lambda () (int-quick-fallbacks f x)))
                                    (int-in-task (lambda () (int-rubi-fallback (int-pre-trig f) x)))
                                    (int-in-task (lambda () (int-hz-fallback f x)))
                                    (int-in-task (lambda () (int-pg-fallback f x)))
@@ -1362,7 +1434,8 @@
                                    (int-in-task (lambda () (int-trigalg-fallback f x)))
                                    (int-in-task (lambda () (int-mixed-fallback f x)))
                                    (int-in-task (lambda () (int-powsubst-fallback f x)))
-                                   (int-in-task (lambda () (int-ansatz-fallback f x)))
+                                   ; TIMEOUT.CASCADE: у анзаца своего бюджета не было (до остатка задачи, на hebisch/10123 36 с при 3 с лимита)
+                                   (int-capped (* 2 int-ansatz-time-limit) (lambda () (int-ansatz-fallback f x)))
                                    (int-in-task (lambda () (int-partial-fallback f x)))
                                    (begin (int-note-refusal-steps f x)
                                           (int-unevaluated-final f x)))))

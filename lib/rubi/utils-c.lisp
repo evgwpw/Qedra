@@ -29,17 +29,55 @@
         ((member? (car u) (list 'sec 'csc 'tan 'cot)) #t)
         (else (any? rubi-inert-head-q (cdr u)))))
 
-; Алгебраическая функция от тригонометрии: только + - * / ^ и тригонометрия, у каждой — линейный аргумент
-; (свободный от x аргумент — тоже линейный: e+0*x)
-(define (rubi-trig-of-linear-q u x)
-  (cond ((not (pair? u)) #t)
-        ((member? (car u) (rubi-trig-heads))
-         (or (rubi-freeq (cadr u) x) (rubi-linearq (cadr u) x)))
-        ((member? (car u) (list '+ '- '* '/ '^))
-         (every? (lambda (e) (rubi-trig-of-linear-q e x)) (cdr u)))
+; FunctionOfTrigOfLinearQ[u,x] — IUF.m:4358-4361, две клаузы-синонима (RUBI-21: раньше здесь была одна
+; своя проверка «есть голова тригонометрии и всё выражение из + - * / ^ и тригонометрии линейных
+; аргументов» — она мягче источника: на 4.1.10/244 (e1+f*x)*sin(c+d*x)/(a+b*sin(c+d*x))^2 источник даёт
+; False, порт — #t):
+;   1) MatchQ[u, (c_.+d_.*x)^m_.*(a_.+b_.*trig_[e_.+f_.*x])^n_. /;
+;        FreeQ[{a,b,c,d,e,f,m,n},x] && (TrigQ[trig] || HyperbolicQ[trig])];
+;   2) Not[MemberQ[{Null,False}, FunctionOfTrig[u,Null,x]]] && AlgebraicTrigFunctionQ[u,x].
+; Клауза 1 — образец-произведение: Plus/Times в источнике плоские, ^m_. и ^n_. — Optional с умолчанием 1
+; (без показателя — сам множитель), поэтому образец совпадает и с одним множителем; проверяем структурно.
+(define (rubi-foq-power-parts v)              ; (base . n) для base^n; sqrt(u) — это Power[u, 1/2] источника
+  (cond ((rubi-powerq v) (cons (cadr v) (caddr v)))
+        ((and (pair? v) (equal? (car v) 'sqrt) (= (length v) 2)) (cons (cadr v) 1/2))
+        (else (cons v 1))))
+(define (rubi-foq-linear-power-q v x)        ; (c_.+d_.*x)^m_. при FreeQ[c,d,m,x]
+  (let ((p (rubi-foq-power-parts v)))
+    (and (rubi-freeq (cdr p) x) (rubi-linear-match-q (car p) x))))
+(define (rubi-foq-trig-term-q t x)            ; b_.*trig_[e_.+f_.*x] при FreeQ[b,e,f,x]
+  (let ((fs (if (rubi-productq t) (cdr t) (list t))))
+    (let loop ((l fs) (hit 0) (ok #t))
+      (cond ((null? l) (and ok (= hit 1)))
+            ((and (pair? (car l)) (= (length (car l)) 2) (member? (car (car l)) (rubi-trig-heads))
+                  (rubi-linear-match-q (cadr (car l)) x))
+             (if (= hit 0) (loop (cdr l) 1 ok) (loop (cdr l) hit #f)))
+            ((rubi-freeq (car l) x) (loop (cdr l) hit ok))
+            (else (loop (cdr l) hit #f))))))
+(define (rubi-foq-trig-power-q v x)           ; (a_.+b_.*trig_[e_.+f_.*x])^n_. при FreeQ[a,b,e,f,n,x]
+  (let* ((p (rubi-foq-power-parts v))
+         (base (car p))
+         (n (cdr p))
+         (ts (if (rubi-sumq base) (cdr base) (list base))))
+    (and (rubi-freeq n x)
+         (let loop ((l ts) (hit 0) (ok #t))
+           (cond ((null? l) (and ok (= hit 1)))
+                 ((rubi-foq-trig-term-q (car l) x)
+                  (if (= hit 0) (loop (cdr l) 1 ok) (loop (cdr l) hit #f)))
+                 ((rubi-freeq (car l) x) (loop (cdr l) hit ok))
+                 (else (loop (cdr l) hit #f)))))))
+(define (rubi-foq-product-shape-q u x)
+  (cond ((rubi-foq-linear-power-q u x) #t)    ; вторая Optional-группа опущена (умолчание 1)
+        ((rubi-foq-trig-power-q u x) #t)      ; первая Optional-группа опущена
+        ((rubi-productq u)
+         (let loop ((l (cdr u)) (acc '()))
+           (and (pair? l)
+                (or (and (rubi-foq-trig-power-q (car l) x)
+                         (rubi-foq-linear-power-q (rubi-times-of (append acc (cdr l))) x))
+                    (loop (cdr l) (append acc (list (car l))))))))
         (else #f)))
-
-; FunctionOfTrigOfLinearQ[u,x] — IUF.m:4358: u — алгебраическая функция от тригонометрии
-; линейной функции x (в исходнике — клауза (c+d*x)^m*(a+b*trig[e+f*x])^n или AlgebraicTrigFunctionQ).
 (define (rubi-function-of-trig-of-linear-q u x)
-  (and (rubi-has-trig-head? u) (rubi-trig-of-linear-q u x)))
+  (or (rubi-foq-product-shape-q u x)
+      (let ((w (rubi-function-of-trig-v u 'null x)))   ; FunctionOfTrig[u,Null,x] — трёхаргументная форма,
+        (and w (not (equal? w 'null))                  ; без ActivateTrig и без замены Null на False
+             (rubi-algebraic-trig-function-q u x)))))
