@@ -4,7 +4,6 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Тела правил: ("id" условие правая-часть); читаются лениво (rubi-load-bodies).
 (rubi-bodies-data '(
-  ("Rubi 3.1.3 #1" (and (rubi::rubi-freeq (list ?a ?b ?c ?d ?e ?n ?r) (quote x)) (rubi::rubi-igtq ?q 0)) (let ((u (rubi::rubi-int-hide (^ (+ d (* e (^ (quote x) r))) q) (quote x)))) (- (* u (+ a (* b (log (* c (^ (quote x) n)))))) (* b n (rubi::rubi-int (rubi::rubi-simplify-integrand (/ u (quote x)) (quote x)) (rubi::rubi-simplify-integrand (/ u (quote x)) (quote x)) (quote x))))))
   ("Rubi 3.1.3 #2" (and (rubi::rubi-freeq (list ?a ?b ?c ?d ?e ?n ?r) (quote x)) (rubi::rubi-igtq ?q 0)) (let ((u (rubi::rubi-int-hide (^ (+ d (* e (^ (quote x) r))) q) (quote x)))) (- (rubi::rubi-dist (+ a (* b (log (* c (^ (quote x) n))))) u) (* b n (rubi::rubi-int (rubi::rubi-simplify-integrand (/ u (quote x)) (quote x)) (rubi::rubi-simplify-integrand (/ u (quote x)) (quote x)) (quote x))))))
   ("Rubi 3.1.3 #3" (and (rubi::rubi-freeq (list ?a ?b ?c ?d ?e ?n ?q ?r) (quote x)) (rubi::rubi-eqq (+ (* ?r (+ ?q 1)) 1) 0)) (- (/ (* (quote x) (^ (+ d (* e (^ (quote x) r))) (+ q 1)) (+ a (* b (log (* c (^ (quote x) n)))))) d) (* (/ (* b n) d) (rubi::rubi-int (^ (+ d (* e (^ (quote x) r))) (+ q 1)) (^ (+ d (* e (^ (quote x) r))) (+ q 1)) (quote x)))))
   ("Rubi 3.1.3 #4" (and (rubi::rubi-freeq (list ?c ?d ?e) (quote x)) (rubi::rubi-eqq (+ ?e (* ?c ?d)) 0)) (* (/ (- 1) e) (rubi::rubi-polylog 2 (- 1 (* c (quote x))))))

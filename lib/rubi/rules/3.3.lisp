@@ -33,7 +33,6 @@
   ("Rubi 3.3 #27" (* (^ x ?m.) (^ (+ ?f. (* ?g. (^ x ?r))) ?q.) (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log) 3 () neutral)
   ("Rubi 3.3 #28" (* (^ (* ?h. x) ?m.) (^ (+ ?f (* ?g. (^ x ?r.))) ?q.) (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log +) 3 () neutral)
   ("Rubi 3.3 #29" (* ?Polyx (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log) 1 () neutral)
-  ("Rubi 3.3 #30" (* ?RFx (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log) 1 () neutral)
   ("Rubi 3.3 #31" (* ?RFx (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log) 1 () neutral)
   ("Rubi 3.3 #32" (* ?AFx (^ (+ ?a. (* ?b. (log (* ?c. (^ (+ ?d (* ?e. x)) ?n.))))) ?p.)) #t (+ log) 1 () neutral)
   ("Rubi 3.3 #33" (* (^ ?u ?q.) (^ (+ ?a. (* ?b. (log (* ?c. (^ ?v ?n.))))) ?p.)) #t (log) 2 () neutral)

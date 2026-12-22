@@ -157,8 +157,12 @@ let ``ToolResponse: conditions из канала — без включения �
     Assert.Equal<string list>([ "a ≠ 0" ], conds (math s "solve(a*x = 1, x)"))
     // дубликаты не накапливаются (оба решения квадрата дают одно условие)
     Assert.Equal<string list>([ "a ≠ 0" ], conds (math s "solve(a*x^2 = 1, x)"))
-    // интегратор: параметр считается положительным (1/(x^2+c) теперь даёт piecewise по знаку c — другой пример)
-    Assert.Equal<string list>([ "c > 0" ], conds (math s "integrate(1/sqrt(c - x^2), x)"))
+    // интегратор: INT.CHECK.SIGN.3 — atan(x/√(c−x²)) верен при всех знаках c, условия нет
+    Assert.True(isNull (math s "integrate(1/sqrt(c - x^2), x)") "conditions")
+    // условие интегратора в канале: параметр показателя экспоненты считается генерическим
+    let ie = math s "integrate(exp(-a*x^2), x)"
+    Assert.Equal(1, (conds ie).Length)
+    Assert.Contains("risch-generic", str (ie.GetProperty("conditions").[0]) "sexpr")
     // eval: record-condition из Lisp-кода; следующий запрос начинается с пустого канала
     let e = call s "{\"op\":\"eval\",\"code\":\"(record-condition '(/= q 0) \\\"проверка\\\") (record-condition '(/= q 0) \\\"ещё\\\")\"}"
     Assert.Equal<string list>([ "q ≠ 0" ], conds e)

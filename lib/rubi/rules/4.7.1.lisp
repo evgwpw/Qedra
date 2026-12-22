@@ -8,7 +8,6 @@
   ("Rubi 4.7.1 #2" (* ?u (^ (* ?c. (i-tan (+ ?a. (* ?b. x)))) ?m.) (^ (* ?d. (i-cos (+ ?a. (* ?b. x)))) ?n.)) #t (i-cos i-tan) 2 () inert)
   ("Rubi 4.7.1 #3" (* ?u (^ (* ?c. (i-cot (+ ?a. (* ?b. x)))) ?m.) (^ (* ?d. (i-sin (+ ?a. (* ?b. x)))) ?n.)) #t (i-sin i-cot) 2 () inert)
   ("Rubi 4.7.1 #4" (* ?u (^ (* ?c. (i-cot (+ ?a. (* ?b. x)))) ?m.) (^ (* ?d. (i-cos (+ ?a. (* ?b. x)))) ?n.)) #t (i-cos i-cot) 2 () inert)
-  ("Rubi 4.7.1 #5" (* ?u (^ (* ?c. (i-sec (+ ?a. (* ?b. x)))) ?m.) (^ (* ?d. (i-cos (+ ?a. (* ?b. x)))) ?n.)) #t (i-cos i-sec) 2 () inert)
   ("Rubi 4.7.1 #6" (* ?u (^ (* ?c. (i-sec (+ ?a. (* ?b. x)))) ?m.) (^ (* ?d. (i-cos (+ ?a. (* ?b. x)))) ?n.)) #t (i-cos i-sec) 2 () inert)
   ("Rubi 4.7.1 #7" (* ?u (^ (* ?c. (i-tan (+ ?a. (* ?b. x)))) ?m.)) #t (i-tan) 1 () inert)
   ("Rubi 4.7.1 #8" (* ?u (^ (* ?c. (i-cot (+ ?a. (* ?b. x)))) ?m.)) #t (i-cot) 1 () inert)

@@ -4,7 +4,6 @@
 ; Сгенерировано tools/rubi из github.com/RuleBasedIntegration/Rubi @ 61e9c18ea248061cd83c67882f7c91a73cef912d; не править руками.
 ; Данные для индекса: ("id" образец есть-условие обязательные-головы мин-множителей показатели класс); образец нормализован (tools/rubi/precompute.mjs); условия и правые части - в <файл>.body.lisp.
 (rubi-rules-data "3.1.3" '(
-  ("Rubi 3.1.3 #1" (* (^ (+ ?d (* ?e. (^ x ?r.))) ?q.) (+ ?a. (* ?b. (log (* ?c. (^ x ?n.)))))) #t (log +) 2 () neutral)
   ("Rubi 3.1.3 #2" (* (^ (+ ?d (* ?e. (^ x ?r.))) ?q.) (+ ?a. (* ?b. (log (* ?c. (^ x ?n.)))))) #t (log +) 2 () neutral)
   ("Rubi 3.1.3 #3" (* (^ (+ ?d (* ?e. (^ x ?r.))) ?q) (+ ?a. (* ?b. (log (* ?c. (^ x ?n.)))))) #t (log +) 2 () neutral)
   ("Rubi 3.1.3 #4" (/ (log (* ?c. x)) (+ ?d (* ?e. x))) #t (+ log) 0 () neutral)

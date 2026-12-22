@@ -10,8 +10,6 @@
   ("Rubi 1.3.1-2 #4" (^ (+ ?a. (* ?b. x) (* ?d. (^ x 3))) ?p) #t (+) 0 (3) neutral)
   ("Rubi 1.3.1-2 #5" (^ (+ ?a. (* ?b. x) (* ?d. (^ x 3))) ?p) #t (+) 0 (3) neutral)
   ("Rubi 1.3.1-2 #6" (^ ?Px ?p) #t () 0 () neutral)
-  ("Rubi 1.3.1-2 #7" (^ ?Px ?p) #t () 0 () neutral)
-  ("Rubi 1.3.1-2 #8" (^ ?Px ?p) #t () 0 () neutral)
   ("Rubi 1.3.1-2 #9" (^ ?Px ?p) #t () 0 () neutral)
   ("Rubi 1.3.1-2 #10" (^ ?Px ?p) #t () 0 () neutral)
   ("Rubi 1.3.1-2 #11" (^ ?Px ?p) #t () 0 () neutral)

@@ -26,8 +26,6 @@
   ("Rubi 4.1.5 #20" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m.) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n.)) #t (i-sin i-cos + i-cos) 2 () inert)
   ("Rubi 4.1.5 #21" (* (^ (i-sin (+ ?c. (* ?d. x))) ?m.) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n)) #t (i-sin i-cos + i-sin) 2 () inert)
   ("Rubi 4.1.5 #22" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m.) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n)) #t (i-sin i-cos + i-cos) 2 () inert)
-  ("Rubi 4.1.5 #23" (/ (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (i-sin (+ ?c. (* ?d. x)))) #t (i-sin i-sin i-cos +) 0 () inert)
-  ("Rubi 4.1.5 #24" (/ (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (i-cos (+ ?c. (* ?d. x)))) #t (i-cos i-sin i-cos +) 0 () inert)
   ("Rubi 4.1.5 #25" (* (^ (i-sin (+ ?c. (* ?d. x))) ?m) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n)) #t (i-sin i-cos + i-sin) 2 () inert)
   ("Rubi 4.1.5 #26" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n)) #t (i-sin i-cos + i-cos) 2 () inert)
   ("Rubi 4.1.5 #27" (/ (i-sin (+ ?c. (* ?d. x))) (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x)))))) #t (i-sin i-cos + i-sin) 0 () inert)
