@@ -26,10 +26,17 @@
   (assert-equal (int-blake (math-eval "(-1+x)/(1+x)/(x**3+x**2+x)**(1/2)") 'x)
                 '(* -2 (atan (* x (^ (+ x (^ x 2) (^ x 3)) -1/2))))))
 
-; знак (пилот c1b8d62): вынос (x+1) из √((x+1)²·…) неверен при x < −1 — метод отказывается (а не даёт ответ, верный на полуоси)
-(deftest "blake: кратный множитель нечётной степени не выносится из-под корня — 1/√(x⁴+4x+3), √((5x+3)²)"
-  (assert-true (not (int-blake (math-eval "1/(x**4+4*x+3)**(1/2)") 'x)))
-  (assert-true (not (int-blake (math-eval "((5*x+3)**2)**(1/2)") 'x))))
+; знак (пилот c1b8d62): вынос (x+1) из √((x+1)²·…) неверен при x < −1. BLAKE.SQUAREFREE: ответ теперь с множителем s/|s|
+; (подробные тесты — blake-squarefree.lisp); без разрешения знака разбор по-прежнему отказывает (sign)
+(deftest "blake: кратный множитель нечётной степени — ответ со знаком s/|s| по обе стороны корня — 1/√(x⁴+4x+3), √((5x+3)²)"
+  (assert-true (not (integrate::bk-parse (math-eval "1/(x**4+4*x+3)**(1/2)") 'x)))
+  (assert-true (not (integrate::bk-parse (math-eval "((5*x+3)**2)**(1/2)") 'x)))
+  (for-each (lambda (pair)
+              (let* ((f (math-eval (car pair))) (F (int-blake f 'x)))
+                (assert-true F)
+                (assert-true (contains-sym? F 'abs))
+                (assert-true (integrate::bk-numeric-ok-at? F f 'x (integrate::bk-sign-pts (list (math-eval (cdr pair))) 'x)))))
+            (list (cons "1/(x**4+4*x+3)**(1/2)" "x+1") (cons "((5*x+3)**2)**(1/2)" "5*x+3"))))
 
 (deftest "blake: нечётное E/2 — ответ для x < 0 через |x| (проверка численной производной F)"
   ; бюджет метода (8 с) поднят до 120 с только в этом тесте — результат не должен зависеть от нагрузки машины

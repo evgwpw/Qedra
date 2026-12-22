@@ -29,7 +29,11 @@
 (define (kg-const-num e x pts img)
   (let* ((raw (map (lambda (p) (cons (ifl-at e x p) (ifl-at e x (img p)))) pts))
          (good (filter (lambda (pr) (and (car pr) (cdr pr))) raw)))
+    ; INT.CHECK.SIGN (mit_bee_official/426): x^2024·(1 − x^2025)^2025 в точках 0,1…0,9 ≈ 1e-300…0: «сумма постоянна = 0» —
+    ; недоказательство, а квадратура с абсолютным допуском 1e-6 принимала 0 вместо 1/(2025·2026) ≈ 2,4e-7. Нужна точка, где
+    ; сами значения не малы.
     (and (>= (length good) 5)
+         (any? (lambda (pr) (> (+ (abs (car pr)) (abs (cdr pr))) 0.001)) good)
          (every? (lambda (pr) (and (< (abs (car pr)) kg-bound) (< (abs (cdr pr)) kg-bound))) good)
          (let* ((vs (map (lambda (pr) (+ (car pr) (cdr pr))) good))
                 (c (/ (apply + vs) (length vs))))

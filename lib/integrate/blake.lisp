@@ -96,7 +96,9 @@
         ((and (equal? (car e) 'sqrt) (= (length e) 2)) (list '^ (bk-unsqrt (nth e 1)) 1/2))
         (else (cons (car e) (map bk-unsqrt (cdr e))))))
 
-(define (bk-parse f0 x)
+(define (bk-parse f0 x) (bk-parse* f0 x #f))
+; ok-sign: #t — радиканд с нечётным выносимым множителем при чётном m разбирается с пометкой signed (знак множителя вернёт bk-run-signed)
+(define (bk-parse* f0 x ok-sign)
   (let* ((f (if (bk-has-sqrt? f0) (simplify (bk-unsqrt f0)) f0))
          (p (bk-flatten f x)))
     (cond ((not p) (bk-fail! (if (pair? (int-symbols f x)) 'parameters 'not-single-radical)))
@@ -109,9 +111,17 @@
                         (cs (bk-coefs bexp x)))
                    (cond ((not (every? (lambda (c) (bk-ratl? c x)) cs)) (bk-fail! 'parameters))
                          ((integer? q) (bk-fail! 'integer-power))
-                         (else (bk-normalize (cons '* (car p)) bexp q x))))))))))
+                         (else (bk-normalize (cons '* (car p)) bexp q x ok-sign))))))))))
 
-(define (bk-normalize rat0 bexp q x)
+; BLAKE.SQUAREFREE. r = Πfᵢ^kᵢ, чётное m: (fᵢ^(m·t))^(n/m) = |fᵢ|^(t·n); при нечётном tᵢ·n знак fᵢ нельзя потерять. Вынос по формальному
+; fᵢ^(tᵢ·n) верен с точностью до множителя s = Π(fᵢ/|fᵢ|) по таким fᵢ (s = ±1, постоянен на промежутках знакопостоянства fᵢ):
+; f_истинное = s·f_формальное, на каждом промежутке ∫f_истинное = s·F, F — первообразная формального. Множитель x — прежний путь.
+(define (bk-sign-factors fs rr n m x)
+  (if (odd? m) '()
+      (map car (filter (lambda (fk) (not (equal? fk #f)))
+                       (map2 (lambda (fk cc) (and (not (equal? (car fk) x)) (odd? (quotient (* n (- (cadr fk) cc)) m)) fk)) fs rr)))))
+
+(define (bk-normalize rat0 bexp q x ok-sign)
   (let* ((m (denom q)) (n (numer q))
          (fl (factor-list bexp))
          (c (car fl)) (fs (cdr fl))
@@ -125,15 +135,16 @@
          (rat (simplify (list '* rat0 rest (list '^ r fl2)))))
     (cond ; знак: при чётном m вынос fᵢ^(n·(kᵢ−cᵢ)/m) из-под корня верен только если этот показатель чётен — иначе теряется |fᵢ|
           ; (пилот c1b8d62: ∫√((5x+3)²) давал 5x²/2 + 3x — неверно при x < −3/5); множитель x — отдельный путь (x/|x|)·F̂ с численной проверкой
-          ((and (even? m)
-                (any? (lambda (b) b) (map2 (lambda (fk cc) (and (not (equal? (car fk) x)) (odd? (quotient (* n (- (cadr fk) cc)) m)))) fs rr)))
+          ((and (not ok-sign) (pair? (bk-sign-factors fs rr n m x)))
            (bk-fail! 'sign))
           ((<= nn 2)
            ; радикал после сокращения кратных множителей — квадратный (1/√(x⁴+4x+3) = 1/((x+1)·√(x²−2x+3))): интеграл упрощённой формы
            (if (or (not (= fl2 0)) (any? (lambda (d) (not (= d 0))) (map2 (lambda (fk cc) (- (cadr fk) cc)) fs rr)))
-               (list 'reduced (list '* rat (list '^ r (/ j m))))
+               (bk-signed (bk-sign-factors fs rr n m x) (list 'reduced (list '* rat (list '^ r (/ j m)))))
                (bk-fail! 'degree-le-2)))
-          (else (list rat r m j nn)))))
+          (else (bk-signed (bk-sign-factors fs rr n m x) (list rat r m j nn))))))
+
+(define (bk-signed sfs inner) (if (null? sfs) inner (list 'signed sfs inner)))
 
 ; ---------- квадратичное подкоренное (m = 2): r = a₂·s² + a₀·x^(2k) ----------
 ; все наборы ((s a2 a0)) для степени k, 0 ≤ k < h, N = 2h; s монический степени h, a₂ = lc(r)
@@ -276,14 +287,31 @@
 ; параметры (BLAKE.2): два набора значений (различные простые доли — вырождения a = b, d = 0 не попадают); «bad/gross» ни в одном,
 ; ≥ 5 «ok» в сумме
 (define bk-par-sets '((2 3 5 7 11 13 17 19) (7/3 5/2 11/4 13/5 17/6 19/7 23/8 29/9)))
-(define (bk-numeric-ok? F f x)
+(define (bk-numeric-ok? F f x) (bk-numeric-ok-at? F f x bk-check-pts))
+(define (bk-numeric-ok-at? F f x pts)
   (let* ((ps (int-symbols (list '+ F f) x))
          (sets (if (null? ps) '(()) (map (lambda (vs) (map2 list ps (take (append vs vs vs) (length ps)))) bk-par-sets)))
          (rs (append-map (lambda (vals)
-                           (map (lambda (p) (try (int-F-point-verdict F f x p vals) (lambda (e) 'skip))) bk-check-pts))
+                           (map (lambda (p) (try (int-F-point-verdict F f x p vals) (lambda (e) 'skip))) pts))
                          sets)))
     (and (null? (filter (lambda (r) (or (equal? r 'bad) (equal? r 'gross))) rs))
          (>= (length (filter (lambda (r) (equal? r 'ok)) rs)) 5))))
+
+; BLAKE.SQUAREFREE: точки проверки по обе стороны корней знаковых множителей sfs — сетка k/4 + 1/17 (k = −40…40, не корни), группы по
+; набору знаков (sfs при первом наборе параметров), от каждого набора — до 3 точек; до 14 наборов
+(define (bk-sign-pts sfs x)
+  (let* ((ps (int-symbols (cons '+ sfs) x))
+         (rules (map2 list ps (take (append (car bk-par-sets) (car bk-par-sets) (car bk-par-sets)) (length ps))))
+         (grid (map (lambda (k) (+ (/ (- k 40) 4) 1/17)) (range 81)))
+         (sg (lambda (p) (map (lambda (fk) (let ((v (try (bk-n (subst (cons (list x p) rules) fk)) (lambda (e) 0)))) (if (number? v) (if (< v 0) -1 1) 0))) sfs)))
+         (groups '()))
+    (for-each (lambda (p)
+                (let* ((s (sg p)) (g (assoc s groups)))
+                  (if g
+                      (if (< (length (cdr g)) 3) (set! groups (map (lambda (h) (if (equal? (car h) s) (append h (list p)) h)) groups)))
+                      (if (< (length groups) 14) (set! groups (append groups (list (list s p))))))))
+              grid)
+    (append bk-check-pts (append-map cdr groups))))
 
 ; BLAKE.2: ответ с параметрами верен при общих значениях: параметрические знаменатели (основания отрицательных степеней без x)
 ; не должны обращаться в 0 — условия записываются, как у остальных параметрических ответов
@@ -946,8 +974,33 @@
               (set! bk-info '(reduced))
               (if (int-check F f x) F (bk-fail! 'check-fails))))))
 
+; BLAKE.SQUAREFREE: радиканд с кратными множителями при чётном m. p = (signed sfs inner): ядро решает формальную f′ (множители
+; без |·|), ответ s·F, s = Π fᵢ/|fᵢ| (квадратный множитель без вещественных корней — константа ±1); итог проверяется численно по
+; исходной f в точках по обе стороны корней sfs (ответ без знака отвергается: там F′ = −f)
+(define (bk-sign-expr fk x)
+  (let ((cs (bk-coefs fk x)))
+    (if (and (= (length cs) 3) (every? bk-rat? cs) (< (- (* (nth cs 1) (nth cs 1)) (* 4 (nth cs 0) (nth cs 2))) 0))
+        (if (< (nth cs 2) 0) -1 1)
+        (list '* fk (list '^ (list 'abs fk) -1)))))
+(define (bk-run-signed f x sfs inner)
+  (let* ((fp (if (equal? (car inner) 'reduced) (cadr inner) (list '* (car inner) (list '^ (cadr inner) (/ (nth inner 3) (nth inner 2))))))
+         (F (bk-run-parsed fp x inner)))
+    (and F
+         (let* ((G0 (list '* (cons '* (map (lambda (fk) (bk-sign-expr fk x)) sfs)) F))
+                (G (try (simplify G0) (lambda (e) G0))))
+           (bk-log 'signed-sq G)
+           (if (bk-numeric-ok-at? G f x (bk-sign-pts sfs x))
+               (begin (bk-note-conds! G x) G)
+               (bk-fail! 'check-fails))))))
+
 (define (bk-run f x)
-  (let ((p (bk-parse f x)))
+  (let ((p (bk-parse* f x #t)))
+    (if (and p (equal? (car p) 'signed))
+        (bk-run-signed f x (cadr p) (caddr p))
+        (bk-run-parsed f x p))))
+
+(define (bk-run-parsed f x p)
+  (begin
     (if (and p (equal? (car p) 'reduced))
         (bk-run-reduced f x (cadr p))
     (and p
@@ -1001,4 +1054,4 @@
 ; дёшево: подынтегральное разбирается как R(x)·r(x)^(j/m) (без запуска поиска); внутри самого Блейка — нет
 (define (bk-applicable? f x)
   (and (<= bk-depth bk-nest)
-       (try (and (bk-parse f x) #t) (lambda (e) #f))))
+       (try (and (bk-parse* f x #t) #t) (lambda (e) #f))))

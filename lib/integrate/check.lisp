@@ -1181,6 +1181,38 @@
   (and (<= (int-size dfe) int-together-size-limit)
        (equal? (try (together dfe) (lambda (err) #f)) 0)))
 
+; Шаг INT.CHECK.SIGN: ответ без знака при корне из квадрата (√(c x²)/… → c^(1/2)·log x/a; (9x²+12x+4)^(−3/2) → −1/(6(3x+2)²))
+; верен лишь по одну сторону от корня множителя: F′ = ±f. Прежняя сверка при x < 0 смотрела только две ближайшие к нулю точки
+; и только если вещественна сама F (у log x при x < 0 она комплексна — ветвь пропускалась; корень 3x + 2 = 0 лежит
+; левее обеих точек). Здесь — все точки x < 0, где вещественны и f, и ПРОИЗВОДНАЯ F′ (вещественная производная при комплексной F —
+; главное значение логарифма, не расхождение ветвей): F′ ≠ f там — отказ. Тот же критерий у независимого оракула стенда (зеркальная точка dF = −f).
+; Отрицательные значения параметров (√(a x³)/… вещественно лишь при a < 0, x < 0; у положительных a все точки x < 0 комплексны):
+; второй проход — те же параметры со знаком минус, во ВСЕХ точках, где вещественны f, F′ и сама F (строго, без главных значений).
+(define (int-sign-bad? dfe diffed e F x)
+  (or (let ((pts (try (int-real-points (list e diffed) x int-neg-test-points) (lambda (err) '()))))
+        (and (>= (length pts) 2)
+             (let ((st (int-numeric-status-w dfe e x 0.0000001 pts)))
+               ; 'weak — |f| мал во всех точках (x^−7 при x = −3…−7): допуск 1e-7·(1 + |f|) ничего не различает, сверка относительная
+               (or (equal? st 'bad)
+                   (and (equal? st 'weak) (not (int-numeric-rel-ok? dfe e x pts)))))))
+      ; второй набор положительных параметров (INT.CHECK.SIGN, 418: 1/√(x(a x^(n−1) − b x)) → ответ с числами 190^(1/2)/19, построенный
+      ; при пробных значениях n = 19/10 и принятый на тех же значениях): ответ, неверный при других значениях параметров, отказ
+      (let ((pts (try (int-real-points-p (list e diffed) x (append int-test-points int-neg-test-points) int-test-params-2)
+                      (lambda (err) '()))))
+        (and (>= (length pts) 2)
+             (equal? (car (int-numeric-scan dfe e x 0.0000001 pts int-test-params-2 #t)) 'bad)))
+      ; отказ — только если расхождение целиком на стороне x < 0: при x > 0 с теми же параметрами сверка не расходится (или точек нет —
+      ; √(a x³) при a < 0 вещественно лишь при x < 0). Зеркальность по знаку параметра на обеих сторонах (asin(x/a) при a < 0 —
+      ; F′ = −f везде) — область допустимых параметров ответа, не потеря знака при x.
+      (let* ((tbl (car int-numchk-params-neg))
+             (all (try (int-real-points-p (list e diffed F) x (append int-test-points int-neg-test-points) tbl) (lambda (err) '())))
+             (negs (filter (lambda (p) (< p 0)) all))
+             (poss (filter (lambda (p) (> p 0)) all)))
+        (and (>= (length negs) 2)
+             (equal? (car (int-numeric-scan dfe e x 0.0000001 negs tbl #t)) 'bad)
+             (not (and (>= (length poss) 2)
+                       (equal? (car (int-numeric-scan dfe e x 0.0000001 poss tbl #t)) 'bad)))))))
+
 (define (int-check-how F e0 x)
   (int-ell-cache-reset)
   (let* ((diffed (int-diff x F)) (e (simplify e0)))
@@ -1213,13 +1245,18 @@
                     ; отрицательная точка уже есть). ELL.2b: подтверждённый эллиптический ответ этой ветвью не
                     ; судится — она сравнивает главные значения и отвергала верный ответ (t_4_1_0/234).
                     (cond ((equal? st 'ok)
-                           (if (and (not retried) (not (int-ell-answer? F)) (int-real-on-neg-all? (list e F) x int-neg-near-points)
-                                    (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
+                           (if (and (not retried) (not (int-ell-answer? F))
+                                    (or (and (int-real-on-neg-all? (list e F) x int-neg-near-points)
+                                             (equal? (int-numeric-status-at dfe e x 0.0000001 int-neg-near-points) 'bad))
+                                        (int-sign-bad? dfe diffed e F x)))
                                'bad
                                'numeric))
                           ; CHECK.ZERO: |f| мал во всех точках — численное совпадение ничего не доказывает (F = 0 для f ~ 1e-8);
                           ; решает общий тест нуля: 'zero — доказано, 'nonzero — отказ, не решено — проверить нечем
-                          ((equal? st 'weak) (int-weak-resolve dfe e x #t))
+                          ; INT.CHECK.SIGN: при x > 0 |f| мал во всех точках ('weak) — ветвь 'ok с проверкой x < 0 не исполнялась
+                          ((equal? st 'weak)
+                           (let ((r (int-weak-resolve dfe e x #t)))
+                             (if (and (equal? r 'numeric) (not (int-ell-answer? F)) (int-sign-bad? dfe diffed e F x)) 'bad r)))
                           ; CHECK.DUAL: численно проверить нечем (меньше двух вычислимых точек) — общий тест нуля (zero-test:
                           ; точная подстановка целых точек, остаток — const-zero?): 'zero во всех точках — доказано
                           ((and (equal? st 'skip) (equal? (zero-test dfe #f (list 'time 0.15) 'zero-only) 'zero)) 'together)
