@@ -152,7 +152,11 @@
          (sQ (list '^ Q 1/2))
          (K (simplify (list '* r (list '^ (if pos a (- 0 a)) -1))))
          (logt (list 'log (list '+ U (list '^ (list '* Q (list '^ a -1)) 1/2))))
-         (asint (list 'asin (list '* U (int-inv-sqrt K)))))
+         ; INT.CHECK.SIGN: символьное K (a²): K^(−1/2) упрощается в 1/a, и asin(U/a) неверен при a < 0 — берётся atan(U/√(K − U²)):
+         ; та же производная 1/√(K − U²) при любом знаке параметра, где подынтегральное вещественно
+         (asint (if (number? K)
+                    (list 'asin (list '* U (int-inv-sqrt K)))
+                    (list 'atan (list '* U (list '^ (simplify (list '+ K (list '* -1 (list '^ U 2)))) -1/2))))))
     (and (not (equal? r 0))
          (or pos (not (real-numeric? K)) (> K 0))
          (let ((J (if pos (list '* (int-inv-sqrt a) logt) (list '* (int-inv-sqrt (- 0 a)) asint))))

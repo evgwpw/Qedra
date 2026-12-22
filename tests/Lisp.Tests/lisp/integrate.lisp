@@ -200,9 +200,11 @@
   (assert-equal (integrate '(sqrt (- 1 (^ x 2))) 'x) '(* 1/2 (+ (* x (^ (+ 1 (* -1 (^ x 2))) 1/2)) (asin x))))
   (assert-equal (integrate '(/ 1 (sqrt (+ (^ x 2) (* 2 x) 5))) 'x) '(log (+ 1 x (^ (+ 5 (* 2 x) (^ x 2)) 1/2)))))
 
-(deftest "форма: sqrt(a² − x²) — параметр a считается положительным"
+; INT.CHECK.SIGN: (a²)^(−1/2) упрощается в 1/a, и asin(x/a) неверен при a < 0 (F′ = −f); atan(x/√(a²−x²)) имеет ту же производную
+; 1/√(a²−x²) при любом знаке a, поэтому ответ верен при всех вещественных a, где подынтегральное вещественно
+(deftest "форма: sqrt(a² − x²) — ответ верен при любом знаке a (atan(x/√(a²−x²)), не asin(x/a))"
   (assert-equal (integrate '(sqrt (- (^ a 2) (^ x 2))) 'x)
-                '(* 1/2 (+ (* (^ a 2) (asin (* (^ a -1) x))) (* x (^ (+ (^ a 2) (* -1 (^ x 2))) 1/2))))))
+                '(* 1/2 (+ (* (^ a 2) (atan (* x (^ (+ (^ a 2) (* -1 (^ x 2))) -1/2)))) (* x (^ (+ (^ a 2) (* -1 (^ x 2))) 1/2))))))
 
 (deftest "определённые: по частям, тригонометрия, корни"
   (assert-equal (integrate '(* x (exp x)) 'x 0 1) 1)
@@ -341,10 +343,12 @@
   (let ((r (integrate '(^ (+ 1 (^ x 3)) -3/2) 'x)))
     (assert-true (not (itest-unevaluated? r)))
     (assert-true (integrate::int-has-special? r)))
-  ; параметр в c: ответ записывает условие c > 0 для (c − u²)^(3/2) с нечисловым c
+  ; параметр в c: INT.CHECK.SIGN (решение 2026-12-22) — ответ верен при любом знаке c, где подынтегральное вещественно
+  ; (atan(u/√(c − u²)) вместо asin(u/√c)), условие c > 0 не нужно и не записывается
   (let ((r (capture-conditions (lambda () (integrate '(^ (+ a b (* -1 (^ x 2))) 3/2) 'x)))))
     (assert-true (not (itest-unevaluated? (car r))))
-    (assert-true (member? '(> (+ a b) 0) (map car (cadr r))))))
+    (assert-true (int-check (car r) '(^ (+ a b (* -1 (^ x 2))) 3/2) 'x))
+    (assert-true (not (member? '(> (+ a b) 0) (map car (cadr r)))))))
 
 (deftest "AC.4: AC-вариант покрывает все перестановки int-variants"
   (assert-true (every? (lambda (row)

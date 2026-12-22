@@ -51,7 +51,27 @@
 (deftest "int-check-sign/король-свойство на обычных: ∫₀¹ x⁴(1−x)⁴ = 1/630"
   (assert-equal (math-eval "integrate(x^4*(1 - x)^4, x, 0, 1)") (math-eval "1/630")))
 
-; --- знак параметра: расхождение при a < 0 на всех точках набора — область допустимых знаков параметра (asin(x/a), ½(a²·asin(x/a) + x√(a²−x²))),
-; не отказ: иначе отвергаются учебные ответы, которых требует integrate.lisp. Смешанные точки (часть сходится, часть нет) — отказ.
-(deftest "int-check-sign/asin(x/a) для 1/√(a²−x²) — чистая зеркальность по знаку a, принимается"
-  (assert-true (int-check (math-eval "asin(x/a)") (math-eval "1/sqrt(a^2 - x^2)") 'x)))
+; --- знак параметра (решение 2026-12-22): ответ верен при всех вещественных значениях параметров, где подынтегральное вещественно ---
+; asin(x/a) для 1/√(a²−x²) при a < 0 даёт F′ = −f (зеркало) — отказ; atan(x/√(a²−x²)) верен при любом знаке — принимается.
+(deftest "int-check-sign/asin(x/a) для 1/√(a²−x²) — верен лишь при a > 0, отказ; atan(x/√(a²−x²)) — принят"
+  (let ((f (math-eval "1/sqrt(a^2 - x^2)")))
+    (isc-no (int-check (math-eval "asin(x/a)") f 'x))
+    (assert-true (int-check (math-eval "atan(x/sqrt(a^2 - x^2))") f 'x))))
+
+(deftest "int-check-sign/stewart_problems/135: ∫x²/(a²−x²)^(3/2) — ответ только для a > 0 отвергается, ответ каскада верен при любом знаке"
+  (let ((f (math-eval "x^2/(a^2 - x^2)^(3/2)")))
+    (isc-no (int-check (math-eval "x^3/(a^2*(a^2-x^2)^(1/2)) + x*(1-x/a)^(1/2)*(1+x/a)^(1/2)/a - asin(x/a)") f 'x))
+    (let ((F (integrate f 'x)))
+      (assert-true F)
+      (assert-true (int-check F f 'x))
+      (assert-true (not (contains-sym? F 'asin))))))
+
+(deftest "int-check-sign/каскад: ∫√(a²−x²) и ∫1/√(a²−x²) — без asin(x/a), верны при любом знаке a"
+  (for-each (lambda (s)
+              (let* ((f (math-eval s)) (F (integrate f 'x)))
+                (assert-true (int-check F f 'x))
+                (assert-true (not (contains-sym? F 'asin)))))
+            '("sqrt(a^2 - x^2)" "1/sqrt(a^2 - x^2)" "(a^2 - x^2)^(3/2)")))
+
+(deftest "int-check-sign/числовое c > 0 по-прежнему asin: ∫1/√(4 − x²) = asin(x/2)"
+  (assert-equal (integrate (math-eval "1/sqrt(4 - x^2)") 'x) (math-eval "asin(x/2)")))

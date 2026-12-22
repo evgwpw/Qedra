@@ -1398,6 +1398,45 @@
 (define (int-partial-open? G)
   (and (pair? G) (int-guard-raw (lambda () (int-has-integrate? G)))))
 
+; RUBI.FIRST: короткий проход Rubi после короткой попытки каскада. Rubi берёт большинство своих задач за доли секунды (p90 0,7 с),
+; а каскад до него (предпроверка Риша, стратегии, доводка) держал их до 20-44 с (TIMEOUT.CASCADE, класс «а»). Порядок:
+; (1) int-antiderivative (таблица, Риш, стратегии int-go) не дольше int-rubi-first-work номинальных секунд работы (потолок по
+; часам — int-rubi-first-wall-factor раз больше; работа детерминирована, от нагрузки не зависит) — что он берёт быстро
+; (в том числе все «табличные» задачи с шагами), берёт как прежде; отказ или доказанная неэлементарность за это время — результат как есть;
+; (2) бюджет исчерпан — проход Rubi не дольше int-rubi-first-limit (номинальные секунды, не больше остатка задачи): ответ есть —
+; остальной каскад не запускается; (3) нет — int-antiderivative заново и каскад как прежде (полный Rubi остаётся на своём месте:
+; int-rubi-fallback). Ответ Rubi проверен int-check внутри rubi-integrate.
+(define int-rubi-first-limit 1)
+(define int-rubi-first-work 1)          ; номинальные секунды работы (детерминированно, от нагрузки не зависит)
+(define int-rubi-first-wall-factor 2)   ; потолок по часам — во столько раз больше (работа на тяжёлых задачах недоучтена)
+(define (int-rubi-first f x)
+  (and int-rubi-enabled
+       (let ((r (with-step ('rubi "Правила Rubi" (int-form f x)
+                                  :comment "короткий проход: поиск правила интегрирования по таблице Rubi до каскада, ответ проверен дифференцированием"
+                                  :after (lambda (v) (if v (int-p v) "")))
+                  ; вход — после того же приведения int-norm, что у каскада (log(exp(sin x)) → sin x), иначе ответ по сырой форме
+                  ; расходится с подынтегральным в точках, где сырая форма не определена
+                  (int-guard-raw (lambda () (int-rubi-call (int-norm f) x int-rubi-first-limit))))))
+         ; как и ответ стратегии каскада (int-final), ответ прохода проходит численную проверку самого F (ветвь/знак, вырожденный 0/0)
+         (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
+              (int-guard-raw (lambda () (int-check-F-final-ok? r (int-norm f) x)))
+              r))))
+
+; → (cascade F) | (rubi R)
+; Внутри определённого интеграла (int-no-refusal-steps — признак int-definite-nofloor) прохода нет: первообразная Rubi
+; (₂F₁, ветви) в подстановке пределов даёт ложные значения (WRONG.3: mit_bee_official/415 → ₂F₁(…, 1)).
+(define (int-antiderivative-or-rubi f x)
+  (if int-no-refusal-steps
+      (list 'cascade (int-antiderivative f x))
+      (int-antiderivative-or-rubi* f x)))
+(define (int-antiderivative-or-rubi* f x)
+  (let ((v (int-call-with-budget-f int-rubi-first-work int-rubi-first-wall-factor
+                                   (lambda () (int-antiderivative f x)))))
+    (if (and (pair? v) (equal? (car v) 'ok))
+        (list 'cascade (cadr v))
+        (let ((r (int-in-task (lambda () (int-rubi-first f x)))))
+          (if r (list 'rubi r) (list 'cascade (int-antiderivative f x)))))))
+
 (define (integrate e &rest more)
   (let* ((args (int-parse-args e more)) (f (car args)) (x (cadr args)) (lims (cdr (cdr args))))
     (cond ((not (symbol? x)) (error "integrate: переменная интегрирования — символ"))
@@ -1409,12 +1448,14 @@
                          ; (refine/complete) при исчерпании возвращают прежний ответ
                          (or (let ((P (int-in-task (lambda () (int-param-integrate f x)))))
                                (and P (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi P f x)) P)))
-                             (let* ((F (int-antiderivative f x))
+                             (let* ((A (int-antiderivative-or-rubi f x))
+                                    (F (and (equal? (car A) 'cascade) (cadr A)))
                                     (F1 (and F (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi F f x)) F)))
                                     (F2 (and F1 (int-in-task-or (lambda () (int-ansatz-complete-cheap F1 f x)) F1)))
                                     (F3 (and F2 (int-in-task-or (lambda () (int-rubi-complete F2 f x)) F2)))
                                     (G (and F3 (int-in-task-or (lambda () (int-resid-complete F3 f x)) F3))))
-                               (or (and G (not (int-partial-open? G)) G)
+                               (or (and (equal? (car A) 'rubi) (cadr A))   ; RUBI.FIRST: ответ короткого прохода Rubi
+                                   (and G (not (int-partial-open? G)) G)
                                    ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
                                    ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,
                                    ; а частичный ответ возвращается, только если и они отказали

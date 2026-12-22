@@ -557,7 +557,8 @@
                 '(+ (li 2) (* -1 (li 3)) (* -2 (log (log 2))) (* 3 (log (log 3))))))
 
 (deftest "риш/драйвер: журнал шагов — рамка risch, внутри risch-tower, risch-hermite, risch-lrt, risch-log-part, risch-check, risch-nonelementary"
-  (assert-equal (step-rules (cadr (car rd-r11))) '(integration risch risch-tower risch-hermite risch-lrt risch-log-part risch-check risch-nonelementary)))
+  ; RUBI.FIRST: пример тяжёлый (> 1 с работы), после рамки Риша в дереве может идти короткий проход Rubi — проверяется начало
+  (assert-equal (take (step-rules (cadr (car rd-r11))) 8) '(integration risch risch-tower risch-hermite risch-lrt risch-log-part risch-check risch-nonelementary)))
 
 (deftest "риш/драйвер: risch-nonelementary? — #f для элементарного, #t для частичного и доказанного"
   (assert-equal (risch-nonelementary? '(log x) 'x) #f)

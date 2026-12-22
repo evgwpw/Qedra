@@ -1207,22 +1207,13 @@
       ; отказ — только если расхождение целиком на стороне x < 0: при x > 0 с теми же параметрами сверка не расходится (или точек нет —
       ; √(a x³) при a < 0 вещественно лишь при x < 0). Зеркальность по знаку параметра на обеих сторонах (asin(x/a) при a < 0 —
       ; F′ = −f везде) — область допустимых параметров ответа, не потеря знака при x.
+      ; РЕШЕНИЕ 2026-12-22: ответ верен при всех вещественных значениях параметров, где f вещественна (как у оракула стенда): при
+      ; отрицательных параметрах любое расхождение F′ и f (в том числе зеркальное F′ = −f: asin(x/a) при a < 0) — отказ; точки, где f не
+      ; вещественна, не судятся. Сравнение по значению F′ (комплексная F′ при вещественной f — расхождение).
       (let* ((tbl (car int-numchk-params-neg))
-             (all (try (int-real-points-p (list e diffed F) x (append int-test-points int-sign-neg-points) tbl) (lambda (err) '())))
-             (negs (filter (lambda (p) (< p 0)) all))
-             (poss (filter (lambda (p) (> p 0)) all)))
-        (or (and (>= (length negs) 2) (null? poss)
-                 (equal? (car (int-numeric-scan dfe e x 0.0000001 negs tbl #t)) 'bad))
-            ; смесь: в одних точках набора сверка сходится, в других нет — как у независимой проверки стенда (набор, где расхождение
-            ; везде, — область допустимых знаков параметра, не отказ). stewart_problems/135: x³/(a²√(a²−x²)) + x√(1−x/a)√(1+x/a)/a −
-            ; asin(x/a) при a < 0 — слагаемые чётны и нечётны по a, F′ совпадает с f лишь в части точек
-            (and (>= (length all) 4)
-                 ; один проход по всем точкам; пары (F′ − f . f) в точках, где обе стороны вещественны, судятся по одной
-                 (let ((sts (map (lambda (pr)
-                                   (let ((a (try (num-abs (car pr)) (lambda (er) #f))) (b (try (num-abs (cdr pr)) (lambda (er) #f))))
-                                     (cond ((not (and a b)) 'skip) ((< a (* 0.0000001 (+ 1 b))) 'ok) (else 'bad))))
-                                 (cadr (int-numeric-scan dfe e x 0.0000001 all tbl #t)))))
-                   (and (member? 'bad sts) (member? 'ok sts))))))))
+             (all (try (int-real-points-p (list e) x (append int-test-points int-sign-neg-points) tbl) (lambda (err) '()))))
+        (and (>= (length all) 2)
+             (equal? (car (int-numeric-scan dfe e x 0.0000001 all tbl #f)) 'bad)))))
 
 (define (int-check-how F e0 x)
   (int-ell-cache-reset)
