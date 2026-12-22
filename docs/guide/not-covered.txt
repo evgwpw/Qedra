@@ -35,6 +35,7 @@ math-*
 # множителей, внутренности Цайльбергера и комбинаторного упрощения, произведения. Пользователю — sum-symbolic,
 # gosper-sum, zeilberger, rsolve, product-symbolic, combsimp.
 sum-guard
+si-free-params
 gosper-degree-bound
 zeilberger-full
 zeilberger-cert-check

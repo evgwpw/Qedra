@@ -4,7 +4,7 @@ Sums, products, recurrences, C-finite sequences. Examples are Lisp forms in `lis
 
 ## Functions
 
-* `(sum-symbolic body k lo hi)`: closed form of the sum, or the unevaluated `(sum body k lo hi)`. Polynomials (Faulhaber), rational terms (Abramov), hypergeometric terms (Gosper), binomial sums (Zeilberger + `rsolve`). `hi` may be `'n` or `'inf`.
+* `(sum-symbolic body k lo hi)`: closed form of the sum, or the unevaluated `(sum body k lo hi)`. Polynomials (Faulhaber), rational terms (Abramov), hypergeometric terms (Gosper), binomial sums (Zeilberger + `rsolve`). `hi` may be `'n` or `'inf`: a convergent infinite series (geometric with a polynomial factor, `x^k/k!`, `binomial(k+m, k) x^k`, `sin(ck) x^k`, `cos(ck) x^k`, telescoping) gets a closed form via `(sum-infinite body k lo 'inf)`; for a parameter `r` the condition `|r| < 1` goes to `record-condition`; a divergent series stays unevaluated.
 * `(sum-check F body k lo hi)`: `numeric` when direct summation at sample points agrees with `F`, else `skip` (not checked).
 * `(gosper-sum t k lo hi)`: closed form by Gosper's algorithm or `#f`; `(gosper-term t k)`: the antidifference `g(k)` (`g(k+1) - g(k) = t(k)`), or `unsolvable` / `no-hyper`.
 * `(zeilberger F n k)`: the recurrence in `n` that `sum_k F(n,k)` satisfies (creative telescoping), a `recurrence` record; `(wz-certificate F f n k)` gives a WZ certificate (or `#f`).
@@ -55,4 +55,4 @@ Sums, products, recurrences, C-finite sequences. Examples are Lisp forms in `lis
 
 ## Also (exported helpers)
 
-`cf-shift`, `cf-scale`, `cf+`, `cf*`, `cf-partial-sum`, `cf-char-poly`, `cf->gf`, `gf->cf`, `cf-check`, `cf-check-proof`, `cf-coeffs`, `cf-init`, `cf-order`, `cf-terms`, `cf-term-mod`, `cf?`, `recurrence-order`, `recurrence-check`, `recurrence-check-sum`, `rsolve-first-order`, `rsolve-const-coeffs`, `product-check`, `product-check-how`, `sum-check-how`, `sum-unevaluated`, `sum-form`, `sum-strategies`, `sum-add-strategy`, `wz-prove-identity`, `combsimp`, `abramov-decompose` (split a rational term into a summable part and a remainder), `gosper-normal`, `gosper-check-identity`, `poly-shift` (`p(k+h)`), `poly-dispersion`.
+`cf-shift`, `cf-scale`, `cf+`, `cf*`, `cf-partial-sum`, `cf-char-poly`, `cf->gf`, `gf->cf`, `cf-check`, `cf-check-proof`, `cf-coeffs`, `cf-init`, `cf-order`, `cf-terms`, `cf-term-mod`, `cf?`, `recurrence-order`, `recurrence-check`, `recurrence-check-sum`, `rsolve-first-order`, `rsolve-const-coeffs`, `product-check`, `product-check-how`, `sum-check-how`, `sum-unevaluated`, `sum-form`, `sum-infinite` (series with `hi = 'inf`, called by `sum-symbolic`), `sum-strategies`, `sum-add-strategy`, `wz-prove-identity`, `combsimp`, `abramov-decompose` (split a rational term into a summable part and a remainder), `gosper-normal`, `gosper-check-identity`, `poly-shift` (`p(k+h)`), `poly-dispersion`.

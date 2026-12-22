@@ -480,6 +480,8 @@
 (load (string-append lib-dir "summation/zeilberger.lisp"))
 (load (string-append lib-dir "summation/hyper-solve.lisp"))
 (load (string-append lib-dir "summation/product.lisp"))
+; Шаг MBO.SUM.MAXMIN: бесконечные суммы (геометрические, экспоненциальные, биномиальные, с sin/cos) в замкнутой форме
+(load (string-append lib-dir "summation/infinite.lisp"))
 
 ; Шаг 21: вычислитель входного математического языка (после всех библиотек: вызывает solve/integrate/limit/series/...)
 (load (string-append lib-dir "mathlang/runtime.lisp"))

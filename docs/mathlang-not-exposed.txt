@@ -293,7 +293,7 @@ combsimp-remove-idxs combsimp-remove1 combsimp-remove2 combsimp-rmv combsimp-wal
 gf-pow gf-shift gosper-degree-bound hyper-ratio hyper-termp poly-dispersion poly-int-roots poly-shift
 product-as-frac product-check product-check-how product-constant product-direct product-fact-to-gamma
 product-hyper product-lin-mul product-qpow product-rational recurrence-check recurrence-check-sum
-recurrence-order rs-try-central rsolve-const-coeffs rsolve-first-order sum-check sum-symbolic
+recurrence-order rs-try-central rsolve-const-coeffs rsolve-first-order sum-check sum-infinite sum-symbolic
 wz-prove-identity zb-par-gosper zb-par-numer zb-shift-ratio zb-shift-ratios zeilberger-cert-check
 
 [match — AC-сопоставление с образцом (шаг AC.1); internal] внутренний механизм движка; пользователю служит уже доступное имя языка

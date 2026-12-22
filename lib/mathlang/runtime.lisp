@@ -49,7 +49,7 @@
           m-loop-limit-error m-loop-catch m-elem m-elem1 m-simp m-call-lisp m-and-finish m-or-finish
           m-rel-slow m-make-vector m-items m-fold-items m-iter-run m-it-iterate
           m-groebner m-normal-form m-eliminate m-crt m-binomial m-gamma m-psi m-harmonic m-bernoulli m-rf m-ff m-comb-arity m-polylog m-lambert-w
-          m-diff m-solve m-sqrt m-abs m-floor m-ceiling m-zeta m-subst m-print m-set-loop-limit m-first m-rest m-last
+          m-diff m-solve m-sqrt m-abs m-max m-min m-floor m-ceiling m-zeta m-subst m-print m-set-loop-limit m-first m-rest m-last
           m-reverse m-append m-dimension m-position
           m-interval m-certified-roots m-certified-integral m-certified-sum
           m-cfinite m-cf-term m-cf-terms m-cf-prove m-cf-gf m-guess-recurrence
@@ -318,7 +318,7 @@
 
 ; переопределения имён: язык использует соглашения Derive (diff(выражение, x)), а Lisp-функции — свои
 ; запись: (имя функция-обёртка); обёртка получает список вычисленных аргументов
-(define m-aliases '((diff m-diff) (solve m-solve) (sqrt m-sqrt) (abs m-abs) (floor m-floor) (ceiling m-ceiling) (zeta m-zeta) (subst m-subst)
+(define m-aliases '((diff m-diff) (solve m-solve) (sqrt m-sqrt) (abs m-abs) (max m-max) (min m-min) (floor m-floor) (ceiling m-ceiling) (zeta m-zeta) (subst m-subst)
                     (print m-print) (set_loop_limit m-set-loop-limit)
                     (first m-first) (rest m-rest) (last m-last) (reverse m-reverse) (append m-append)
                     (dimension m-dimension) (position m-position)
@@ -782,6 +782,31 @@
       (let ((a (car vals)))
         (if (number? a) (abs a) (m-simp (list 'abs a))))))
 
+; MBO.SUM.MAXMIN: max(a, b, …) / min(a, b, …) на символьных аргументах. Числа — как у builtin; постоянные выражения
+; (sqrt(2), pi, …) — сравнение через eval-num, если значения различаются больше 1e-9 (иначе форма через abs);
+; иначе max(a, b) = (a + b + |a − b|)/2, min(a, b) = (a + b − |a − b|)/2 (сворачивается слева направо)
+(define (m-minmax-pair2 hi? a b)
+  (m-simp (list '* 1/2 (list '+ a b (if hi? (list 'abs (list '- a b)) (list '* -1 (list 'abs (list '- a b))))))))
+
+(define (m-minmax-num a)
+  (if (number? a) a (let ((n (try (eval-num a) (lambda (er) #f)))) (if (and n (number? n)) n #f))))
+
+(define (m-minmax-pair hi? a b)
+  (let ((na (m-minmax-num a)) (nb (m-minmax-num b)))
+    (if (and na nb (not (equal? (type-of na) 'complex)) (not (equal? (type-of nb) 'complex)))
+        (let ((d (- na nb)))
+          (cond ((and (number? a) (number? b)) (if hi? (max a b) (min a b)))
+                ((> (abs d) 0.000000001) (if (equal? hi? (> d 0)) a b))
+                (else (m-minmax-pair2 hi? a b))))
+        (m-minmax-pair2 hi? a b))))
+
+(define (m-minmax hi? name vals)
+  (cond ((null? vals) (error (string-append (to-string name) ": ожидается хотя бы один аргумент")))
+        ((null? (cdr vals)) (car vals))
+        (else (foldl (lambda (acc v) (m-minmax-pair hi? acc v)) (car vals) (cdr vals)))))
+(define (m-max vals) (m-minmax #t 'max vals))
+(define (m-min vals) (m-minmax #f 'min vals))
+
 ; INT.FLOOR: floor(u), ceiling(u). Число (целое, дробь, float) — целое значение; постоянное выражение (sqrt(2), pi, …) —
 ; через eval-num, если значение не вблизи целого (иначе форма остаётся: округление double не решает); иначе невычисленная
 ; форма (floor u) с упрощениями floor(floor u) = floor u, floor(ceiling u) = ceiling u, floor(n + u) = n + floor(u) (n целое)
@@ -1036,6 +1061,15 @@
         ((equal? h 'iterates) (= n 4))
         (else (and (>= n 3) (<= n 5)))))
 
+; MBO.SUM.MAXMIN: sum с числовыми границами и > 64 членов при символьных параметрах тела: замкнутая форма каскада
+; sum-symbolic (Госпер и др.), если она получилась без невычисленной sum; иначе #f (прямое раскрытие, как раньше)
+(define (m-big-sum items partial k vals)
+  (and (> (length items) 64) (or (= (length vals) 2) (= (length vals) 3))
+       (let ((body (partial)))
+         (and (pair? (si-free-params body k))
+              (let ((r (try (apply sum-symbolic (cons body (cons k vals))) (lambda (e) #f))))
+                (and r (not (contains-sym? r 'sum)) r))))))
+
 ; vector/select/sum/product: f — тело (lambda (k) ...), partial — для символьных границ sum/product: (lambda () выражение
 ; с подставленными значениями), k — имя переменной, vals — вычисленные границы
 (define (m-iter-run h f partial k vals)
@@ -1052,9 +1086,11 @@
                  ((member? h '(sum product))
                   (cons h (cons (partial) (cons k (cdr src)))))
                  (else (error (string-append (to-string h) ": границы — числа, либо вектор или множество")))))
+          ; MBO.SUM.MAXMIN: длинная конечная сумма с параметрами (> 64 членов) — замкнутая форма, а не раскрытие
           ((equal? h 'vector) (m-make-vector (map f (cdr src))))
           ((equal? h 'select) (m-make-vector (filter (lambda (v) (true? (f v))) (cdr src))))
-          (else (m-fold-items h (map f (cdr src)))))))
+          (else (or (and (equal? h 'sum) (m-big-sum (cdr src) partial k vals))
+                    (m-fold-items h (map f (cdr src))))))))
 
 (define (m-iter-n f v n)
   (if (<= n 0) v (m-iter-n f (f v) (- n 1))))

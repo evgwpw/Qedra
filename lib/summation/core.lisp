@@ -211,7 +211,9 @@
 (define (sum-symbolic body k lo hi &rest more)
   (if (not (symbol? k)) (error "sum-symbolic: переменная — символ"))
   (cond ((or (sum-inf? lo) (sum-inf? hi))
-         (sum-unevaluated body k lo hi))
+         ; MBO.SUM.MAXMIN: сходящиеся ряды — summation/infinite.lisp; иначе невычисленная форма
+         (or (and (null? more) (sum-guard (lambda () (sum-infinite body k lo hi))))
+             (sum-unevaluated body k lo hi)))
         (else
          (let ((s (if (null? more) 1 (car more))))
     (cond ((and (number? s) (= s 0)) (error "sum-symbolic: шаг — не 0"))
