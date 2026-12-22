@@ -280,10 +280,143 @@
         (let* ((Q (car (car ib))) (m (nb-den-all (cdr (car ib))))
                (ps (nb-params Q m x (nb-tower-var))))
           (if (null? ps)
-              (begin (set! nb-why 'tower-no-param) #f)
+              (nb-a2 f x)
               (let loop ((ps ps))
                 (cond ((null? ps) #f)
                       (else (or (nb-tower-one f x Q m (car ps)) (loop (cdr ps)))))))))))
+
+; ---------- BLAKE.A2: башня с внутренним квартиком — псевдоэллиптика √(a·x² + √(a²x⁴ + b)) ----------
+; f = R(x, s, N): s = √P, P = a²x⁴ + b (b > 0), N = √Q, Q = a·x² + s. Положим n = N, v = n² = Q: s − a·x² = b/v, поэтому
+;   x² = (v² − b)/(2a·v) =: X2(v), s = (v² + b)/(2v), а y = x·n подчиняется конике y² = x²·v = (v² − b)/(2a).
+; Кривая рода 1 (x и n связаны n⁴ − 2a·x²·n² − b = 0), но у неё автоморфизмы x → −x при неподвижном n (ρ) и (x, n) → (−x, −n) (σ).
+; Разложим f по чётности x: f = fe(x², n) + x·φ(x², n).
+;  · x·φ dx = ½·φ dX2 — ρ-инвариантная часть, рациональная по n: подстановка t = n (внешний радикал √Q), x² = X2(n²).
+;  · fe dx, fe нечётна по n, fe = n·ρ(v): n dx = v·X2′(v)/(2y) dv — σ-инвариантная часть, сводится к конике y² = (v² − b)/(2a)
+;    с рациональной точкой (v, y) = (β, 0), β = √b: v = β(1 + 2a·k²)/(1 − 2a·k²), y = 2β·k/(1 − 2a·k²), k = y/(v + β) = x·N/(Q + β) —
+;    рациональная функция от k, интеграл по k — обычный каскад; обратная подстановка k = x·N/(Q + β) однозначна по знаку x.
+; Ответ F = G_A(k(x)) + G_B(N) принимается только после int-check по исходному f и численной проверки F. Нечётная по n часть fe
+; (интеграл на кривой рода 1) не берётся — отказ. Источник идеи — разложение по автоморфизмам (BLAKE.md, «Кто в мире это решает»).
+
+(define nb-a2-n 'nb-a2n)
+(define nb-a2-v 'nb-a2v)
+(define nb-a2-k 'nb-a2k)
+
+(define (nb-a2-same? a b)
+  (or (equal? a b) (equal? (try (simplify (expand (list '- a b))) (lambda (e) 'err)) 0)))
+
+; замена радикалов: √Q → n, √P → S(n); любой иной радикал — 'nb-fail
+(define (nb-a2-rw e x P Q n S)
+  (cond ((not (op-expr? e)) e)
+        ((not (contains-sym? e x)) e)
+        (else
+         (let ((r (nb-rad e x)))
+           (cond ((and r (nb-a2-same? (car r) Q)) (list '^ n (* 2 (cdr r))))
+                 ((and r (nb-a2-same? (car r) P)) (list '^ S (* 2 (cdr r))))
+                 (r 'nb-fail)
+                 (else (let ((kids (map (lambda (a) (nb-a2-rw a x P Q n S)) (cdr e))))
+                         (if (member? 'nb-fail kids) 'nb-fail (cons (car e) kids)))))))))
+
+; коэффициенты (c0 c1 …) многочлена p по y: список или #f
+(define (nb-a2-cf p y)
+  (let ((cs (try (coefficients p y) (lambda (e) #f))))
+    (and cs (list? cs) cs)))
+(define (nb-a2-horner cs rep)
+  (cons '+ (let loop ((l cs) (j 0) (acc '()))
+             (if (null? l) (reverse acc)
+                 (loop (cdr l) (+ j 1) (cons (list '* (car l) (list '^ rep j)) acc))))))
+; чётность списка коэффициентов: 'zero, 'even, 'odd или 'mixed
+(define (nb-a2-parity cs)
+  (let* ((ev (let loop ((l cs) (i 0) (acc '())) (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (if (even? i) (cons (car l) acc) acc)))))
+         (od (let loop ((l cs) (i 0) (acc '())) (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (if (odd? i) (cons (car l) acc) acc)))))
+         (z? (lambda (l) (every? (lambda (c) (equal? c 0)) l))))
+    (cond ((and (z? ev) (z? od)) 'zero) ((z? od) 'even) ((z? ev) 'odd) (else 'mixed))))
+(define (nb-a2-half cs odd?)   ; коэффициенты при y^(2j) (или y^(2j+1)) по порядку j
+  (let loop ((l cs) (i 0) (acc '()))
+    (if (null? l) (reverse acc)
+        (loop (cdr l) (+ i 1) (if (equal? (even? i) (not odd?)) (cons (car l) acc) acc)))))
+
+; e — рациональная функция от y; если она чётна по y, то выражение через rep = y² (0, если e ≡ 0), иначе #f
+(define (nb-a2-evenify e y rep)
+  (let* ((tg (try (together e) (lambda (z) #f)))
+         (N (and tg (try (expand (numer tg)) (lambda (z) #f))))
+         (D (and tg (try (expand (denom tg)) (lambda (z) #f))))
+         (cn (and N (nb-a2-cf N y)))
+         (cd (and D (nb-a2-cf D y))))
+    (and cn cd
+         (let ((pn (nb-a2-parity cn)) (pd (nb-a2-parity cd)))
+           (cond ((equal? pn 'zero) 0)
+                 ((or (equal? pn 'mixed) (equal? pd 'mixed) (equal? pd 'zero)) #f)
+                 ((not (equal? pn pd)) #f)
+                 (else (let ((o (equal? pn 'odd)))
+                         (list '/ (nb-a2-horner (nb-a2-half cn o) rep) (nb-a2-horner (nb-a2-half cd o) rep)))))))))
+
+; Q = a·x² + √P, P − (a·x²)² = b без x, b ≠ 0 → (a b) или #f
+(define (nb-a2-shape P Q x)
+  (let* ((s (list '^ P 1/2))
+         (U (try (simplify (list '- Q s)) (lambda (e) #f)))
+         (a (and U (null? (nb-collect U x)) (try (simplify (list '/ U (list '^ x 2))) (lambda (e) #f))))
+         (b (and a (not (contains-sym? a x)) (not (equal? a 0))
+                 (try (simplify (expand (list '- P (list '^ U 2)))) (lambda (e) #f)))))
+    (and b (not (contains-sym? b x)) (not (equal? b 0))
+         (or (not (number? b)) (> b 0))
+         (list a b))))
+
+(define (nb-a2 f x)
+  (set! nb-why 'tower-no-param)
+  (let* ((rs (nb-collect f x))
+         (ib (and (pair? rs) (not (equal? rs 'bad)) (nb-inner-bases rs x)))
+         (outer (and ib (filter (lambda (r) (pair? (nb-collect (car r) x))) rs))))
+    (if (not (and ib (= (length ib) 1) (pair? outer)))
+        #f
+        (let* ((P (car (car ib))) (Q (car (car outer)))
+               (deg (try (degree (expand P) x) (lambda (e) #f)))
+               (ab (and (equal? deg 4) (nb-a2-shape P Q x))))
+          (if (not ab) #f
+              (begin (set! nb-why 'a2-rewrite) (nb-a2-run f x P Q (car ab) (cadr ab))))))))
+
+(define (nb-a2-int g y)
+  (if (equal? g 0) 0
+      (begin (set! nb-depth (+ nb-depth 1))
+             (unwind-protect (try (integrate g y) (lambda (e) #f))
+                             (set! nb-depth (- nb-depth 1))))))
+
+(define (nb-a2-run f x P Q a b)
+  (let* ((n nb-a2-n) (v nb-a2-v) (k nb-a2-k)
+         (beta (try (simplify (list '^ b 1/2)) (lambda (e) #f)))
+         (S (list '/ (list '+ (list '^ n 4) b) (list '* 2 (list '^ n 2))))
+         (f1 (nb-a2-rw f x P Q n S))
+         (X2n (list '/ (list '- (list '^ n 4) b) (list '* 2 a (list '^ n 2))))
+         (X2v (list '/ (list '- (list '^ v 2) b) (list '* 2 a v))))
+    (if (or (not beta) (equal? f1 'nb-fail) (contains-sym? f1 k)) #f
+        (let* ((fm (try (subst (list '= x (list '- x)) f1) (lambda (e) #f)))
+               (fe (and fm (try (simplify (list '/ (list '+ f1 fm) 2)) (lambda (e) #f))))
+               (fo (and fm (try (simplify (list '/ (list '- f1 fm) (list '* 2 x))) (lambda (e) #f))))
+               (phi (and fo (nb-a2-evenify fo x X2n)))
+               (fen (and fe (nb-a2-evenify fe x X2n)))
+               (rho (and fen (nb-a2-evenify (list '/ fen n) n v))))
+          (cond ((not (and phi rho)) (set! nb-why 'a2-parity) #f)
+                (else
+                 (let* ((N0 (list '^ Q 1/2))
+                        (gB (try (simplify (list '* 1/2 phi (diff n X2n))) (lambda (e) #f)))
+                        (den (list '- 1 (list '* 2 a (list '^ k 2))))
+                        (V (list '* beta (list '/ (list '+ 1 (list '* 2 a (list '^ k 2))) den)))
+                        (Y (list '/ (list '* 2 beta k) den))
+                        (gA (try (together (simplify (list '* (subst (list '= v V) (list '* rho v (diff v X2v)))
+                                                           (list '/ (diff k V) (list '* 2 Y)))))
+                                 (lambda (e) #f)))
+                        (GB (and gB (nb-a2-int gB n)))
+                        (GA (and GB (not (int-has-integrate? GB)) (not (equal? GB 'unknown)) gA (nb-a2-int gA k))))
+                   (cond ((or (not GB) (not GA) (equal? GA 'unknown) (equal? GB 'unknown)
+                              (int-has-integrate? GA) (int-has-integrate? GB))
+                          (set! nb-why 'a2-integral-fails) #f)
+                         (else
+                          (let* ((K (list '/ (list '* x N0) (list '+ Q beta)))
+                                 (F0 (list '+ (replace-expr GA k K) (replace-expr GB n N0)))
+                                 (F (try (simplify F0) (lambda (e) F0))))
+                            (cond ((and (not (contains-sym? F k)) (not (contains-sym? F n)) (not (he-piecewise-new? F f))
+                                        (int-check F f x) (su-num-ok? F f x))
+                                   (set! nb-why #f) F)
+                                  (else (set! nb-why 'a2-check-fails) #f))))))))))))
 
 ; (int-nested-subst f x) → F (F′ = f, int-check + численная проверка F) или #f; причина — (int-nested-stats)
 (define (int-nested-subst f x)

@@ -5603,6 +5603,124 @@
               (r (try (poly-remainder den p x) (lambda (err) #f))))
          (and q r (equal? (simplify r) 0) (not (contains-sym? q x)) facs))))
 
+; --- RUBI-25: знаменатель Apart как многочлен от x над полем коэффициентов-выражений ---
+; Apart источника (IUF.m:3897) работает с параметрами как коэффициентами поля: после KernelSubst переменная
+; разложения — ядро (rubi-kv), свободный от неё множитель — коэффициент. Квадратный множитель (K + M·x)²
+; распознаётся без factor над %i: квадрат-свободное разложение Юна (НОД с производной по x, арифметика
+; коэффициентов — выражения, simplify). 4.3.10 #19: (K + M·T)², K = a²+b², M = (a−i·b)².
+; Списки коэффициентов — по возрастанию степени.
+; равенство нулю коэффициента: simplify не сводит разность раскрытых многочленов — раскрываем общую дробь
+(define (rubi-pl-coeff-zero? c)
+  (equal? (try (expand (together c)) (lambda (err) c)) 0))
+(define (rubi-pl-trim l)
+  (let loop ((l (reverse l)))
+    (cond ((null? l) '())
+          ((rubi-pl-coeff-zero? (car l)) (loop (cdr l)))
+          (else (reverse l)))))
+(define (rubi-pl-pad l n) (if (>= (length l) n) l (rubi-pl-pad (append l (list 0)) n)))
+(define (rubi-pl-lead a) (let ((l (rubi-pl-trim a))) (if (null? l) 0 (nth l (- (length l) 1)))))
+(define (rubi-pl-deg a) (- (length (rubi-pl-trim a)) 1))
+(define (rubi-pl-zero? a) (null? (rubi-pl-trim a)))
+(define (rubi-pl-add a b)
+  (let* ((n (max (length a) (length b))) (pa (rubi-pl-pad a n)) (pb (rubi-pl-pad b n)))
+    (rubi-pl-trim (rubi-zip2 (lambda (u w) (simplify (list '+ u w))) pa pb))))
+(define (rubi-pl-sub a b)
+  (let* ((n (max (length a) (length b))) (pa (rubi-pl-pad a n)) (pb (rubi-pl-pad b n)))
+    (rubi-pl-trim (rubi-zip2 (lambda (u w) (simplify (list '- u w))) pa pb))))
+(define (rubi-pl-scale a c)
+  (if (rubi-pl-zero? (list c)) '() (rubi-pl-trim (map (lambda (u) (simplify (list '* c u))) a))))
+(define (rubi-pl-shift a k)
+  (if (or (null? a) (<= k 0)) a (rubi-pl-shift (cons 0 a) (- k 1))))
+(define (rubi-pl-mul a b)
+  (let loop ((l a) (k 0) (acc '()))
+    (if (null? l) (rubi-pl-trim acc)
+        (loop (cdr l) (+ k 1) (rubi-pl-add acc (rubi-pl-shift (rubi-pl-scale b (car l)) k))))))
+(define (rubi-pl-deriv a)
+  (let loop ((l (cdr a)) (k 1) (acc '()))
+    (if (null? l) (rubi-pl-trim (reverse acc))
+        (loop (cdr l) (+ k 1) (cons (simplify (list '* k (car l))) acc)))))
+(define (rubi-pl-divmod a b)
+  (let* ((b (rubi-pl-trim b)) (db (rubi-pl-deg b)) (lb (rubi-pl-lead b)))
+    (if (<= db 0)
+        (cons '() (rubi-pl-trim a))
+        (let loop ((r (rubi-pl-trim a)) (q '()) (guard 0))
+          (if (or (> guard 64) (< (rubi-pl-deg r) db))
+              (cons (rubi-pl-trim q) r)
+              (let* ((dr (rubi-pl-deg r)) (c (simplify (list '/ (rubi-pl-lead r) lb))) (sh (- dr db)))
+                (loop (rubi-pl-sub r (rubi-pl-shift (rubi-pl-scale b c) sh))
+                      (rubi-pl-add q (rubi-pl-shift (list c) sh))
+                      (+ guard 1))))))))
+(define (rubi-pl-quot a b) (car (rubi-pl-divmod a b)))
+(define (rubi-pl-rem a b) (cdr (rubi-pl-divmod a b)))
+(define (rubi-pl-exact-quot a b)
+  (let ((qr (rubi-pl-divmod a b)))
+    (and (rubi-pl-zero? (cdr qr)) (car qr))))
+(define (rubi-pl-monic a)
+  (let* ((a (rubi-pl-trim a)) (l (length a)))
+    (if (<= l 1) '(1)
+        (let ((lc (rubi-pl-lead a)))
+          (if (equal? (try (simplify lc) (lambda (err) lc)) 1) a
+              (map (lambda (c) (simplify (list '/ c lc))) a))))))
+(define (rubi-pl-gcd a b)
+  (let loop ((a (rubi-pl-trim a)) (b (rubi-pl-trim b)) (guard 0))
+    (cond ((> guard 32) '(1))
+          ((null? b) (rubi-pl-monic a))
+          ((null? a) (rubi-pl-monic b))
+          ((or (<= (rubi-pl-deg a) 0) (<= (rubi-pl-deg b) 0)) '(1))
+          (else (loop b (rubi-pl-rem a b) (+ guard 1))))))
+
+; Юн: a = c·Π g_i^i (g_i монические); #f, если деление не точное
+(define (rubi-pl-sqfree-facs a)
+  (let ((a (rubi-pl-trim a)))
+    (if (<= (rubi-pl-deg a) 0)
+        '()
+        (let ((g0 (rubi-pl-gcd a (rubi-pl-deriv a))))
+          (if (<= (rubi-pl-deg g0) 0)
+              (list (cons (rubi-pl-monic a) 1))
+              (let ((w0 (rubi-pl-exact-quot a g0)) (y0 (rubi-pl-exact-quot (rubi-pl-deriv a) g0)))
+                (and w0 y0
+                     (let loop ((w w0) (y y0) (i 1) (acc '()))
+                       (if (<= (rubi-pl-deg w) 0)
+                           (reverse acc)
+                           (if (> i 16) #f
+                           (let* ((z (rubi-pl-sub y (rubi-pl-deriv w)))
+                                  (g (rubi-pl-gcd w z)))
+                             (if (<= (rubi-pl-deg g) 0)
+                                 (loop w z (+ i 1) acc)
+                                 (let ((w1 (rubi-pl-exact-quot w g)) (y1 (rubi-pl-exact-quot z g)))
+                                   (and w1 y1 (loop w1 y1 (+ i 1) (cons (cons g i) acc))))))))))))))))
+(define (rubi-pl->expr a x)
+  (let ((a (rubi-pl-trim a)))
+    (if (null? a) 0
+        (simplify (cons '+ (let loop ((l a) (k 0) (acc '()))
+                             (if (null? l) (reverse acc)
+                                 (loop (cdr l) (+ k 1)
+                                       (cons (cond ((equal? (car l) 0) 0)
+                                                   ((equal? k 0) (car l))
+                                                   ((equal? k 1) (simplify (list '* (car l) x)))
+                                                   (else (simplify (list '* (car l) (list '^ x k)))))
+                                             acc)))))))))
+; очистка коэффициентов фактора от знаменателей (общий множитель без x — как в исходной записи K + M·x)
+(define (rubi-pl-clear-denoms a)
+  (let* ((ds (map (lambda (c) (try (denom (together c)) (lambda (err) 1))) a))
+         (d (foldl (lambda (acc x) (if (and (number? x) (equal? x 1)) acc (simplify (list '* acc x)))) 1 ds)))
+    (if (equal? (try (simplify d) (lambda (err) 1)) 1)
+        a
+        (rubi-pl-trim (map (lambda (c) (simplify (list '* d c))) a)))))
+(define (rubi-den-factors-field den x quad)
+  (let ((cs (try (rubi-coefficient-list den x) (lambda (err) #f))))
+    (and cs (>= (rubi-pl-deg cs) 1) (<= (rubi-pl-deg cs) 3)
+         (let* ((pl (try (rubi-pl-sqfree-facs cs) (lambda (err) #f)))
+                (facs (and pl (map (lambda (p) (cons (rubi-pl->expr (rubi-pl-clear-denoms (car p)) x) (cdr p))) pl))))
+           (and facs (pair? facs)
+                (every? (lambda (f) (rubi-apart-deg-ok? (car f) (rubi-safe-degree (car f) x) quad x)) facs)
+                (every? (lambda (f)
+                          (try (let ((r (poly-remainder den (car f) x)))
+                                 (and r (rubi-pl-coeff-zero? r)))
+                               (lambda (err) #f)))
+                        facs)
+                facs)))))
+
 ; Apart источника (Together над Q(I)): квадратный множитель, делящийся на линейный (1 + c²x² на 1 + i·c·x),
 ; раскладывается: B = L·M, кратность L растёт на кратность B. Нужен при мнимой единице в знаменателе:
 ; `factor` ядра раскладывает только над целыми, и базис (1+icx)², (1+c²x²) не взаимно прост.
@@ -5704,10 +5822,23 @@
                      ((contains-sym? u '%i)
                       (or (let ((g (rubi-den-factors-from-u u x quad)))
                             (and g (rubi-den-factors-check (rubi-gauss-split g x) den x)))
-                          (rubi-den-factors den x quad #t)))
+                          ; RUBI-25: квадрат (K+M·kv)² factor не берёт (коэффициенты с %i) — один блок степени ≥ 2 → Юн
+                          (let ((f0 (rubi-den-factors den x quad #t)))
+                            (or (and (pair? f0) (= (length f0) 1) (equal? (cdr (car f0)) 1)
+                                     (number? (rubi-safe-degree (car (car f0)) x))
+                                     (>= (rubi-safe-degree (car (car f0)) x) 2)
+                                     (rubi-den-factors-field den x quad))
+                                f0))))
                      (else
-                      (or (rubi-den-factors den x quad #t)
-                          (rubi-den-factors-check (rubi-den-factors-from-u u x quad) den x))))))
+                      (let ((f0 (or (rubi-den-factors den x quad #t)
+                                    (rubi-den-factors-check (rubi-den-factors-from-u u x quad) den x))))
+                        ; RUBI-25: factor не разложил (один блок степени ≥ 2) — квадрат-свободное разложение Юна
+                        (or (and (pair? f0) (= (length f0) 1) (equal? (cdr (car f0)) 1)
+                                 (number? (rubi-safe-degree (car (car f0)) x))
+                                 (>= (rubi-safe-degree (car (car f0)) x) 2)
+                                 (let ((ff (rubi-den-factors-field den x quad)))
+                                   (and ff (or (> (length ff) 1) (> (cdr (car ff)) 1)) ff)))
+                            f0))))))
     (if (not facs)
         u
         (let* ((basis (rubi-apart-basis facs x))
@@ -5906,13 +6037,21 @@
                                      (r1 (if (equal? c1 0) 0 (let ((a (rubi-apart t1 x #t))) a)))
                                      (res (simplify (list '+ r0 r1))))
                                 (and (rubi-sumq res) res)))))))))))
+; SmartApart источника (IUF.m:3897-3905): двухместная форма зовёт Apart[u] БЕЗ переменной, трёхместная —
+; Apart[u, v] с явной переменной v (v = x в ветви 3 ExpandExpression, IUF.m:3788).
 (define (rubi-smart-apart u x)
   (let ((rz (try (rubi-rationalize-sqrt-denom u x) (lambda (err) #f))))
     (if rz rz
-        (let ((k (rubi-sole-x-kernel u x)))
-          (if k
-              (rubi-smart-apart-kernel u x k)
-              (rubi-smart-apart-1 u x))))))
+        (let ((k (rubi-apart-variable u x)))
+          (if (equal? k x)
+              (rubi-smart-apart-1 u x)
+              (rubi-smart-apart-kernel u x k))))))
+(define (rubi-smart-apart-v u v x)
+  (let ((rz (try (rubi-rationalize-sqrt-denom u x) (lambda (err) #f))))
+    (if rz rz
+        (if (equal? v x)
+            (rubi-smart-apart-1 u x)
+            (rubi-smart-apart-kernel u x v)))))
 
 ; SmartApart[u,x] источника зовёт Apart[u] БЕЗ переменной (IUF.m:3897-3900): переменной разложения служит ядро
 ; выражения, а не обязательно x. Если x входит в u только через одно ядро k (не сумму, не произведение, не целую
@@ -5920,11 +6059,11 @@
 ; Sin^2/(b + a Sin)^2 = 1/a^2 - 2 b/(a^2 (b + a Sin)) + b^2/(a^2 (b + a Sin)^2). Так ExpandIntegrand раскладывает
 ; правую часть 4.5.10 #12 / 4.6.10 (x^m Sin^(-n)/(b + a Sin)^(-n)); без этого произведение не раскладывалось и
 ; Int[x Sin^2/(b + a Sin)^2] уходил в no-rule (t_4_5_11/24, t_4_6_11/24, t_4_5_10/40).
-; Несколько разных ядер (sin и cos, E^x и E^(2x), sin и sqrt(sin)) — не трогаем: выбор переменной у источника
-; зависит от порядка ядер, его здесь не воспроизводим.
+; Несколько ядер (sin и cos, E^(2i(e+f x)) и x, …) — выбор переменной см. rubi-apart-variable (RUBI-24): последнее
+; по каноническому порядку.
 ; Ядро — применение функции (sin, log, …) или F^v с F, свободным от x. Сам x и степень x-зависимого основания с
-; нецелым показателем (алгебраика: Sqrt[x], (a+b x)^(1/3)) помечаются, и ветвь не применяется (их разбирают
-; ExpandAlgebraicFunction и rubi-rationalize-sqrt-denom).
+; нецелым показателем (алгебраика: Sqrt[x], (a+b x)^(1/3)) помечаются: алгебраика не становится переменной Apart
+; (её разбирают ExpandAlgebraicFunction и rubi-rationalize-sqrt-denom), голый x — только если ядер от x нет.
 (define (rubi-x-kernels u x acc)
   (cond ((equal? u x) (rubi-kernel-list-merge (list x) acc))
         ((rubi-atom? u) acc)
@@ -5937,19 +6076,86 @@
          (let loop ((fs (cdr u)) (acc acc))
            (if (null? fs) acc (loop (cdr fs) (rubi-x-kernels (car fs) x acc)))))
         (else (rubi-kernel-list-merge (list u) acc))))
-(define (rubi-sole-x-kernel u x)
-  (let ((ks (rubi-x-kernels u x '())))
-    (and (pair? ks) (null? (cdr ks)) (not (equal? (car ks) x)) (car ks))))
+; ---- RUBI-24: переменная Apart[expr] без второго аргумента (SmartApart, IUF.m:3897-3900) ----
+; MakeAssocList/GensymSubst/KernelSubst (IUF.m:3909-3945) заменяют gensym-ами только СВОБОДНЫЕ от x ядра (не атомы, не
+; целые степени, не суммы/произведения) — всё x-зависимое Apart видит своими «переменными»: сам символ x и ядра
+; от x (sin(c+d x), E^(2i(e+f x)), …). С одним аргументом Apart раскладывает по ПОСЛЕДНЕЙ переменной
+; канонического порядка, а в нём составное выражение идёт после символа: ядро от x — после x (в системе источника
+; порядок выражений: символы раньше выражений, выражения — по голове, длине, аргументам).
+; Поэтому голый x переменной разложения становится только тогда, когда ядер от x нет вовсе; при нескольких ядрах
+; берётся последнее по каноническому порядку. Правило одно — списка голов нет.
+; Свидетельства корпуса (ответы и шаги источника):
+;   4.1.10/244–249 — u = (e1+f x)·sin(c+d x)·(a+b·sin(c+d x))^-2; ответ — частичные дроби по sin(c+d x) с x в
+;     коэффициенте (e1+f x): (1/b)·(e1+f x)/(a+b·sin) − (a/b)·(e1+f x)/(a+b·sin)² → шлюз 4.1.0.1 #1 → 4.1.10 #28/#29;
+;   4.3.10/58–60 — правило #19 даёт ExpandIntegrand[(c+d x)^m, (1/(a−i b) − 2 i b/(a²+b²+(a−i b)²·E^(2i(e+f x))))^(−n), x];
+;     ответ — дроби по ядру E^(2i(e+f x)) с (c+d x)^m в коэффициенте (log/polylog от E^(…)); по x разложения нет
+;     (числитель — полином по x) — значит Apart выбрал ядро E^(…), хотя рядом есть x.
+(define (rubi-canon<? a b)
+  (cond ((equal? a b) #f)
+        ((and (number? a) (number? b)) (< a b))
+        ((number? a) #t)
+        ((number? b) #f)
+        ((rubi-atom? a) (if (rubi-atom? b) (string<? (to-string a) (to-string b)) #t))
+        ((rubi-atom? b) #f)
+        ((not (equal? (car a) (car b))) (rubi-canon<? (car a) (car b)))
+        ((not (= (length a) (length b))) (< (length a) (length b)))
+        (else (let loop ((p (cdr a)) (q (cdr b)))
+                (cond ((null? p) #f)
+                      ((equal? (car p) (car q)) (loop (cdr p) (cdr q)))
+                      (else (rubi-canon<? (car p) (car q))))))))
+(define (rubi-apart-variable u x)
+  (let ((ks (filter (lambda (k) (and (pair? k) (not (equal? k x)))) (rubi-x-kernels u x '()))))
+    (if (null? ks)
+        x
+        (let loop ((l (cdr ks)) (best (car ks)))
+          (if (null? l)
+              best
+              (loop (cdr l) (if (rubi-canon<? best (car l)) (car l) best)))))))
 (define (rubi-replace-sub u from to)
   (cond ((equal? u from) to)
         ((rubi-atom? u) u)
         (else (cons (car u) (map (lambda (e) (rubi-replace-sub e from to)) (cdr u))))))
+; --- RUBI-25: параметры Apart как символы ---
+; Apart источника не раскрывает коэффициенты-параметры (a²+b², (a−i b)², … — для него это «числа поля»);
+; в порте numer/denom (RatFun) отдают их РАСКРЫТЫМИ по a, b, %i: у 4.3.10/58 знаменатель —
+; (a²+b²+(a−i b)²·T)², раскрыто — степени 6 по a,b, и любой дальнейший factor/НОД раздувается (степени 14–16
+; в ответе rubi-apart-1). Поэтому свободные от переменной разложения составные подвыражения (не атомы, не
+; целые степени, не суммы/произведения с x-зависимыми частями) на время Apart заменяются символами rubi-pN —
+; эмуляция того, что Apart источника видит параметры как символы (MakeAssocList/GensymSubst, IUF.m:4020-4050).
+(define (rubi-param-list u x acc)
+  (cond ((rubi-atom? u) acc)
+        ((not (contains-sym? u x)) (rubi-kernel-list-merge (list u) acc))
+        ((member? (car u) '(+ * - /))
+         (let loop ((fs (cdr u)) (a acc))
+           (if (null? fs) a (loop (cdr fs) (rubi-param-list (car fs) x a)))))
+        ((and (equal? (car u) '^) (= (length u) 3) (integer? (caddr u)))
+         (rubi-param-list (cadr u) x acc))
+        (else acc)))
+(define (rubi-param-subst u x alst)
+  (cond ((rubi-atom? u) u)
+        ((not (contains-sym? u x)) (let ((p (assoc u alst))) (if p (cadr p) u)))
+        ((member? (car u) '(+ * - /))
+         (cons (car u) (map (lambda (e) (rubi-param-subst e x alst)) (cdr u))))
+        ((and (equal? (car u) '^) (= (length u) 3) (integer? (caddr u)))
+         (list '^ (rubi-param-subst (cadr u) x alst) (caddr u)))
+        (else u)))
+(define (rubi-param-alist u x)
+  (let loop ((l (rubi-param-list u x '())) (i 1) (acc '()))
+    (if (null? l)
+        (reverse acc)
+        (loop (cdr l) (+ i 1)
+              (cons (list (car l) (string->symbol (string-append "rubi-p" (to-string i)))) acc)))))
 (define (rubi-smart-apart-kernel u x k)
   (let* ((y 'rubi-kv)
          (uy (rubi-replace-sub u k y))
-         (r (try (rubi-smart-apart-1 uy y) (lambda (err) uy))))
-    (if (rubi-sumq r)
-        (rubi-replace-sub r y k)
+         (pairs (rubi-param-alist uy y))
+         (up (if (null? pairs) uy (rubi-param-subst uy y pairs)))
+         (r (try (rubi-smart-apart-1 up y) (lambda (err) up)))
+         (r1 (if (and (pair? pairs) (rubi-sumq r))
+                 (rubi-ungensym r y (map (lambda (p) (list (cadr p) (car p))) pairs))
+                 r)))
+    (if (and r1 (rubi-sumq r1))
+        (rubi-replace-sub r1 y k)
         u)))
 (define (rubi-smart-apart-1 u x)
   (let ((kernels (rubi-kernel-list u x)))
@@ -6037,7 +6243,7 @@
         (let ((v (rubi-smart-apart u x)))
           (if (rubi-sumq v)
               (rubi-expand-cleanup v x)
-              (let ((v (rubi-smart-apart (rubi-rational-function-factors u x) x)))
+              (let ((v (rubi-smart-apart-v (rubi-rational-function-factors u x) x x)))  ; SmartApart[RationalFunctionFactors[u,x],x,x]
                 (if (rubi-sumq v)
                     (let ((w (rubi-nonrational-function-factors u x)))
                       (rubi-expand-cleanup

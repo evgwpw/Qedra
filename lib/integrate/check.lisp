@@ -1188,8 +1188,11 @@
 ; главное значение логарифма, не расхождение ветвей): F′ ≠ f там — отказ. Тот же критерий у независимого оракула стенда (зеркальная точка dF = −f).
 ; Отрицательные значения параметров (√(a x³)/… вещественно лишь при a < 0, x < 0; у положительных a все точки x < 0 комплексны):
 ; второй проход — те же параметры со знаком минус, во ВСЕХ точках, где вещественны f, F′ и сама F (строго, без главных значений).
+; Точки x < 0 только до |x| ≤ 2,67: дальше у ответов с exp/cosh от квадрата (подстановка s = √t, ступень S: F = c²·s, e = c² + sinh(2s²) − …)
+; сокращение больших слагаемых (e^106) даёт шум double, и проверка отвергала верный ответ (invsub-frac, смешанные asinh/atanh).
+(define int-sign-neg-points '(-3/10 -47/100 -71/100 -137/100 -11/5 -267/100))
 (define (int-sign-bad? dfe diffed e F x)
-  (or (let ((pts (try (int-real-points (list e diffed) x int-neg-test-points) (lambda (err) '()))))
+  (or (let ((pts (try (int-real-points (list e diffed) x int-sign-neg-points) (lambda (err) '()))))
         (and (>= (length pts) 2)
              (let ((st (int-numeric-status-w dfe e x 0.0000001 pts)))
                ; 'weak — |f| мал во всех точках (x^−7 при x = −3…−7): допуск 1e-7·(1 + |f|) ничего не различает, сверка относительная
@@ -1197,7 +1200,7 @@
                    (and (equal? st 'weak) (not (int-numeric-rel-ok? dfe e x pts)))))))
       ; второй набор положительных параметров (INT.CHECK.SIGN, 418: 1/√(x(a x^(n−1) − b x)) → ответ с числами 190^(1/2)/19, построенный
       ; при пробных значениях n = 19/10 и принятый на тех же значениях): ответ, неверный при других значениях параметров, отказ
-      (let ((pts (try (int-real-points-p (list e diffed) x (append int-test-points int-neg-test-points) int-test-params-2)
+      (let ((pts (try (int-real-points-p (list e diffed) x (append int-test-points int-sign-neg-points) int-test-params-2)
                       (lambda (err) '()))))
         (and (>= (length pts) 2)
              (equal? (car (int-numeric-scan dfe e x 0.0000001 pts int-test-params-2 #t)) 'bad)))
@@ -1205,13 +1208,21 @@
       ; √(a x³) при a < 0 вещественно лишь при x < 0). Зеркальность по знаку параметра на обеих сторонах (asin(x/a) при a < 0 —
       ; F′ = −f везде) — область допустимых параметров ответа, не потеря знака при x.
       (let* ((tbl (car int-numchk-params-neg))
-             (all (try (int-real-points-p (list e diffed F) x (append int-test-points int-neg-test-points) tbl) (lambda (err) '())))
+             (all (try (int-real-points-p (list e diffed F) x (append int-test-points int-sign-neg-points) tbl) (lambda (err) '())))
              (negs (filter (lambda (p) (< p 0)) all))
              (poss (filter (lambda (p) (> p 0)) all)))
-        (and (>= (length negs) 2)
-             (equal? (car (int-numeric-scan dfe e x 0.0000001 negs tbl #t)) 'bad)
-             (not (and (>= (length poss) 2)
-                       (equal? (car (int-numeric-scan dfe e x 0.0000001 poss tbl #t)) 'bad)))))))
+        (or (and (>= (length negs) 2) (null? poss)
+                 (equal? (car (int-numeric-scan dfe e x 0.0000001 negs tbl #t)) 'bad))
+            ; смесь: в одних точках набора сверка сходится, в других нет — как у независимой проверки стенда (набор, где расхождение
+            ; везде, — область допустимых знаков параметра, не отказ). stewart_problems/135: x³/(a²√(a²−x²)) + x√(1−x/a)√(1+x/a)/a −
+            ; asin(x/a) при a < 0 — слагаемые чётны и нечётны по a, F′ совпадает с f лишь в части точек
+            (and (>= (length all) 4)
+                 ; один проход по всем точкам; пары (F′ − f . f) в точках, где обе стороны вещественны, судятся по одной
+                 (let ((sts (map (lambda (pr)
+                                   (let ((a (try (num-abs (car pr)) (lambda (er) #f))) (b (try (num-abs (cdr pr)) (lambda (er) #f))))
+                                     (cond ((not (and a b)) 'skip) ((< a (* 0.0000001 (+ 1 b))) 'ok) (else 'bad))))
+                                 (cadr (int-numeric-scan dfe e x 0.0000001 all tbl #t)))))
+                   (and (member? 'bad sts) (member? 'ok sts))))))))
 
 (define (int-check-how F e0 x)
   (int-ell-cache-reset)
