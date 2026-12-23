@@ -42,8 +42,12 @@
   ; y² = x⁵ + x + 1: ни одна σ не сохраняет шесть ветвных точек — отказ без таймаута
   (assert-equal (ba-slow (math-eval "1/(x^5+x+1)^(1/2)")) #f)
   (assert-equal (car (int-blake-stats)) 'no-automorphism)
-  ; y⁴ = x³ + 1 (r245: 2807): ветвное множество имеет симметрии, но f dx ни одной не инвариантен
-  (assert-equal (ba-slow (math-eval "(x^3+4)*(x^4+x^3+1)/(x^3+1)^(1/4)/(x^8+x^6+2*x^3+1)")) #f)
+  ; y⁴ = x³ + 1 (r245: 2807): ветвное множество имеет симметрии, но f dx ни одной не инвариантен — AUTO отказывает; ответ даёт
+  ; шаблон сдвига u = r/x⁴ (BLAKE.LOGPART.2, x₀ = 0 не корень r, K = 4 > N = 3), а не автоморфизм
+  (let* ((f (math-eval "(x^3+4)*(x^4+x^3+1)/(x^3+1)^(1/4)/(x^8+x^6+2*x^3+1)")) (F (ba-slow f)))
+    (assert-true F)
+    (assert-true (int-check F f 'x))
+    (assert-equal (car (cadr (int-blake-stats))) 'shift))
   ; разложение r = κ·w^m·ρ(u): для u = x² и x⁴ + 1 — есть (ρ = u² + 1, w = 1); для x⁶ + x + 1 — нет (не функция x²)
   (let ((ok (integrate::bka-decompose (math-eval "x^4+1") '(1 0 0 0 1) '(((1 0 0 0 1) . 1)) 2 0 '(0 0 1) '(1) 2 'x 'bk-u)))
     (assert-true ok)

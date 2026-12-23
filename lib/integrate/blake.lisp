@@ -628,16 +628,18 @@
                    (sloop (cdr l)))))
         (bk-shift-run f x rat r m j nn us fl))))
 
-; u = r/(x − x₀)^K с x₀ — рациональный корень r и K кратным m, K ≤ 2N (шаблон Блейка u = r/xᴷ сдвинут в ветвную точку и не ограничен
-; K ≤ N: эталон 568 — z = y/(x − a)², K = 4 при N = 3); r = w^m·u, w = (x − x₀)^(K/m)
+; u = r/(x − x₀)^K с x₀ — рациональный корень r либо 0 (BLAKE.LOGPART.2: x₀ = 0, не корень r, при K > N: эталон 2807 — y⁴ = x³ + 1,
+; ответ — функции от y/x, u = r/x⁴, K = 4 > N = 3) и K кратным m, K ≤ 3N (шаблон Блейка u = r/xᴷ сдвинут в ветвную точку и не ограничен
+; K ≤ N: эталон 568 — z = y/(x − a)², K = 4 при N = 3; эталон 2317 — y/x³ при x⁸ в знаменателе, K = 9 = 3N); r = w^m·u, w = (x − x₀)^(K/m)
 (define (bk-shift-run f x rat r m j nn us fl)
-  (let ((roots (filter (lambda (p) p)
-                       (map (lambda (fe) (and (= (bk-deg (car fe)) 1) (bk-n (- (car (car fe)))))) fl))))
+  (let ((roots (let ((rs (filter (lambda (p) p)
+                                 (map (lambda (fe) (and (= (bk-deg (car fe)) 1) (bk-n (- (car (car fe)))))) fl))))
+                 (if (member? 0 rs) rs (append rs (list 0))))))
     (let rloop ((rs roots))
       (and (pair? rs)
            (or (let ((x0 (car rs)))
                  (let kloop ((kk m))
-                   (and (<= kk (* 2 nn))
+                   (and (<= kk (* 3 nn))
                         (not (bk-moeb-over?))
                         (or (and (not (and (bk-zero? x0) (<= kk nn)))
                                  (let* ((base (if (bk-zero? x0) x (list '+ x (list '* -1 x0))))
