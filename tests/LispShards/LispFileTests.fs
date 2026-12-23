@@ -60,6 +60,10 @@ let private heavyCases : (string * string * float) list =
       "polylog.lisp", "integrate: честные отказы сохранены", 2.0
       "int-unint-2c.lisp", "int.unint.2c/П2: (e1·x)^m/(a + b·sin(c + d·x²))² — вердикт вместо отказа башни", 14.0
       "risch-ne-fuzz.lisp", "risch-ne-fuzz: полный набор — 224 подделки без сертификата, смешанные с сертификатом", 60.0
+      "risch-ne-fuzz.lisp", "risch-ne-fuzz: exp-константы (exp(r)·exp(v), exp(r+v)), log(c/x), log(x²), log(log(c/x)) — 6 подделок без сертификата", 9.0
+      "risch-bh-classes.lisp", "risch-bh: hebisch/603 — ответ (int-check), не сертификат (exp-константы, log(x²), log(5/x), log(log(5/x)))", 18.0
+      "risch-polylog.lisp", "риш/LW.PL-класс: log над кубом, atan(c·x³), asec/acsc/asech/acsch над линейным — ответы (не сертификат)", 25.0
+      "risch.lisp", "риш/RISCH.LW.PL: 13 задач с полилогом — bondarenko/28–30 и t_3_5/263 берутся integrate (полилог), не сертификат", 22.0
       "risch.lisp", "INT.FIX3.c/риш: степени sinh и cosh от логарифма снова интегрируются", 2.0
       "ratint.lisp", "x^n + c с числителями 1 и x^k (дефектные PRS), x^n + x + 1", 2.0
       "multiint.lisp", "multiint: площадь поверхности и поверхностный интеграл", 2.0
@@ -67,7 +71,8 @@ let private heavyCases : (string * string * float) list =
       "genus0.lisp", "genus0: шесть примеров задания", 2.0
       "definite.lisp", "integrate: 1/sin x на [0, π] и 1/x на [−1, 1] расходятся (главное значение — не ответ)", 9.0
       "polylog-parts.lisp", "polylog-parts/11: ∫atan(a+bx)²/(c+dx)² (Google №5) — по частям и разложение на простые дроби", 4.0
-      "pde-bvp.lisp", "PDE.6b.1: волна, u(0,t) = sin t, u(1,t) = 0, u_t(x,0) = 1 — сдвиг и Дюамель для волны, partial", 15.0 ]
+      "pde-bvp.lisp", "PDE.6b.1: волна, u(0,t) = sin t, u(1,t) = 0, u_t(x,0) = 1 — сдвиг и Дюамель для волны, partial", 15.0
+      "risch-only.lisp", "risch-only: (a + b·tan x)^n·sec²x — ответ (RDE на tan-поле: прямая схема, затем e^{2ib})", 3.0 ]
 
 // Шаг 21h': медленные Lisp-тесты вынесены во вторую теорию с признаком Category=Slow
 // (xUnit не умеет помечать отдельные строки MemberData): быстрый набор — --filter "Category!=Slow".
@@ -143,7 +148,12 @@ let private slowCases : Set<string * string> =
           "definite-param.lisp", "DEF.PARAM подделка: ∫₀^∞ sin(ax)/x — разрыв по a в 0: отказ или π/2 (при a > 0)"
           "definite-param.lisp", "DEF.PARAM подделка: ∫₀¹ (x² − 1)/(x ln x) расходится — ln s из ∂/∂s не выдаётся"
           "definite-param.lisp", "DEF.PARAM: Фруллани ∫₀^∞ (e^{−ax} − e^{−bx})/x = ln(b/a) (постоянная из a = b)"
-          "definite-param.lisp", "DEF.PARAM: ∫₀^∞ (1 − cos ax)/x² = πa/2 (проверка — колебательный хвост, Ричардсон)" ]
+          "definite-param.lisp", "DEF.PARAM: ∫₀^∞ (1 − cos ax)/x² = πa/2 (проверка — колебательный хвост, Ричардсон)"
+          // RISCH.LW.PL П4: генератор подделок W/Li — 60 проверок П2/П3 и сертификатов
+          "risch-lwpl-fuzz.lisp", "risch-lwpl-fuzz: генератор — 60 подделок (30 W + 30 Li), детерминирован, f = G′"
+          "risch-lwpl-fuzz.lisp", "risch-lwpl-fuzz: чистые подделки — П2/П3 дают ответ или #f, сертификата нет"
+          "risch-lwpl-fuzz.lisp", "risch-lwpl-fuzz: смешанные G′ + N — часть N не исчезает, П2/П3 не дают ответа"
+          "risch-lwpl-fuzz.lisp", "risch-lwpl-fuzz: символьные показатели m/q — 14 подделок f = G′, сертификата нет" ]
     |> Set.union (heavyCases |> List.map (fun (f, n, _) -> f, n) |> Set.ofList)
 
 // Остальные файлы: вес = сумма времени их тестов без тяжёлых (замер CI 2026-12-08, Release, с; пересчёт — tools/tests/shard-weights.mjs); не перечисленные — 1.

@@ -146,11 +146,21 @@
                (rest2 (filter (lambda (t) (not (equal? t lg))) rest)))
           (simplify (cons '+ (cons folded rest2)))))))
 
-(define (int-fold-log-sign e)
+; INT.FIX2.a: свёртка допустима только в аддитивном контексте (сумма верхнего уровня или слагаемое с постоянными
+; коэффициентами): -log(-1)+log u и log(-u) отличаются на константу, но внутри произведения с x-зависимым
+; множителем (или под log/exp/степенью) эта разница умножается на x-зависимое и меняет производную (t_7_6_1/47: acsch).
+(define (int-fold-log-sign e x) (int-fold-log-sign-ctx e x #t))
+(define (int-fold-log-sign-ctx e x lin?)
   (if (not (pair? e))
       e
-      (let ((e2 (cons (car e) (map int-fold-log-sign (cdr e)))))
-        (if (equal? (car e2) '+) (int-fold-log-sum e2) e2))))
+      (let* ((h (car e))
+             (sub (cdr e))
+             (lin2 (cond ((equal? h '+) lin?)
+                         ((equal? h '*)
+                          (and lin? (<= (length (filter (lambda (b) (not (x-free? b x))) sub)) 1)))
+                         (else #f)))
+             (e2 (cons h (map (lambda (a) (int-fold-log-sign-ctx a x lin2)) sub))))
+        (if (and lin? (equal? h '+)) (int-fold-log-sum e2) e2))))
 
 ; INT.FIX2.c: страховка — ответ не зависит от x (константа, в том числе 0), а подынтегральное
 ; не равно нулю тождественно. Проверка численная: точка годится, если f вычислилось и ≠ 0.
@@ -165,17 +175,38 @@
 ; integrate (20 с, в корпусе — 5 с), каскад не запускался и задача падала в TIMEOUT. Не уложилась —
 ; считаем «не доказано» (#f) и идём обычным каскадом: верный ответ не теряется, NE не подменяется.
 (define int-precheck-limit 2.5)
+; RISCH.LW.PL: ответы класса (log/atan/обратные функции над ℚ(x), Li₂…Li₄; куб в знаменателе) — до вердикта
+; «неэлементарен»: предпроверка Риша честно доказывает неэлементарность, но ответ в классе полилогарифмов есть
+(define (int-plc-answer n x)
+  (and (or (contains-sym? n 'polylog) (contains-sym? n 'atan) (contains-sym? n 'asec)
+           (contains-sym? n 'acsc) (contains-sym? n 'asech) (contains-sym? n 'acsch)
+           (and (contains-sym? n 'log) (risch::rs-cubic-den? n x)))
+       (int-guard (lambda () (risch::plc-answer n x)))))
+; SPEED.CASCADE: int-antiderivative в одной задаче идёт до трёх раз (окно короткой попытки, проход INT.ORDER, полный каскад), и
+; каждый раз int-precheck начинал с rs-precheck-clear! и считал Риш заново (профиль r251: «w:precheck» + «precheck» — 9 % времени
+; TIMEOUT). Завершённая предпроверка без вердикта (#f: не доказано, не ответ) запоминается на задачу: (форма x кэш-Риша); тот же
+; вызов в рамке задачи (int-task-work-end) возвращает #f и возвращает кэш ответа для int-risch без пересчёта. Прерванная по бюджету
+; предпроверка не запоминается (результата нет); с журналом шагов (нужны шаги Риша) и вне рамки задачи (определённые интегралы,
+; прямые вызовы int-antiderivative) память не используется. Начало новой задачи (int-task-budget) память сбрасывает.
+(define int-precheck-memo #f)
+(define (int-precheck-memo-ok?) (and int-task-work-end (not (step-log-enabled?))))
 (define (int-precheck n x)
-  (risch::rs-precheck-clear!)
-  (let ((r (unwind-protect
-             (int-call-with-budget int-precheck-limit
-                                   (lambda () (int-guard-raw (lambda () (risch::rs-precheck-ne n x)))))
-             #f)))
-    (if (and (pair? r) (equal? (car r) 'ok))
-        (cadr r)
-        (begin (attempt-fail (string-append "предпроверка Риша не уложилась в "
-                                            (to-string int-precheck-limit) " с"))
-               #f))))
+  (if (and int-precheck-memo (int-precheck-memo-ok?)
+           (equal? (car int-precheck-memo) n) (equal? (cadr int-precheck-memo) x))
+      (begin (set! risch::rs-precheck-cache (caddr int-precheck-memo)) #f)
+      (begin
+        (risch::rs-precheck-clear!)
+        (let ((r (unwind-protect
+                   (int-call-with-budget int-precheck-limit
+                                         (lambda () (int-guard-raw (lambda () (risch::rs-precheck-ne n x)))))
+                   #f)))
+          (if (and (pair? r) (equal? (car r) 'ok))
+              (begin (if (and (not (cadr r)) (int-precheck-memo-ok?))
+                         (set! int-precheck-memo (list n x risch::rs-precheck-cache)))
+                     (cadr r))
+              (begin (attempt-fail (string-append "предпроверка Риша не уложилась в "
+                                                  (to-string int-precheck-limit) " с"))
+                     #f))))))
 
 ; INT.FIX3.b: логарифмическая ветвь. Ответ с логарифмом может быть верен только при x > 0
 ; (log(x²) → 2log x, log(a·b) → log a + log b, знак из аргумента). Проверяем невязку F′ − f численно:
@@ -210,8 +241,8 @@
   ; частичный ответ Риша (с невычисленным интегралом) — как прежде: expand ломает его структуру
   (if (int-has-integrate? F)
       (simplify F)
-      (let* ((base (int-fold-log-sign (simplify (int-fold-sqrts-checked F e0 x))))
-             (ex (int-fold-log-sign (simplify (expand base))))
+      (let* ((base (int-fold-log-sign (simplify (int-fold-sqrts-checked F e0 x)) x))
+             (ex (int-fold-log-sign (simplify (expand base)) x))
              (c1 (if (< (trigsimp-size ex) (trigsimp-size base)) ex base))
              (c2 (trigsimp c1))
              (best (if (< (trigsimp-size c2) (trigsimp-size c1)) c2 c1))
@@ -261,7 +292,7 @@
                          (let ((pc (begin (set! integrate::int-phase (list n x))
                                           ; шаг PL: формы с Li_s/W — до предпроверки (Риш доказывает неэлементарность
                                           ; log(1+x)/x, а ответ через Li₂ проверяется дифференцированием)
-                                          (let ((v (or (int-polylog-first n x) (int-precheck n x))))
+                                          (let ((v (or (int-polylog-first n x) (int-plc-answer n x) (int-precheck n x))))
                                             (set! integrate::int-phase #f)
                                             v))))   ; 21k.7b: #t | частичный ответ | #f
                            (cond ((equal? pc #t) (begin (attempt-fail "интеграл неэлементарен: доказано алгоритмом Риша") #f)) (pc pc) (else (let ((r (int-go n x 0))) (if r r (let ((r2 (int-go-rewritten n x))) (if r2 r2 (begin (int-note-refusal n x) (attempt-fail "нет подходящего приёма интегрирования") #f)))))))))))
@@ -292,11 +323,16 @@
 ; Шаг 21k.4: невычисленная форма неопределённого интеграла; если алгоритм Риша доказал неэлементарность подынтегральной
 ; (таблица risch::rs-ne-known?), пишется условие (risch-nonelementary форма) — по нему статус JSON/MCP «nonelementary»
 (define (int-unevaluated-final f x)
-  (let ((u (int-unevaluated f x '())))
-    (if (int-guard (lambda () (risch::rs-ne-known? (int-norm f) x)))
+  (let* ((u (int-unevaluated f x '()))
+         (n (int-norm f))
+         ; RISCH.LW.PL: сертификат класса («элементарные + W / + Li») несёт класс явно (заметка rs-ne-class-note),
+         ; а не выглядит обычным «неэлементарен» — иначе для пользователя это ложное «нельзя» при наличии Ei/erf
+         (cn (int-guard (lambda () (risch::rs-ne-class-note n x)))))
+    (if (int-guard (lambda () (risch::rs-ne-known? n x)))
         (record-condition (list 'risch-nonelementary u)
-                          (string-append "интеграл неэлементарен: алгоритм Риша (теорема Лиувилля) доказал, что первообразной в элементарных функциях нет"
-                                         (or (int-guard (lambda () (risch::rs-special-hint (int-norm f) x))) "")))
+                          (if cn cn
+                              (string-append "интеграл неэлементарен: алгоритм Риша (теорема Лиувилля) доказал, что первообразной в элементарных функциях нет"
+                                             (or (int-guard (lambda () (risch::rs-special-hint n x))) ""))))
         ; INT.ANSATZ.8: f = S(x)·√q(x) — эрмитова редукция (integrate/ansatz-cert.lisp): ненулевой остаток при нулевых вычетах
         (if (int-guard (lambda () (int-ansatz-ne f x)))
             (record-condition (list 'risch-nonelementary u) int-ansatz-ne-note)))
@@ -316,8 +352,9 @@
                                 :comment "проверка на элементарную первообразную (теорема Лиувилля)"
                                 :after int-p)
                (record-step 'risch-nonelementary "Алгоритм Риша: интеграл неэлементарен"
-                            (string-append "интеграл неэлементарен: теорема Лиувилля — элементарной первообразной нет"
-                                           (or (int-guard (lambda () (risch::rs-special-hint (int-norm f) x))) ""))
+                            (or (int-guard (lambda () (risch::rs-ne-class-note (int-norm f) x)))
+                                (string-append "интеграл неэлементарен: теорема Лиувилля — элементарной первообразной нет"
+                                               (or (int-guard (lambda () (risch::rs-special-hint (int-norm f) x))) "")))
                             (int-form f x) 'неэлементарно 'main)
                'неэлементарно))
             ((int-guard (lambda () (int-ansatz-ne f x)))
@@ -536,14 +573,20 @@
 ; значение численно комплексное с ЗАМЕТНОЙ мнимой частью. Малый мнимый остаток округления комплексностью не считаем:
 ; в WASM Math.Log/Math.Atan2 отличаются от настольных на 1 ulp, и мнимые части сопряжённых слагаемых суммы по корням
 ; не сокращаются точно (5e-17 вместо 0), из-за чего верный вещественный ответ отбрасывался как комплексный
-; ответ r комплексен в точке вещественной оси, где ответ F вещественен (параметров нет — иначе не проверяем)
-(define (int-rubi-loses-realness? r F x)
-  (and (null? (int-symbols r x))
-       (any? (lambda (p)
-               (let ((vF (try (eval-num (replace-expr F x p)) (lambda (er) #f)))
-                     (vr (try (eval-num (replace-expr r x p)) (lambda (er) #f))))
-                 (and vF vr (not (int-complex-valued? vF)) (int-complex-valued? vr))))
-             '(-5/2 -7/10 3/10 11/10 37/10))))
+; ответ r комплексен в точке вещественной оси, где ответ F вещественен (параметров нет — иначе не проверяем);
+; для полилогарифмического ответа (класс LW.PL) точки, где само f комплексно (ветвь log/sqrt вне вещественной области),
+; не в счёт — там и Li₂ принимает комплексные значения (у прочих спецфункций запрет прежний)
+(define (int-rubi-loses-realness? r F x f)
+  (let ((pl (contains-sym? r 'polylog)))
+    (and (null? (int-symbols r x))
+         (any? (lambda (p)
+                 (let ((vF (try (eval-num (replace-expr F x p)) (lambda (er) #f)))
+                       (vr (try (eval-num (replace-expr r x p)) (lambda (er) #f)))
+                       (vf (and f (try (eval-num (replace-expr f x p)) (lambda (er) #f)))))
+                   (and vF vr
+                        (or (not pl) (not vf) (not (int-complex-valued? vf)))
+                        (not (int-complex-valued? vF)) (int-complex-valued? vr))))
+               '(-5/2 -7/10 3/10 11/10 37/10)))))
 
 (define (int-complex-valued? r)
   (let* ((z (try (eval-num r) (lambda (er) 0)))
@@ -906,6 +949,20 @@
             r))
       r))
 
+; SPEED.CASCADE: потолок запасного Rubi в работе — 4/3 лимита (8 номинальных секунд при 6), потолок часов ×1,25 (10 с). Профиль r251
+; (579 TIMEOUT, ступень «rubi-fb»): с ответом — не дольше 7,6 с по часам, без ответа до 19,9 с (шаги Rubi — не вся работа: F#-алгебра
+; в шагах не учитывается, часы-потолок int-rubi-time-ceiling = 30 с); потолок в работе от нагрузки не зависит.
+(define int-rubi-cap-factor 4/3)
+(define int-rubi-cap-wall-factor 1.25)
+; Холодный процесс (правила Rubi ещё не загружены): загрузка — разовая плата процесса и в потолок не входит (на Debug, ≈ 5 раз
+; медленнее, она одна занимала 10+ с: вложенный integrate внутри Блейка терял ответ, blake-auto/x⁶−1), вызов — как прежде.
+(define (int-rubi-capped f x limit)
+  (if (not (rubi::rubi-rules-loaded?))
+      (int-rubi-call f x limit)
+      (let ((v (int-call-with-budget-f (* int-rubi-cap-factor limit) int-rubi-cap-wall-factor
+                                       (lambda () (int-rubi-call f x limit)))))
+        (and (pair? v) (equal? (car v) 'ok) (cadr v)))))
+
 (define (int-rubi-fallback f x)
   (and int-rubi-enabled
        (let* ((proved (int-ne-proved? f x)))
@@ -913,7 +970,7 @@
               (let ((r (with-step ('rubi "Правила Rubi" (int-form f x)
                                          :comment "запасная стратегия: поиск правила интегрирования по таблице Rubi, ответ проверен дифференцированием"
                                          :after (lambda (v) (if v (int-p v) "")))
-                         (int-guard-raw (lambda () (int-rubi-call f x (if proved int-rubi-ne-time-limit int-rubi-time-limit)))))))
+                         (int-guard-raw (lambda () (int-rubi-capped f x (if proved int-rubi-ne-time-limit int-rubi-time-limit)))))))
                 (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
                      (begin (if proved (int-rubi-after-proof f x r)) r)))))))
 
@@ -929,7 +986,11 @@
                                  :after (lambda (v) (if v (int-p v) "")))
                  (int-guard-raw (lambda () (int-rubi-call f x int-rubi-time-limit))))))
         (if (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) (null? (int-rootsums r))
-                 (not (int-rubi-loses-realness? r F x)))
+                 ; F — частичный/невычисленный ответ (есть integrate), а ответ r — полилогарифмический (класс LW.PL):
+                 ; комплексность Li₂ вне вещественной области подынтегральной (ветви log/sqrt) не запрет — терять
+                 ; вещественность нечего; прочие спецфункции (erfi, elliptic-f …) — прежний запрет
+                 (or (not (int-rubi-loses-realness? r F x f))
+                     (and (int-has-integrate? F) (contains-sym? r 'polylog))))
             (begin (if (int-ne-proved? f x) (int-rubi-after-proof f x r)) r)
             F))))
 
@@ -1008,8 +1069,17 @@
        (let ((r (with-step ('heur "Приём по структуре" (int-form f x)
                                   :comment "запасная стратегия: e^(обратная функция) заменена алгебраическим выражением или сделана подстановка x = φ(t) обратной функцией; ответ проверен дифференцированием и численно"
                                   :after (lambda (v) (if v (int-p v) "")))
-                  (int-guard-raw (lambda () (int-heur f x 'gated))))))
+                  (int-guard-raw (lambda () (int-heur-capped f x))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) r))))
+
+; SPEED.CASCADE: у всей ступени heur потолок 5/4 лимита ветки (10 номинальных секунд при 8; внутри — 2 лимита, 16 с), часы ×1,25.
+; Профиль r251 (579 TIMEOUT): с ответом — не дольше 9,3 с, без ответа до 20,4 с (356 с на 83 задачах, 11 % безответного времени).
+(define int-heur-cap-factor 5/4)
+(define int-heur-cap-wall-factor 1.25)
+(define (int-heur-capped f x)
+  (let ((v (int-call-with-budget-f (* int-heur-cap-factor int-heur-time-limit) int-heur-cap-wall-factor
+                                   (lambda () (int-heur f x 'gated)))))
+    (and (pair? v) (equal? (car v) 'ok) (cadr v))))
 
 ; SF.1: невычисленный остаток частичного ответа (integrate g x) отдаётся полному каскаду integrate
 ; (g ≠ f — защита от цикла; глубина 1: остатки внутри g больше не раскрываются; бюджет — общий,
@@ -1027,7 +1097,8 @@
       (let ((old int-task-work-end) (old-wall int-task-wall-end))
         (set! int-task-work-end (and int-time-limit (+ (work-count) (* int-time-limit int-work-per-second))))
         (set! int-task-wall-end (and int-time-limit (+ (clock-us) (* int-time-limit 1000000))))
-        (unwind-protect (thunk) (begin (set! int-task-work-end old) (set! int-task-wall-end old-wall))))))
+        (set! int-precheck-memo #f)
+        (unwind-protect (thunk) (begin (set! int-task-work-end old) (set! int-task-wall-end old-wall) (set! int-precheck-memo #f))))))
 
 ; TIMEOUT.CASCADE: необязательная ступень после готового проверенного ответа (уточнение Rubi: ответ короче, но и без него верен).
 ; Бюджет — свой (secs, номинальные), но не больше того, что осталось у задачи по работе и по стене (за вычетом int-optional-reserve); нет времени —
@@ -1177,7 +1248,15 @@
 ; Rubi (бюджет int-rubi-doubt-time-limit) заменяет F, только если вернул ответ без root-sum и интегралов, строго меньше F (если в F есть
 ; root-sum — не больше 1.5 размера F: ответ без RootSum проверяем и читаем лучше). Численная проверка (в) — только без параметров.
 ; Неудача Rubi ответ каскада не трогает.
-(define int-rubi-doubt-time-limit 3)
+; SPEED.CASCADE: 1 номинальная секунда работы (было 3). Профиль r251: после готового проверенного ответа уточнение съедало 341 с на
+; 140 из 200 взятых за 10–20 с (13 % времени, медиана 3,2 с), исход тот же; то же значение — число шагов Rubi (int-rubi-steps-for)
+; и бюджет int-optional (работа, потолок по часам ×1,5).
+(define int-rubi-doubt-time-limit 1)
+; Холодный старт: первый вызов Rubi в процессе загружает правила (≈ 3–4 с, считаются в работу), и в 1 с он не помещается —
+; ∫x²√(1−x²) в свежем процессе остался бы длинной формой (151 узел вместо 34 у прогретого Rubi). Пока правила не загружены,
+; уточнение получает прежние 3 с (загрузка — разовая плата процесса); в прогретом процессе (стенд, MCP после первого вызова) — 1 с.
+(define (int-refine-secs)
+  (if (rubi::rubi-rules-loaded?) int-rubi-doubt-time-limit (* 3 int-rubi-doubt-time-limit)))
 (define int-rubi-doubt-size 60)
 (define int-rubi-check-size 25)
 
@@ -1199,14 +1278,14 @@
             (let ((r (with-step ('rubi "Правила Rubi" (int-form f x)
                                        :comment "ответ каскада сомнителен: поиск более короткого ответа по таблице Rubi"
                                        :after (lambda (v) (if v (int-p v) "")))
-                       (int-guard-raw (lambda () (int-rubi-call f x int-rubi-doubt-time-limit))))))
+                       (int-guard-raw (lambda () (int-rubi-call f x (int-refine-secs)))))))
               (if (and r (not (equal? r 'unknown)) (not (int-has-integrate? r)) (null? (int-rootsums r))
                        ; ответ через спецфункции элементарный ответ каскада не заменяет
                        (or (int-has-special? F) (not (int-has-special? r)))
                        ; комплексная запись (%i) вещественного ответа не заменяет (∫(x+1)/(x³+2): Rubi даёт корни с %i)
                        (or (contains-sym? f '%i) (contains-sym? F '%i) (not (contains-sym? r '%i)))
                        ; и ответ с комплексными значениями на вещественной оси (log отрицательного) — вещественный не заменяет
-                       (not (int-rubi-loses-realness? r F x))
+                       (not (int-rubi-loses-realness? r F x f))
                        (< (int-size r) (if (null? (int-rootsums F)) (int-size F) (+ 1 (quotient (* 3 (int-size F)) 2)))))
                   (begin (record-step 'rubi "Правила Rubi"
                                       (string-append "ответ каскада " why " → короче по правилам Rubi")
@@ -1446,7 +1525,17 @@
   (and r (pair? r) (not (equal? r 'unknown)) (not (int-has-integrate? r))
        (int-guard-raw (lambda () (int-check-F-final-ok? r (int-norm f) x)))
        r))
+; INT.ORDER.TRIG (пилот r252): на входах с тригонометрией/гиперболикой от x проход Риша ответа не даёт (приобретения r252 — только башни
+; exp/log и радикалы), но съедает до 3–6 с — задачи Rubi гл. 4 и 6, бравшиеся за 15–18 с, ушли в TIMEOUT (t_6_1_1 −55, t_4_1_10 −20).
+; На таких входах проход Риша не запускается (Риш остаётся в каскаде на своём месте).
+(define int-order-trig-heads '(sin cos tan cot sec csc sinh cosh tanh coth sech csch))
+(define (int-order-trig? e x)
+  (and (pair? e)
+       (or (and (member? (car e) int-order-trig-heads) (contains-sym? e x))
+           (any? (lambda (a) (int-order-trig? a x)) (cdr e)))))
 (define (int-order-risch f x)
+  (and (not (int-order-trig? f x)) (int-order-risch* f x)))
+(define (int-order-risch* f x)
   (let ((cc (capture-conditions
              (lambda ()
                (let ((v (int-call-with-budget-f
@@ -1463,9 +1552,21 @@
        (let ((v (int-call-with-budget-f int-order-nested-work int-order-wall-factor
                                         (lambda () (int-nested-fallback f x)))))
          (and (pair? v) (equal? (car v) 'ok) (int-order-accept (cadr v) f x)))))
+; SPEED.CASCADE: Блейк в проходе — только для формы, которую bk-applicable? разбирает без поиска (R(x)·r(x)^(j/m)); бюджет — работа
+; int-order-blake-work (= int-blake-time-limit, свой потолок Блейка не выше) и часы int-order-blake-wall с. Блейк берёт свои башни за 2–6 с
+; (TO.DEEP: blake/1559 — 5,6 с, 2086 — 3,7 с), но в быстром проходе его режет int-quick-wall = 2,5 с, а в каскаде он стоит после
+; int-antiderivative (22 с на тех же входах).
+(define int-order-blake-work 8)
+(define int-order-blake-wall 6)
+(define (int-order-blake f x)
+  (and (int-guard-raw (lambda () (bk-applicable? f x)))
+       (let ((v (int-call-with-budget-f int-order-blake-work (/ int-order-blake-wall (* 1.0 (max int-order-blake-work 1)))
+                                        (lambda () (int-blake-fallback f x)))))
+         (and (pair? v) (equal? (car v) 'ok) (int-order-accept (cadr v) f x)))))
 (define (int-order-pass f x)
   (or (int-in-task (lambda () (int-order-risch f x)))
-      (int-in-task (lambda () (int-order-nested f x)))))
+      (int-in-task (lambda () (int-order-nested f x)))
+      (int-in-task (lambda () (int-order-blake f x)))))
 
 (define (int-antiderivative-or-rubi* f x)
   (let ((v (int-call-with-budget-f int-rubi-first-work int-rubi-first-wall-factor
@@ -1488,14 +1589,20 @@
                          ; STEPS.LIMIT.3: каждая ступень — в остатке бюджета задачи (int-in-task); уточняющие ступени
                          ; (refine/complete) при исчерпании возвращают прежний ответ
                          (or (let ((P (int-in-task (lambda () (int-param-integrate f x)))))
-                               (and P (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi P f x)) P)))
+                               (and P (int-optional (int-refine-secs) (lambda () (int-refine-by-rubi P f x)) P)))
                              (let* ((A (int-antiderivative-or-rubi f x))
                                     (F (and (equal? (car A) 'cascade) (cadr A)))
-                                    (F1 (and F (int-optional int-rubi-doubt-time-limit (lambda () (int-refine-by-rubi F f x)) F)))
+                                    (F1 (and F (int-optional (int-refine-secs) (lambda () (int-refine-by-rubi F f x)) F)))
                                     (F2 (and F1 (int-in-task-or (lambda () (int-ansatz-complete-cheap F1 f x)) F1)))
                                     (F3 (and F2 (int-in-task-or (lambda () (int-rubi-complete F2 f x)) F2)))
-                                    (G (and F3 (int-in-task-or (lambda () (int-resid-complete F3 f x)) F3))))
+                                    ; SPEED.CASCADE: частичный ответ — сначала быстрые распознаватели по целой f (подстановка, анзац, Блейк,
+                                    ; вложенный радикал: int-quick, ≤ 2,5 с каждый), потом дорогой int-resid-complete (полный integrate по
+                                    ; остаткам: профиль r251 — 249 с на 31 задаче с частичным ответом, до 24 с на задачу, в среднем 8 с;
+                                    ; после него на quick не оставалось бюджета, а 16 из 57 взятых TIMEOUT брал именно quick, со старта на 22,8 с)
+                                    (Q (and F3 (int-partial-open? F3) (int-in-task (lambda () (int-quick-fallbacks f x)))))
+                                    (G (and F3 (not Q) (int-in-task-or (lambda () (int-resid-complete F3 f x)) F3))))
                                (or (and (equal? (car A) 'rubi) (cadr A))   ; RUBI.FIRST: ответ короткого прохода Rubi
+                                   Q
                                    (and G (not (int-partial-open? G)) G)
                                    ; INT.HEUR.2: частичный ответ с невзятым остатком раньше обрывал каскад (оставались только
                                    ; Блейк, подстановка и приём по структуре — они не пробовались); теперь они идут по целому f,

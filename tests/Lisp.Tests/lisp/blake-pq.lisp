@@ -67,3 +67,13 @@
     (assert-true (not (bpq-ok? (bpq-unabs F q) f (list q))))
     ; ×(1 + 10⁻³): численная проверка с параметрами допуска может пропустить, формальная производная — нет
     (assert-true (not (int-check (* (+ 1 1/1000) F) f 'x)))))
+
+; BLAKE.PQ.SIGN (пилот r252, WRONG t_1_1_4_2/411): множитель знака Q/|Q| при параметрах a, b < 0 давал зеркальный ответ на x < 0;
+; ответ Блейка с этим множителем обязан пройти int-check (все знаки) — иначе ступень отказывает, а integrate даёт верный ответ.
+(deftest "blake-pq/411: 1/√((a − b x⁵)/x³) — ответ верен при всех знаках a, b (r252: WRONG через Блейка)"
+  (let* ((f (math-read "1/sqrt((a - b*x^5)/x^3)"))
+         (B (integrate::int-blake-fallback (math-eval "1/sqrt((a - b*x^5)/x^3)") 'x))
+         (F (math-eval "integrate(1/sqrt((a - b*x^5)/x^3), x)")))
+    (assert-true (or (not B) (int-check B f 'x)))
+    (assert-true (and (pair? F) (not (contains-sym? F 'integrate))))
+    (assert-true (int-check F f 'x))))

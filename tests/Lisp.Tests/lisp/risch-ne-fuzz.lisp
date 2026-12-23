@@ -31,6 +31,20 @@
     (assert-true (every? (lambda (fk) (nf-pair-ok? (cadddr fk) (caddr fk))) fakes))
     (assert-equal (nft-certs (nft-verdicts fakes 20)) '())))
 
+; RISCH.FALSENE.603: exp-константы в разных записях (exp(r)·exp(v) и exp(r+v), exp(r1)·exp(r2) и exp(r1+r2+v)),
+; log(c/x), log(x²), log(log(c/x)). f = G′ с выписанной элементарной G (nf-expconst-ok? — численно) — сертификат ложен;
+; ловушка именно в предпроверке Риша (rs-precheck-ne, частичные решения выключены), как в integrate/hebisch/603.
+(deftest "risch-ne-fuzz: exp-константы (exp(r)·exp(v), exp(r+v)), log(c/x), log(x²), log(log(c/x)) — 6 подделок без сертификата"
+  (let* ((fakes (nf-expconst-fakes 6 20261221))
+         (bad (filter (lambda (fk)
+                        (equal? (try (risch::rs-precheck-ne (integrate::int-norm (math-read (cadddr fk))) 'x)
+                                     (lambda (e) 'err))
+                                #t))
+                      fakes)))
+    (assert-equal (length fakes) 6)
+    (assert-true (every? (lambda (fk) (nf-expconst-ok? (cadddr fk) (caddr fk))) fakes))
+    (assert-equal (map car bad) '())))
+
 ; полный набор: 14 типов × 16 = 224 подделки + 30 смешанных + 8 чистых (зёрна research/risch/ne-fuzz.lisp)
 (deftest "risch-ne-fuzz: полный набор — 224 подделки без сертификата, смешанные с сертификатом"
   (let* ((pure (nft-verdicts (nf-pure-fakes) 20))

@@ -273,7 +273,7 @@ diff-n diff-n-check
 [integrate, series, limit — анализ; internal] внутренний механизм движка; пользователю служит уже доступное имя языка
 alg-hermite-reduce int-add-strategy int-check int-check-how int-check-rubi int-check-rubi-how int-guard
 int-num int-piecewise-check int-rule integral-basis integral-basis-check integral-basis-check-general lim-add
-radical-integral-basis risch-nonelementary? ser-bad? ser-compute ser-cs ser-lg ser-precision-err? ser-val
+radical-integral-basis risch-nonelementary? rs-lambertw-integrate rs-polylog-integrate ser-bad? ser-compute ser-cs ser-lg ser-precision-err? ser-val
 ser-var ser-with-logx series->expr series-coeff series-order series? solve-check
 
 [rubi — интегрирование по правилам Rubi (пилот RUBI.1); internal] внутренний механизм движка; пользователю служит уже доступное имя языка

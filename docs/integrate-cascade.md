@@ -43,9 +43,11 @@
 | короткая попытка каскада до Rubi | `int-rubi-first-work` = 1 (потолок по часам ×`int-rubi-first-wall-factor` = 2) | `api.lisp:1410`, `1417` |
 | короткий проход Rubi | `int-rubi-first-limit` = 1 | `api.lisp:1409` |
 | короткий проход Риша и башен (INT.ORDER) | `int-order-risch-work` = 3, `int-order-nested-work` = 6 работы, часы ×`int-order-wall-factor` = 2 | `api.lisp`, `int-order-pass` |
+| проход Блейка (SPEED.CASCADE, `int-order-blake`) | `int-order-blake-work` = 8 работы, часы `int-order-blake-wall` = 6 с | `api.lisp` |
 | запасной Rubi (`int-rubi-fallback`) | `int-rubi-time-limit` = 6, после доказанной неэлементарности `int-rubi-ne-time-limit` = 6 | `api.lisp:824`, `825` |
+| потолки ступеней в работе (SPEED.CASCADE) | запасной Rubi `int-rubi-capped` = 4/3 лимита (8) и часы ×`int-rubi-cap-wall-factor` = 1,25; весь `heur` `int-heur-capped` = 5/4 лимита ветки (10) и ×`int-heur-cap-wall-factor` = 1,25 | `api.lisp` |
 | Rubi в шагах | `int-rubi-step-limit` = 100 млн шагов при 6 с, часы-потолок `int-rubi-time-ceiling` = 30 | `api.lisp:887`, `888` |
-| уточнение Rubi (сомнительный ответ) | `int-rubi-doubt-time-limit` = 3 | `api.lisp:1180` |
+| уточнение Rubi (сомнительный ответ) | `int-rubi-doubt-time-limit` = 1 (SPEED.CASCADE; было 3); пока правила Rubi не загружены (холодный процесс) — 3 (`int-refine-secs`) | `api.lisp:1180` |
 | доводка ответа стратегии | `int-final-time-limit` = 8 | `api.lisp:1069` |
 | быстрые распознаватели до Rubi | `int-quick-work` = 6 работы и `int-quick-wall` = 2,5 с по часам, каждый | `api.lisp:1054`, `1055` |
 | анзац | `int-ansatz-time-limit` = 3 (последняя ступень — `int-capped` на 2×) | `ansatz.lisp:27`, `api.lisp:1485` |
@@ -62,13 +64,15 @@
 
 1. **Параметры** — `int-param-integrate` (`lib/integrate/param.lisp:288`): подынтегральное с 1–3 параметрами, разбор случаев по
    знаку/нулю параметра, ответ `piecewise` с сертификатом ветвей; не наше семейство — `#f`. Ответ уточняется `int-optional` +
-   `int-refine-by-rubi` (§5, 3 с).
+   `int-refine-by-rubi` (§5, 1 с).
 2. **`int-antiderivative-or-rubi`** (`api.lisp:1434`) → `(cascade F)` или `(rubi R)` (§4). Внутри определённого интеграла
    (`int-no-refusal-steps`) прохода Rubi нет — всегда `(cascade …)`.
 3. Для `(cascade F)`, `F` ≠ `#f` — **уточнения ответа** по цепочке (каждое при исчерпании бюджета возвращает прежний ответ):
    `int-refine-by-rubi` (`api.lisp:1193`, необязательная, `int-optional` `api.lisp:1036`) → `int-ansatz-complete-cheap`
    (`api.lisp:1136`, остатки частичного ответа анзацем) → `int-rubi-complete` (`api.lisp:924`, полный ответ Rubi вместо частичного) →
-   `int-resid-complete` (`api.lisp:1141`).
+   `int-resid-complete` (`api.lisp:1141`). SPEED.CASCADE: если ответ после `int-rubi-complete` всё ещё частичный, перед
+   `int-resid-complete` идут быстрые распознаватели по целой `f` (`int-quick-fallbacks`, как в ветви «каскад отказал» ниже: подстановка, анзац, Блейк, вложенный
+   радикал, ≤ 2,5 с каждый); ответ любого из них возвращается сразу (`Q`), `int-resid-complete` тогда не запускается.
 4. Выбор результата (`api.lisp:1463-1488`), первый непустой:
    - ответ короткого прохода Rubi `(rubi R)`;
    - `G`, если он **не частичный** (`int-partial-open?`, `api.lisp:1398`);
@@ -98,8 +102,9 @@
 2. Не уложился — `int-rubi-first` (`api.lisp:1418`): `rubi-integrate` с лимитом 1 по `int-norm f`; ответ принимается, если не
    `unknown`, без `integrate` и проходит `int-check-F-final-ok?` (`check.lisp:1163`). Есть — `(rubi R)`, остальной каскад не идёт.
 3. Нет — **INT.ORDER** `int-order-pass` (`api.lisp`, рядом с `int-antiderivative-or-rubi*`): `int-order-risch` — `risch-only` под
-   `int-order-risch-work` = 3 работы, затем `int-order-nested` — `int-nested-fallback` под `int-order-nested-work` = 6 работы, только
-   если `nb-tower-shape?`; потолок часов ×`int-order-wall-factor` = 2. Принимается только проверенный ответ (`int-order-accept`);
+   `int-order-risch-work` = 3 работы (не на входах с тригонометрией/гиперболикой от x — `int-order-trig?`, пилот r252), затем `int-order-nested` — `int-nested-fallback` под `int-order-nested-work` = 6 работы, только
+   если `nb-tower-shape?`; потолок часов ×`int-order-wall-factor` = 2; затем (SPEED.CASCADE) `int-order-blake` — `int-blake-fallback` под
+   `int-order-blake-work` = 8 работы и 6 с по часам, только если `bk-applicable?` (разбор формы без поиска). Принимается только проверенный ответ (`int-order-accept`);
    «неэлементарно» и частичные проход не засчитывает. Есть — `(rubi R)`, как у прохода Rubi.
 4. Нет — `int-antiderivative` заново с полным бюджетом: `(cascade …)`.
 
@@ -111,7 +116,9 @@
 2. **Предпроверка**: `int-polylog-first` (`polylog.lisp:377`, формы с Li_s/W до Риша), иначе `int-precheck` (`api.lisp:168`) →
    `risch::rs-precheck-ne` (`risch/driver.lisp:899`; без частичных решений RDE; ≤ 2,5 с). Исходы: `#t` — **доказана
    неэлементарность**, каскад не идёт; частичный ответ — возвращается сразу; `#f` — идём дальше (полный ответ Риша может быть
-   сохранён для `int-risch`, `rs-precheck-cache`).
+   сохранён для `int-risch`, `rs-precheck-cache`). SPEED.CASCADE: завершённая без вердикта предпроверка запоминается на задачу
+   (`int-precheck-memo`, `api.lisp`; только в рамке `int-task-budget`, без журнала шагов): повторные `int-antiderivative` задачи
+   (окно §4, полный проход) её не пересчитывают; прерванная по бюджету не запоминается.
 3. `int-go n x 0` (§6). Отказ — `int-go-rewritten` (`core.lisp:809`: домножение на сопряжённое), иначе `int-note-refusal`
    (`api.lisp:242`), «нет подходящего приёма».
 4. Ответ стратегии: `int-final-capped` (`api.lisp:1070`, ≤ 8 с) = `int-tidy` + `int-final` (`api.lisp:209`: упрощение, `trigsimp`,
@@ -121,7 +128,7 @@
    интеграл и условие `risch-nonelementary` (таблица `risch::rs-ne-known?` или `int-ansatz-ne`, `ansatz-cert.lisp:224`).
 
 **Уточнения Rubi.** `int-refine-by-rubi` (`api.lisp:1193`): ответ каскада сомнителен (`int-doubtful-why`, `api.lisp:1184`: root-sum,
-громоздкий, проверен только численно) — Rubi 3 с; заменяет, только если строго короче и без `%i`/root-sum/потери вещественности.
+громоздкий, проверен только численно) — Rubi 1 с; заменяет, только если строго короче и без `%i`/root-sum/потери вещественности.
 `int-rubi-complete` (`api.lisp:924`): вместо частичного ответа — полный от Rubi (спецфункции). Запасной `int-rubi-fallback`
 (`api.lisp:909`): `int-rubi-call` → `rubi-integrate-within-steps` (`rubi/engine.lisp:2732`) с бюджетом в шагах.
 

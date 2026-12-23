@@ -21,6 +21,10 @@
 (define cz-consts '(pi %pi e %e %i))
 (define cz-digits '(30 50 75))
 (define cz-cache (make-hash))
+; канонические символы exp-констант (их заводит risch при нормализации exp(2), exp(4), exp(e) — RISCH.BH.HU):
+; ((символ . выражение-exp) …); для constzero это замкнутые константы, раскрываемые в исходные exp-формы
+(define cz-sym-env '())
+(define (cz-sym-def s) (assoc s cz-sym-env))
 
 (define (cz-exact-number? e)
   (or (integer? e) (equal? (type-of e) 'rational) (equal? (type-of e) 'algebraic)))
@@ -28,7 +32,7 @@
 ; ---------- предикаты ----------
 (define (const-closed? e)
   (cond ((cz-exact-number? e) #t)
-        ((symbol? e) (member? e cz-consts))
+        ((symbol? e) (or (member? e cz-consts) (cz-sym-def e)))
         ((pair? e) (and (member? (car e) cz-heads) (every? const-closed? (cdr e))))
         (else #f)))
 
@@ -43,7 +47,7 @@
 
 ; символы выражения, не считая голов и констант pi e %i
 (define (cz-syms-acc e acc)
-  (cond ((symbol? e) (if (or (member? e cz-consts) (member? e acc)) acc (cons e acc)))
+  (cond ((symbol? e) (if (or (member? e cz-consts) (cz-sym-def e) (member? e acc)) acc (cons e acc)))
         ((pair? e) (foldl (lambda (a x) (cz-syms-acc x a)) acc (cdr e)))
         (else acc)))
 (define (const-free-syms e) (cz-syms-acc e '()))
@@ -92,12 +96,13 @@
                          (if (null? rest) '() (list (list 'exp (cons '+ rest)))))))))
 
 (define (cz-rw e)
-  (if (not (pair? e))
-      e
-      (let ((args (map cz-rw (cdr e))))
-        (cond ((and (equal? (car e) 'log) (= (length args) 1)) (cz-log (simplify (car args))))
-              ((and (equal? (car e) 'exp) (= (length args) 1)) (cz-exp (car args)))
-              (else (cons (car e) args))))))
+  (cond ((symbol? e) (let ((hit (cz-sym-def e))) (if hit (cz-rw (cdr hit)) e)))
+        ((not (pair? e)) e)
+        (else
+         (let ((args (map cz-rw (cdr e))))
+           (cond ((and (equal? (car e) 'log) (= (length args) 1)) (cz-log (simplify (car args))))
+                 ((and (equal? (car e) 'exp) (= (length args) 1)) (cz-exp (car args)))
+                 (else (cons (car e) args)))))))
 
 ; нормальная форма константы
 (define (cz-norm c) (simplify (cz-rw c)))
@@ -146,6 +151,7 @@
         ((equal? (type-of e) 'algebraic) (interval::iv-root-interval e (/ 1 (^ 10 (iv-precision)))))
         ((or (equal? e 'pi) (equal? e '%pi)) (iv-pi))
         ((or (equal? e 'e) (equal? e '%e)) (iv-e))
+        ((symbol? e) (let ((hit (cz-sym-def e))) (if hit (cz-iv1 (cdr hit)) (error "cz: символ" e))))
         ((pair? e)
          (let ((h (car e)) (a (cdr e)))
            (cond ((equal? h '+) (apply iv+ (map cz-iv a)))

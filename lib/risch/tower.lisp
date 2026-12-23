@@ -40,6 +40,120 @@
 (define (rs-vars tw) (cons (rs-tower-x tw) (rs-thetas tw)))
 (define (rs-const? e tw) (not (any? (lambda (v) (contains-sym? e v)) (rs-vars tw))))
 (define (rs-size e) (if (pair? e) (foldl + 1 (map rs-size (cdr e))) 1))
+
+; (rs-field-const-sym? tw s) — про символ ДОКАЗАНО, что это константа поля Риша, а не параметр: θ-символ башни,
+; константа ветви %bcN (rs-branch-defs) или каноническая exp-константа %ceN/%rsE. Нужен там, где «параметром»
+; считается всё, чего нет в башне (условие risch-generic): константы поля параметрами не являются
+; (4487: константа ветви %bc1 из log(c·x) попадала в Dη и давала мусорное условие (risch-generic (+ 1 %bc1 %t1))).
+(define (rs-field-const-sym? tw s)
+  (and (symbol? s)
+       (or (member? s (rs-vars tw))
+           (not (equal? (assoc s rs-branch-defs) #f))
+           (not (equal? (rs-cnorm-def s) #f)))))
+; (rs-field-const-expr? tw e) — в e нет параметров: все символы e — константы поля (см. rs-field-const-sym?)
+(define (rs-field-const-expr? tw e)
+  (not (any? (lambda (s) (not (rs-field-const-sym? tw s))) (variables e))))
+
+; ---------- канонизация exp-констант (RISCH.BH.HU) ----------
+; exp(2), exp(4), exp(e) в коэффициентах поля — отдельные атомы; together не видит связей exp(2)·exp(4) = exp(6),
+; и общий множитель в Эрмите не сокращается (2626: r0², выражения росли до степени 12 и Эрмит шёл > 8 с).
+; Каноним: exp(q + r) = E^q·exp(r), E — символ exp(1); exp(n·w) = exp(w)^n; exp(w) — свежий символ %ceN.
+; Действует только на замкнутые константы (числа, E/%ceN, e, exp/log/степени/дроби от них; без x и %i);
+; на выходе rs-run символы возвращаются к exp-формам (rs-out), наружу они не попадают.
+(define rs-cnorm-E '%rsE)
+(define rs-cnorm-n 0)
+(define rs-cnorm-active #f)
+(define rs-cnorm-table '())                                           ; ((аргумент-экспоненты . символ) …)
+(set! constzero::cz-sym-env (cons (cons rs-cnorm-E (list 'exp 1)) constzero::cz-sym-env))
+(define (rs-cnorm-reset!)
+  (set! rs-cnorm-active #f) (set! rs-cnorm-table '()))               ; счётчик и env constzero не сбрасываются (кэш const-zero?)
+(define (rs-cnorm-num? e) (or (integer? e) (equal? (type-of e) 'rational) (equal? (type-of e) 'algebraic)))
+(define (rs-cnorm-const? e)
+  (cond ((rs-cnorm-num? e) #t)
+        ((symbol? e) (or (equal? e rs-cnorm-E) (equal? e 'e) (equal? e '%e) (assoc e (map cdr rs-cnorm-table))))
+        ((pair? e) (and (member? (car e) '(+ * - / ^ exp log)) (every? rs-cnorm-const? (cdr e))))
+        (else #f)))
+(define (rs-cnorm-def s)                                              ; символ → аргумент exp или #f (E → 1)
+  (cond ((equal? s rs-cnorm-E) 1)
+        (else (let loop ((t rs-cnorm-table))
+                (cond ((null? t) #f) ((equal? (cdr (car t)) s) (car (car t))) (else (loop (cdr t))))))))
+(define (rs-cnorm-undo e)
+  (cond ((symbol? e) (let ((w (rs-cnorm-def e))) (if w (list 'exp (rs-cnorm-undo w)) e)))
+        ((pair? e) (cons (car e) (map rs-cnorm-undo (cdr e))))
+        (else e)))
+(define (rs-out e) (if rs-cnorm-active (rs-cnorm-undo e) e))
+(define (rs-cnorm-atom w)                                             ; символ для exp(w)
+  (let ((hit (assoc w rs-cnorm-table)))
+    (if hit (cdr hit)
+        (let ((s (string->symbol (string-append "%ce" (to-string rs-cnorm-n)))))
+          (set! rs-cnorm-n (+ rs-cnorm-n 1))
+          (set! rs-cnorm-table (cons (cons w s) rs-cnorm-table))
+          (set! constzero::cz-sym-env (cons (cons s (list 'exp w)) constzero::cz-sym-env))
+          s))))
+(define (rs-cnorm-big-q? q)                                           ; большая степень символа E в together/НОД медленна
+  (cond ((integer? q) (> (abs q) 32))
+        ((equal? (type-of q) 'rational) (or (> (abs (numer q)) 32) (> (denom q) 32)))
+        (else #f)))
+(define (rs-cnorm-epow q)
+  (cond ((equal? q 0) 1)
+        ((rs-cnorm-big-q? q) (rs-cnorm-atom q))
+        ((equal? q 1) rs-cnorm-E)
+        (else (list '^ rs-cnorm-E q))))
+; t = n·w (n — число) → (n . w)
+(define (rs-cnorm-num-split t)
+  (cond ((rs-cnorm-num? t) (cons t 1))
+        ((and (pair? t) (equal? (car t) '*))
+         (let* ((fs (cdr t))
+                (ns (filter rs-cnorm-num? fs))
+                (os (filter (lambda (f) (not (rs-cnorm-num? f))) fs)))
+           (if (null? os)
+               (cons (foldl * 1 ns) 1)
+               (cons (foldl * 1 ns) (if (= (length os) 1) (car os) (cons '* os))))))
+        (else (cons 1 t))))
+; exp(u): u — упрощённая замкнутая константа (без рационального слагаемого — вынесено выше)
+(define (rs-cnorm-exp-split u)
+  (let* ((ts (if (and (pair? u) (equal? (car u) '+)) (cdr u) (list u)))
+         (ns (filter rs-cnorm-num? ts))
+         (os (filter (lambda (t) (not (rs-cnorm-num? t))) ts))
+         (q (foldl + 0 ns)))
+    (if (null? os)
+        (rs-cnorm-epow q)
+        (let* ((rest (simplify (if (= (length os) 1) (car os) (cons '+ os)))))
+          (if (rs-cnorm-num? rest)
+              (rs-cnorm-epow (+ q rest))
+              (let* ((ns2 (rs-cnorm-num-split rest)) (n (car ns2)) (w (cdr ns2))
+                     (big (rs-cnorm-big-q? n))
+                     (at (rs-cnorm-atom (if big rest w)))
+                     (ap (if (or big (equal? n 1)) at (list '^ at n)))
+                     (ep (rs-cnorm-epow q)))
+                (cond ((equal? ep 1) ap) ((equal? ap 1) ep) (else (list '* ep ap)))))))))
+(define (rs-cnorm-exp u)
+  (let* ((us (simplify u)) (r (const-exp-simplify us)))
+    (cond ((not (and (pair? r) (equal? (car r) 'exp) (= (length r) 2))) (rs-cnorm r))
+          ((equal? (simplify (cadr r)) us) (rs-cnorm-exp-split us))
+          (else (rs-cnorm-exp (cadr r))))))
+; exp(u) для не-константы u: exp(2 + x) → E^2·exp(x) — та же нормальная форма, что у башни (rs-peel выносит
+; константу показателя); иначе int-check в rs-conclude сравнивал бы exp(2+x) с E^2·exp(x)
+(define (rs-cnorm-exp-arg u)
+  (let* ((ts (if (and (pair? u) (equal? (car u) '+)) (cdr u) (list u)))
+         (cs (filter rs-cnorm-const? ts))
+         (rest (filter (lambda (t) (not (rs-cnorm-const? t))) ts)))
+    (if (null? cs)
+        (list 'exp u)
+        (let ((cf (rs-cnorm-exp (simplify (if (null? (cdr cs)) (car cs) (cons '+ cs))))))
+          (if (null? rest)
+              cf
+              (list '* cf (list 'exp (simplify (if (null? (cdr rest)) (car rest) (cons '+ rest))))))))))
+(define (rs-cnorm e)
+  (cond ((not rs-cnorm-active) e)
+        ((not (pair? e)) e)
+        (else
+         (let ((h (car e)) (args (map rs-cnorm (cdr e))))
+           (cond ((and (equal? h 'exp) (= (length args) 1) (rs-cnorm-const? (car args)))
+                  (rs-cnorm-exp (car args)))
+                 ((and (equal? h 'exp) (= (length args) 1))
+                  (rs-cnorm-exp-arg (car args)))
+                 (else (cons h args)))))))
 (define (rs-member a l) (any? (lambda (b) (equal? a b)) l))
 (define (rs-unique l)
   (cond ((null? l) l) ((rs-member (car l) (cdr l)) (rs-unique (cdr l))) (else (cons (car l) (rs-unique (cdr l))))))
@@ -338,6 +452,42 @@
     (and (every? (lambda (r) (rs-zero? (last r))) (car el))
          (map (lambda (k) (let ((p (assoc k pivots))) (if p (last (cadr p)) 0))) (range n)))))
 
+; INT.FIX2.b (продолжение): при неединственном решении (линейная зависимость η-уровней) rs-gauss обнуляет свободные
+; неизвестные и может дать нерациональные q, хотя рациональное решение есть (θ3 = θ1·θ2: q=(1,1), а q=(Dr,0) — нет).
+; Свободные неизвестные перебираются из малого набора; рациональное решение проверяется — если не нашлось, прежнее q.
+(define (rs-gauss-null rows n)
+  (let* ((el (rs-gauss-elim rows '() 0 n)) (pivots (cadr el)))
+    (if (not (every? (lambda (r) (rs-zero? (last r))) (car el)))
+        #f
+        (let* ((pcols (map car pivots))
+               (q0 (map (lambda (k) (let ((p (assoc k pivots))) (if p (last (cadr p)) 0))) (range n)))
+               (free (filter (lambda (k) (not (member? k pcols))) (range n)))
+               (basis (map (lambda (k)
+                             (map (lambda (j)
+                                    (cond ((= j k) 1)
+                                          ((assoc j pivots) (rs-nf (list '* -1 (nth (cadr (assoc j pivots)) k))))
+                                          (else 0)))
+                                  (range n)))
+                           free)))
+          (list q0 basis)))))
+(define (rs-gauss-rational rows n q)
+  (if (every? rational-number? q)
+      q
+      (let ((gn (rs-gauss-null rows n)))
+        (if (not gn)
+            q
+            (let loop ((q q) (bs (cadr gn)))
+              (cond ((null? bs) (if (every? rational-number? q) q #f))
+                    (else
+                     (let* ((v (car bs))
+                            (score (lambda (qq) (length (filter (lambda (a) (not (rational-number? a))) qq))))
+                            (best (let bl ((cs (list 0 1 -1 2 -2 3 -3 1/2 -1/2)) (bq q) (bs0 (score q)))
+                                    (if (null? cs) bq
+                                        (let* ((qq (map2 (lambda (a b) (rs-nf (list '+ a (list '* (car cs) b)))) q v))
+                                               (sc (score qq)))
+                                          (if (< sc bs0) (bl (cdr cs) qq sc) (bl (cdr cs) bq bs0)))))))
+                       (loop best (cdr bs))))))))))
+
 ; D r = Σ qⱼ·wⱼ с константами qⱼ (wⱼ = Dηⱼ для exp, Duⱼ/uⱼ для log): список q по уровням или #f
 ; уровни atan в структурной теореме для exp не участвуют (exp(q·atan u) через них не выражается: 21k.5′)
 (define (rs-rel-levels tw) (filter (lambda (lv) (not (member? (rs-level-kind lv) '(atan tan)))) (rs-levels tw)))
@@ -348,8 +498,10 @@
                 (ws (map (lambda (lv) (if (equal? (rs-level-kind lv) 'exp) (rs-deriv tw (rs-level-arg lv)) (rs-level-dtheta lv)))
                          lvs))
                 (e (rs-nf (cons '+ (cons (rs-deriv tw r) (map2 (lambda (q w) (list '* -1 q w)) qs ws)))))
-                (eqs (filter (lambda (c) (not (rs-zero? c))) (rs-coeffs-all (numer e) (rs-vars tw)))))
-           (rs-gauss (map (lambda (c) (rs-eq-row c qs)) eqs) n)))))
+                (eqs (filter (lambda (c) (not (rs-zero? c))) (rs-coeffs-all (numer e) (rs-vars tw))))
+                (rows (map (lambda (c) (rs-eq-row c qs)) eqs))
+                (q (rs-gauss rows n)))
+           (and q (let ((qr (rs-gauss-rational rows n q))) (if qr qr q)))))))
 
 ; слагаемые суммы η: константы и целые кратные log-уровней выносятся → (константа множитель остаток)
 (define (rs-peel-int-log tw t)                                        ; t = n·θ(log), n ∈ ℤ → (θ n) или #f
@@ -365,7 +517,7 @@
 (define (rs-sum-terms e) (if (and (pair? e) (equal? (car e) '+)) (cdr e) (list e)))
 
 ; R4.2: exp c в нормальной форме (exp(log 2 + 1) → 2·e: слагаемые k·log p дают p^k)
-(define (rs-exp-value c fac) (cons '* (if (rs-zero? c) fac (cons (const-exp-simplify c) fac))))
+(define (rs-exp-value c fac) (cons '* (if (rs-zero? c) fac (cons (rs-cnorm (const-exp-simplify c)) fac))))
 
 ; R4.2: q структурной теоремы — замкнутая константа: скрытое рациональное (log 6/(log 2 + log 3) = 1) доказывается и заменяется числом;
 ; 'no (трансцендентное, иррациональное алгебраическое) — независимость доказана; unknown — кандидат без доказательства: ответ не выдаётся.
@@ -393,8 +545,9 @@
                                   (map (lambda (lv) (if (equal? lv (cdr pr)) (car pr) 0)) (rs-rel-levels tw))))
             (else
              (let ((nl (rs-new-level st 'exp r)))
-               (if qs (map (lambda (q) (if (and (not (rational-number? q)) (not (const-closed? q)))
-                                           (record-condition (list 'risch-generic q)
+               (if qs (map (lambda (q) (if (and (not (rational-number? q)) (not (const-closed? q))
+                                                (not (rs-field-const-expr? tw q)))
+                                           (record-condition (list 'risch-generic (rs-out q))
                                                              "risch: параметры считаются генерическими — экспонента взята независимой")))
                            qs))
                (rs-st-map (car nl) k (simplify (rs-exp-value c (cons (cadr nl) fac)))))))))))
@@ -470,7 +623,7 @@
       (cond ((any? (lambda (v) (equal? v #f)) vs)
              (rs-fail "atan: численная константа не подтверждена точно" k))
             ((any? (lambda (v) (not (equal? v #t))) vs) (set! rs-zero-unknown #t))))
-    (record-condition (list 'risch-atan-branch k)
+    (record-condition (list 'risch-atan-branch (rs-out k))
                       "risch: atan выражен через другой уровень atan с константой, найденной в точках x = 11/5 и 3/10 (ветвь на интервале, где аргументы непрерывны)")
     (rs-st-map st k (simplify (cons '+ (cons (list '* m 'pi) (map2 (lambda (q lv) (list '* q (car lv))) qs als)))))))
 
@@ -592,7 +745,7 @@
                  (else (error (error-message err))))))))
 
 (define (rs-unknown why detail)
-  (record-condition (list 'risch-unknown detail) (string-append "risch: " why))
+  (record-condition (list 'risch-unknown (rs-out detail)) (string-append "risch: " why))
   #f)
 
 ; (rs-build-tower e x) → (башня выражение-в-θ таблица) | #f

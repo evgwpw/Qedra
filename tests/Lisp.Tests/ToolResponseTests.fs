@@ -67,6 +67,59 @@ let ``ToolResponse: unknown — невычисленная форма integrate,
     // неизвестная функция пользователя — не «не знаю», а ответ
     Assert.Equal("answer", str (math s "g(b)") "status")
 
+// INT.UNINT.4 (вариант а): частичный ответ с доказанным неэлементарным остатком — статус nonelementary,
+// значение-сумма сохраняется; генерические — как прочие генерические сертификаты; подделки не срабатывают.
+let private withCleanConditions (f: unit -> unit) =
+    ConditionLog.Conditions.Clear()
+    try f () finally ConditionLog.Conditions.Clear()
+
+let private intForm (r: Types.LispValue) (x: string) =
+    Types.LispList [ Types.LispSym "integrate"; r; Types.LispSym x ]
+
+[<Fact>]
+let ``ToolResponse: частичный ответ с доказанным неэлементарным остатком — nonelementary, значение сохранено`` () =
+    let r = math (AgentApi.makeSession ()) "integrate(1/(x*sin(x)), x)"
+    Assert.Equal("nonelementary", str r "status")
+    Assert.Contains("(integrate ", str r "result")
+    Assert.Contains("risch-nonelementary", String.concat " " (conds r))
+    Assert.False(isNull r "note")
+
+[<Fact>]
+let ``ToolResponse: подделки классификации partial — текст, два остатка, чужое условие, генерическое`` () =
+    let s = AgentApi.makeSession ()
+    let x = Types.LispSym "x"
+    let last = Some (intForm x "x")
+    let one = Types.LispList [ Types.LispSym "+"; Types.LispInteger (bigint 1); intForm x "x" ]
+    // (а) остаток элементарен, условие подложено только текстом — канал пуст: не nonelementary
+    withCleanConditions (fun () ->
+        let st, _, _ = AgentApi.classify s last one
+        Assert.True(st <> ToolResponse.Nonelementary)
+        let forgedText =
+            Types.LispList [ Types.LispSym "+"; Types.LispInteger (bigint 1); intForm x "x";
+                             Types.LispList [ Types.LispSym "risch-nonelementary"; intForm x "x" ] ]
+        let st2, _, _ = AgentApi.classify s last forgedText
+        Assert.True(st2 <> ToolResponse.Nonelementary))
+    // (б) два остатка, сумма элементарна (x + (−x) = 0) — статус не nonelementary
+    withCleanConditions (fun () ->
+        let r2 = intForm (Types.LispList [ Types.LispSym "*"; Types.LispSym "-1"; x ]) "x"
+        let v = Types.LispList [ Types.LispSym "+"; intForm x "x"; r2 ]
+        ConditionLog.Conditions.Record("ne1", box (Types.LispList [ Types.LispSym "risch-nonelementary"; intForm x "x" ]), "п1") |> ignore
+        ConditionLog.Conditions.Record("ne2", box (Types.LispList [ Types.LispSym "risch-nonelementary"; r2 ]), "п2") |> ignore
+        let st, _, _ = AgentApi.classify s last v
+        Assert.True(st <> ToolResponse.Nonelementary))
+    // (в) условие на другой интеграл (не на остаток в значении) — не nonelementary
+    withCleanConditions (fun () ->
+        ConditionLog.Conditions.Record("ne-other", box (Types.LispList [ Types.LispSym "risch-nonelementary"; intForm (Types.LispList [ Types.LispSym "*"; Types.LispInteger (bigint 2); x ]) "x" ]), "чужой") |> ignore
+        let st, _, _ = AgentApi.classify s last one
+        Assert.True(st <> ToolResponse.Nonelementary))
+    // (г) условие risch-generic на остатке — статус nonelementary с генерическим условием в канале
+    withCleanConditions (fun () ->
+        ConditionLog.Conditions.Record("ne-gen", box (Types.LispList [ Types.LispSym "risch-nonelementary"; intForm x "x" ]), "п") |> ignore
+        ConditionLog.Conditions.Record("gen", box (Types.LispList [ Types.LispSym "risch-generic"; Types.LispSym "m" ]), "генерический") |> ignore
+        let st, _, _ = AgentApi.classify s last one
+        Assert.Equal(ToolResponse.Nonelementary, st)
+        Assert.True(ConditionLog.Conditions.All |> List.exists (fun c -> c.Key = "gen")))
+
 [<Fact>]
 let ``ToolResponse: no-solution — пустое множество solve; пустое множество не из solve — answer`` () =
     let s = AgentApi.makeSession ()

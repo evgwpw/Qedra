@@ -308,7 +308,12 @@
 ; параметры (BLAKE.2): два набора значений (различные простые доли — вырождения a = b, d = 0 не попадают); «bad/gross» ни в одном,
 ; ≥ 5 «ok» в сумме
 (define bk-par-sets '((2 3 5 7 11 13 17 19) (7/3 5/2 11/4 13/5 17/6 19/7 23/8 29/9)))
-(define (bk-numeric-ok? F f x) (bk-numeric-ok-at? F f x bk-check-pts))
+; BLAKE.PQ.SIGN (пилот r252, t_1_1_4_2/411: 1/√((a−b x⁵)/x³)): множитель знака Q/|Q| дроби-радиканда верен не при всех знаках параметров
+; (наборы bk-par-sets — только положительные; ответ зеркален при x < 0, a, b < 0). Ответ с таким множителем обязан пройти и int-check
+; (все знаки параметров, INT.CHECK.SIGN.3).
+(define (bk-numeric-ok? F f x)
+  (and (bk-numeric-ok-at? F f x bk-check-pts)
+       (or (null? bk-pq-sfs) (int-check F f x))))
 (define (bk-numeric-ok-at? F f x pts)
   (let* ((ps (int-symbols (list '+ F f) x))
          (sets (if (null? ps) '(()) (map (lambda (vs) (map2 list ps (take (append vs vs vs) (length ps)))) bk-par-sets)))
@@ -1012,7 +1017,8 @@
          (let* ((G0 (list '* (cons '* (map (lambda (fk) (bk-sign-expr fk x)) sfs)) F))
                 (G (try (simplify G0) (lambda (e) G0))))
            (bk-log 'signed-sq G)
-           (if (bk-numeric-ok-at? G f x (bk-sign-pts sfs x))
+           (if (and (bk-numeric-ok-at? G f x (bk-sign-pts sfs x))
+                    (or (null? bk-pq-sfs) (int-check G f x)))          ; BLAKE.PQ.SIGN: см. bk-numeric-ok?
                (begin (bk-note-conds! G x) G)
                (bk-fail! 'check-fails))))))
 

@@ -138,7 +138,7 @@
     (assert-true (ir-has-head? r 'asin))
     (assert-true (member? (int-check-how r f 'x) '(simplify together numeric)))))
 
-; Не зависит от скорости машины: бюджет Rubi для сомнительного ответа (3 с) поднят до 120 с только в этом тесте
+; Не зависит от скорости машины: бюджет Rubi для сомнительного ответа (1 с) поднят до 120 с только в этом тесте
 (deftest "integrate/rubi: ответ с RootSum заменяется ответом Rubi без RootSum, проверенным точно"
   (ir-fresh)
   (let ((old integrate::int-rubi-doubt-time-limit))
@@ -169,7 +169,8 @@
     (assert-true (integrate::int-doubtful-why F f 'x))
     (assert-equal F (integrate::int-refine-by-rubi F f 'x))
     ; бюджет Rubi нулевой - ответ тот же
-    (set! integrate::int-rubi-doubt-time-limit 0.001)
-    (let ((G (integrate::int-refine-by-rubi F f 'x)))
-      (set! integrate::int-rubi-doubt-time-limit 3)
-      (assert-equal F G))))
+    (let ((old integrate::int-rubi-doubt-time-limit))
+      (set! integrate::int-rubi-doubt-time-limit 0.001)
+      (let ((G (integrate::int-refine-by-rubi F f 'x)))
+        (set! integrate::int-rubi-doubt-time-limit old)
+        (assert-equal F G)))))

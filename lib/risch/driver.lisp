@@ -28,6 +28,7 @@
 (define rs-tv '%rst)                                                 ; связанная переменная root-sum до переименования
 (define rs-cur-table '())                                            ; таблица башни текущего запуска (для шагов)
 (define rs-ne-table '())                                             ; доказанно неэлементарные ((выражение x) …), не более 64
+(define rs-ne-class-table '())                                       ; заметки класса для сертификатов W/Li: ((выражение x заметка) …)
 ; INT.UNINT.2e: ключ таблицы — форма башни после const-clean (её переписывает резольвента), поэтому исходная
 ; форма поданная в rs-run регистрируется отдельно, когда доказано F = 0 (неэлементарность целиком).
 (define rs-ne-proved #f)                                             ; форма, для которой доказано F = 0 (в текущем запуске)
@@ -196,7 +197,7 @@
 (define rs-log? #f)
 (define rs-notes '())
 (define (rs-note rule title comment before after)
-  (if rs-log? (set! rs-notes (cons (list rule title comment before after) rs-notes))))
+  (if rs-log? (set! rs-notes (cons (list rule title comment (rs-out before) (rs-out after)) rs-notes))))
 (define (rs-flush-notes!)
   (map (lambda (n) (record-step (car n) (cadr n) (caddr n) (nth n 3) (nth n 4)
                                 (if (member? (car n) rs-main-rules) 'main 'detail)))
@@ -444,11 +445,13 @@
                   (rem (rs-nf (list '+ (rs-frac-expr tw (list hn hd)) (list '* -1 (rs-deriv tw L))))))
              (list L rem 0))))))
 
-; параметры в Dη (exp(a·x)): ответ RDE верен при генерических значениях — условие и заметка
+; параметры в Dη (exp(a·x)): ответ RDE верен при генерических значениях — условие и заметка.
+; Условие пишется только при НАСТОЯЩИХ параметрах — символах, про которые не доказано, что они константы поля
+; (rs-field-const-expr?: не θ-символ башни, не константа ветви %bcN, не каноническая exp-константа).
+; Иначе константы поля попадали в условие (4487: Dη = 1 + %bc1 + %t1, где %t1 — уровень, %bc1 — константа ветви).
 (define (rs-note-generic lo e)
-  (let ((ps (filter (lambda (s) (not (member? s (rs-vars lo)))) (variables e))))
-    (if (pair? ps)
-        (record-condition (list 'risch-generic e) "risch: параметры в показателе экспоненты считаются генерическими (показатель не вырождается)"))))
+  (if (not (rs-field-const-expr? lo e))
+      (record-condition (list 'risch-generic (rs-out e)) "risch: параметры в показателе экспоненты считаются генерическими (показатель не вырождается)")))
 
 ; один член aᵢθⁱ → (ok y) | (partial y r) | (none причина) | (unknown причина)
 ; (21k.7b) none — частичное решение (rs-rde-partial): aᵢ = Dy + i·Dη·y + r, ∫ aᵢθⁱ = y·θⁱ + ∫ r·θⁱ, остаток неэлементарен
@@ -654,11 +657,26 @@
 
 (define (rs-ne-known? e x) (any? (lambda (p) (and (equal? (car p) e) (equal? (cadr p) x))) rs-ne-table))
 (define (rs-ne-add! e x)
-  (let ((e2 (simplify e)))
+  (let ((e2 (simplify (rs-out e))))
     (if (not (rs-ne-known? e2 x))
         (set! rs-ne-table (take (cons (list e2 x) rs-ne-table) (min 64 (+ 1 (length rs-ne-table))))))))
 
-(define (rs-replay cs) (map (lambda (c) (record-condition (car c) (cadr c))) cs))
+; сертификат класса (W/Li): форма заносится в таблицу неэлементарных и получает заметку класса для risch-only
+(define (rs-ne-add-class! e x note)
+  (rs-ne-add! e x)
+  (let ((e2 (simplify (rs-out e))))
+    (if (not (rs-ne-known? e x)) (rs-ne-add! e x))
+    (set! rs-ne-class-table
+          (take (cons (list e2 x note)
+                      (filter (lambda (p) (not (and (equal? (car p) e2) (equal? (cadr p) x)))) rs-ne-class-table))
+                64))))
+(define (rs-ne-class-note e x)
+  (let* ((e2 (simplify (rs-out e)))
+         (hit (or (filter (lambda (p) (and (equal? (car p) e) (equal? (cadr p) x))) rs-ne-class-table)
+                  (filter (lambda (p) (and (equal? (car p) e2) (equal? (cadr p) x))) rs-ne-class-table))))
+    (and (pair? hit) (caddr (car hit)))))
+
+(define (rs-replay cs) (map (lambda (c) (record-condition (rs-out (car c)) (cadr c))) cs))
 
 (define rs-ne-reason "интеграл неэлементарен: алгоритм Риша (теорема Лиувилля) доказал, что первообразной в элементарных функциях нет")
 
@@ -710,8 +728,8 @@
                   (rs-ne-add! Rs x)
                   (rs-ne-add! Rr x)
                   (rs-ne-add! e x)
-                  (record-condition (list 'risch-nonelementary (list 'integrate Rr x))
-                                    (string-append rs-ne-reason (rs-special-hint Rr x)))
+                  (record-condition (list 'risch-nonelementary (list 'integrate (rs-out Rr) x))
+                                    (string-append rs-ne-reason (rs-special-hint (rs-out Rr) x)))
                   (if rs-log?
                       (begin
                         (rs-note 'risch-check "Алгоритм Риша: проверка первообразной"
@@ -726,6 +744,7 @@
 ; R4: скрытые нули констант (log 6 − log 2 − log 3, √(3+2√2) − 1 − √2) убираются из входа const-clean; решение, в котором
 ; нуль константы остался unknown, не выдаётся (rs-zero-unknown): «не знаю», в таблицу неэлементарных не пишется.
 (define (rs-run e x)
+  (rs-cnorm-reset!)
   (let* ((saved rs-zero-unknown)
          (saved-ne rs-ne-proved)
          (saved-in rs-cur-input)
@@ -738,7 +757,17 @@
                    ((and (not (equal? e1 e)) (not (rs-has-kernel? e1 x)))
                     ; RISCH.ONLY.REST (4): после const-clean ядер нет — только рациональная база Риша, без каскада integrate
                     (rs-only-rational e1 x))
-                   (else (or (rs-run-atoms e1 x) (rs-run-core e1 x))))))
+                   (else
+                    (or (rs-run-atoms e1 x)
+                        ; RISCH.BH.HU: exp-константы входа — в канонической форме (E = exp(1), %ceN = exp(w));
+                        ; ответ и условия возвращаются в exp-форме (rs-out), наружу символы не выходят
+                        (let ((res #f))
+                          (unwind-protect
+                              (begin (set! rs-cnorm-active #t)
+                                     (set! res (rs-run-core (rs-cnorm e1) x))
+                                     (if res (set! res (rs-out res))))
+                            (rs-cnorm-reset!))
+                          res))))))
       (let ((unk rs-zero-unknown) (ne rs-ne-proved))
         (set! rs-zero-unknown saved)
         (set! rs-ne-proved saved-ne)
@@ -851,15 +880,18 @@
            (set! rs-notes '())
            (set! rs-tan-used #f)
            (set! rs-ne-reason-last #f)
-           (let* ((cch (and (not (step-log-enabled?)) rs-precheck-cache
+           (let* ((sp (try (rs-lwpl-try e x) (lambda (er) #f)))
+                  (cch (and (not sp) (not (step-log-enabled?)) rs-precheck-cache
                             (equal? (car rs-precheck-cache) e) (equal? (cadr rs-precheck-cache) x)
                             rs-precheck-cache))
-                  (r (if cch
-                         (begin
-                           (set! rs-precheck-cache #f)
-                           (rs-replay (nth cch 3))
-                           (nth cch 2))
-                         (call-quietly (lambda () (rs-run e x))))))
+                  (r (cond ((and sp (not (equal? sp 'rs-ne-cert))) sp)
+                           ((equal? sp 'rs-ne-cert) #f)
+                           (cch
+                            (begin
+                              (set! rs-precheck-cache #f)
+                              (rs-replay (nth cch 3))
+                              (nth cch 2)))
+                           (else (call-quietly (lambda () (rs-run e x)))))))
              (set! rs-log? #f)
              (if (and r rs-tan-used) (set! rs-tan-flag #t))
              (if r (rs-flush-notes!))
@@ -932,31 +964,69 @@
     (and r (contains-sym? r 'integrate) r)))
 
 ; ---------- публичные функции ----------
+; П2/П3 (RISCH.LW.PL): интегралы с W(u) и Li_s(u) — подстановка v = W(u) и примитивные мономы башни;
+; decision возвращает (answer F) с проверенным int-check ответом, (cert note) — сертификат класса
+; «элементарные + W/Li» (без ответа) или #f. Сертификат только заносится в таблицу: условие пишет risch-only.
+(define (rs-head-in? e h)
+  (cond ((not (pair? e)) #f)
+        ((equal? (car e) h) #t)
+        (else (any? (lambda (a) (rs-head-in? a h)) (cdr e)))))
+(define (rs-has-x3? e x)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) '^) (= (length e) 3) (equal? (cadr e) x) (equal? (caddr e) 3)) #t)
+        (else (any? (lambda (a) (rs-has-x3? a x)) (cdr e)))))
+(define (rs-cubic-den? e x)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) '^) (= (length e) 3) (equal? (caddr e) -2)
+              (rs-has-x3? (cadr e) x)) #t)
+        (else (any? (lambda (a) (rs-cubic-den? a x)) (cdr e)))))
+(define (rs-lwpl-try en x)
+  (let* ((h1 (rs-head-in? en 'lambert_w))
+         (h2 (rs-head-in? en 'polylog))
+         (d (or (and h1 (try (rs-lambertw-decision en x) (lambda (err) #f)))
+                (and h2 (try (rs-polylog-decision en x) (lambda (err) #f)))
+                ; класс LW.PL вне головы polylog: log/atan/обратные функции над ℚ(x) (куб в знаменателе, atan(c·x³), asec/acsc/asech/acsch)
+                (and (not h1) (not h2)
+                     (or (contains-sym? en 'atan) (contains-sym? en 'asec) (contains-sym? en 'acsc)
+                         (contains-sym? en 'asech) (contains-sym? en 'acsch)
+                         (rs-cubic-den? en x))
+                     (let ((F (try (plc-answer en x) (lambda (err) #f))))
+                       (and F (list 'answer F)))))))
+    (cond ((not d) #f)
+          ((equal? (car d) 'answer) (cadr d))
+          ((equal? (car d) 'cert)
+           (rs-ne-add-class! en x (cadr d))
+           'rs-ne-cert)
+          (else #f))))
+
 ; (risch-integrate e x) → первообразная F либо F + (integrate R x) (R доказанно неэлементарен), либо #f — «не знаю»/неэлементарно целиком
 ; ST.3д: при включённом журнале пишутся шаги башни, Эрмита, резольвенты и проверки (ответы те же)
 (define (risch-integrate e x)
   (set! rs-log? #f)
-  (let ((en (integrate::int-norm e)))
-    (if (rs-hyp-log? en)
-        #f   ; sech/csch от логарифма: доказательство неэлементарности здесь ложно
-        (if (step-log-enabled?)
-        (let ((res (with-step ('risch "Алгоритм Риша" (integrate::int-form en x)
-                              :comment "подынтегральная функция переписывается в башне exp-log, затем редукция Эрмита, логарифмическая и многочленная части"
-                              :after integrate::int-p)
-                     (begin
-                       (set! rs-log? #t)
-                       (set! rs-notes '())
-                       (set! rs-tan-used #f)
-                       (set! rs-ne-reason-last #f)
-                       (let ((r (call-quietly (lambda () (int-guard (lambda () (rs-run en x)))))))
-                         (set! rs-log? #f)
-                         (if (and r rs-tan-used) (set! rs-tan-flag #t))
-                         (if r (rs-flush-notes!))
-                         r)))))
-          (if (and (not res) (rs-ne-known? (simplify en) x))
-              (rs-note-refusal en x)
-              res))
-        (int-guard (lambda () (rs-run en x)))))))
+  (let* ((en (integrate::int-norm e))
+         (sp (and (not (rs-hyp-log? en)) (rs-lwpl-try en x))))
+    (cond
+      ((equal? sp 'rs-ne-cert) #f)
+      (sp sp)
+      ((rs-hyp-log? en) #f)   ; sech/csch от логарифма: доказательство неэлементарности здесь ложно
+      ((step-log-enabled?)
+       (let ((res (with-step ('risch "Алгоритм Риша" (integrate::int-form en x)
+                             :comment "подынтегральная функция переписывается в башне exp-log, затем редукция Эрмита, логарифмическая и многочленная части"
+                             :after integrate::int-p)
+                    (begin
+                      (set! rs-log? #t)
+                      (set! rs-notes '())
+                      (set! rs-tan-used #f)
+                      (set! rs-ne-reason-last #f)
+                      (let ((r (call-quietly (lambda () (int-guard (lambda () (rs-run en x)))))))
+                        (set! rs-log? #f)
+                        (if (and r rs-tan-used) (set! rs-tan-flag #t))
+                        (if r (rs-flush-notes!))
+                        r)))))
+         (if (and (not res) (rs-ne-known? (simplify en) x))
+             (rs-note-refusal en x)
+             res)))
+      (else (int-guard (lambda () (rs-run en x)))))))
 
 ; (risch-only e x) — только Риш, исход в форме integrate (для прогона «Риш на всём корпусе»: статус стенда по ответу):
 ; ответ Риша (проверен, как в risch-integrate; частичный F + c·(integrate R x) — с условиями Риша); доказано неэлементарно —
@@ -971,18 +1041,19 @@
 (define (risch-only e x)
   (let* ((cc (capture-conditions (lambda () (risch-integrate e x))))
          (r (car cc)) (cs (cadr cc))
+         (en (integrate::int-norm e))
+         (cn (rs-ne-class-note en x))
          (u (list 'integrate (simplify e) x)))
     (cond (r (rs-replay cs) r)
-          ((rs-ne-known? (simplify (integrate::int-norm e)) x)
+          ((rs-ne-known? (simplify en) x)
            (rs-replay cs)
            (record-condition (list 'risch-nonelementary u)
-                             (string-append rs-ne-reason (or (try (rs-special-hint (integrate::int-norm e) x) (lambda (err) #f)) "")))
+                             (if cn cn (string-append rs-ne-reason (or (try (rs-special-hint en x) (lambda (err) #f)) ""))))
            u)
-          (else (let ((en (integrate::int-norm e)))
-                  (or (rs-only-rational en x)
-                      (rs-only-genus0 en x)
-                      (rs-only-algebraic en x u)
-                      u))))))
+          (else (or (rs-only-rational en x)
+                    (rs-only-genus0 en x)
+                    (rs-only-algebraic en x u)
+                    u)))))
 
 ; кривая y^q = P рода 0 (кратный корень P, гладкая коника или линейный P при q ≥ 2): рациональная параметризация (integrate::gn-param) сводит
 ; ∫R(x, y) dx к рациональной функции параметра t — её интеграл берёт та же база Риша (rs-only-rational), не каскад;

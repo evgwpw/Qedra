@@ -142,3 +142,8 @@ risch-only
 # Ступень q = 3 алгебраического Риша над тригонометрией (RISCH.ALG.TRIG.2.6): специализации, вычеты, модели — внутренние помощники trigalg.
 tg-q3-*
 tq3-*
+
+# Таблица интегралов с W/Li (RISCH.LW.PL): специализированные функции ступени integrate и сертификатов;
+# пользователю доступны integrate / risch-integrate / risch-only, описание — docs/lisp-library-guide.md.
+rs-lambertw-integrate
+rs-polylog-integrate

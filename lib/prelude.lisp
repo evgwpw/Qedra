@@ -418,6 +418,10 @@
 (load (string-append lib-dir "risch/tan.lisp"))
 (load (string-append lib-dir "risch/driver.lisp"))
 (load (string-append lib-dir "risch/special.lisp"))
+; Шаг RISCH.LW.PL (П3): полилогарифм Li_s(u) примитивным мономом башни — rs-polylog-integrate (в каскад подключает П5)
+(load (string-append lib-dir "risch/polylog-mono.lisp"))
+; Шаг RISCH.LW.PL (П2): интегралы с W(u(x)) подстановкой v = W(u) поверх существующего Риша
+(load (string-append lib-dir "risch/lambertw.lisp"))
 
 ; Шаг DF.1: внешнее исчисление — дифференциальные формы и векторный анализ (после integrate)
 (load (string-append lib-dir "forms.lisp"))

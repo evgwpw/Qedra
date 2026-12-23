@@ -197,6 +197,85 @@ let private nonelementaryReason (v: LispValue) : string option =
             | _ -> None)
     | _ -> None
 
+// Шаг INT.UNINT.4 (вариант а, решение 2026-12-22): частичный ответ — сумма E + c·(integrate r x) (c без x),
+// где Риш доказал неэлементарность остатка условием (risch-nonelementary (integrate r x)) в канале условий.
+// Тогда неэлементарен весь интеграл (иначе F − E = c·∫r был бы элементарен). Статус nonelementary, значение-сумма
+// сохраняется. Условия: запрос — неопределённый integrate; остаток ровно один (сумма двух неэлементарных
+// остатков может быть элементарной); коэффициент при остатке не зависит от x; условие — на сам остаток.
+let private unwrapQuoteArg (e: LispValue) =
+    match e with
+    | LispList [ LispSym "quote"; inner ] -> inner
+    | _ -> e
+
+let private integrateRequestVar (lastForm: LispValue option) : string option =
+    match lastForm with
+    | Some (LispList [ LispSym "integrate"; _; vx ]) ->
+        match unwrapQuoteArg vx with
+        | LispSym s -> Some s
+        | _ -> None
+    | _ -> None
+
+let rec private freeOfVar (x: string) (e: LispValue) : bool =
+    match e with
+    | LispSym s -> s <> x
+    | LispList xs -> List.forall (freeOfVar x) xs
+    | LispVector arr -> Array.forall (freeOfVar x) arr
+    | LispPair (a, b) -> freeOfVar x a && freeOfVar x b
+    | LispObject _ -> false
+    | _ -> true
+
+let rec private containsIntegrate (e: LispValue) : bool =
+    match e with
+    | LispList (LispSym "integrate" :: _) -> true
+    | LispList xs -> List.exists containsIntegrate xs
+    | LispVector arr -> Array.exists containsIntegrate arr
+    | LispPair (a, b) -> containsIntegrate a || containsIntegrate b
+    | _ -> false
+
+let private isIndefIntegrateForm (x: string) (e: LispValue) : bool =
+    match e with
+    | LispList [ LispSym "integrate"; _; LispSym vx ] -> vx = x
+    | _ -> false
+
+// None — терм без integrate; Some (Some u) — ровно один остаток u (сам интеграл или c·(integrate u x), c без x);
+// Some None — форма не годится (несколько/x-зависимый коэффициент/остаток внутри функции).
+let private termResidue (x: string) (t: LispValue) : LispValue option option =
+    if not (containsIntegrate t) then None
+    elif isIndefIntegrateForm x t then Some (Some t)
+    else
+        match t with
+        | LispList (LispSym "*" :: factors) ->
+            match factors |> List.filter (fun f -> not (freeOfVar x f)) with
+            | [ u ] when isIndefIntegrateForm x u -> Some (Some u)
+            | _ -> Some None
+        | _ -> Some None
+
+let private partialResidues (x: string) (v: LispValue) : LispValue list option =
+    let terms =
+        match v with
+        | LispList (LispSym "+" :: ts) -> ts
+        | _ -> [ v ]
+    let rs = terms |> List.map (termResidue x)
+    if rs |> List.exists (fun r -> match r with Some None -> true | _ -> false) then None
+    else Some (rs |> List.choose (fun r -> match r with Some (Some u) -> Some u | _ -> None))
+
+let private nonelementaryPartialReason (x: string) (v: LispValue) : string option =
+    match partialResidues x v with
+    | Some [ u ] ->
+        ConditionLog.Conditions.All |> List.tryPick (fun c ->
+            match c.Condition with
+            | :? LispValue as cv ->
+                match cv with
+                | LispList [ LispSym "risch-nonelementary"; w ] when prettyPrint w = prettyPrint u -> Some c.Reason
+                | _ -> None
+            | _ -> None)
+    | _ -> None
+
+let private nonelementaryPartialFor (lastForm: LispValue option) (v: LispValue) : string option =
+    match integrateRequestVar lastForm with
+    | Some x -> nonelementaryPartialReason x v
+    | None -> None
+
 // Шаг DI.3: определённый интеграл расходится — условие (divergent форма "причина") с той же невычисленной формой
 let private divergentReason (v: LispValue) : string option =
     match v with
@@ -220,6 +299,8 @@ let classify (session: Env) (lastForm: LispValue option) (v: LispValue) : Status
     | LispList [ LispSym "unknown"; _; _; LispBool false ] -> Unknown, Some "linear-programming: лимит узлов ветвления — лучшая точка не обязательно оптимальна", []
     | LispList (LispSym "integrate" :: _) when (nonelementaryReason v).IsSome ->
         Nonelementary, nonelementaryReason v, []
+    | _ when (nonelementaryPartialFor lastForm v).IsSome ->
+        Nonelementary, nonelementaryPartialFor lastForm v, []
     | LispList (LispSym op :: _) when unevaluatedOps.Contains op ->
         Unknown, Some (op + ": ответ не найден — возвращена невычисленная форма"), []
     | _ when isSolveCall lastForm && isEmptySet session v ->

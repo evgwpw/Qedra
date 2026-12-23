@@ -99,6 +99,46 @@
                  (nf-cat "x^(m+1)*" (nf-sc) "(" (nf-lin) ")*" (nf-c))
                  (nf-cat "x^m/(" (nf-pos) " + exp(x))"))))
 
+; RISCH.FALSENE.603 (hebisch/603): закрытые exp-константы в разных записях одной константы (exp(5/3)·exp(1) = exp(8/3),
+; exp(r1 + (x − log(x²))/x) = exp(r1)·e·(x²)^(−1/x)) вместе с log(x²), log(c/x), log(log(c/x)). До RISCH.BH.HU башня считала
+; exp(8/3), exp(5/3), exp(1) независимыми атомами, SPDE (НОД(a, b) не делит c) ложно заключал «нет решения», и остаток
+; объявлялся неэлементарным — хотя первообразная элементарна (G ниже). f = G′ — подделка: сертификат на ней ложен.
+(define nf-expconst-r '("5/3" "7/4" "1/2" "2/3" "3/2" "-1/3" "4/5" "5/2" "7/3"))
+(define nf-expconst-c '("2" "3" "5" "7"))
+(define nf-expconst-k '("1" "2" "3" "1/2"))
+; (вид r1 r2 c k) → (f G): f — производная G, записанная в смешанной форме (exp(r+v) и exp(r)·exp(v) в разных
+; слагаемых одного числителя — как hebisch/603); вид 1 — exp(r)·exp(v) в L·M-слагаемом, exp(r+v) — в свободном,
+; вид 2 — наоборот, вид 3 — то же с произведением двух exp-констант r1, r2 (exp(r1)·exp(r2)·exp(v) и exp(r1+r2+v)).
+(define (nf-expconst-pair kind r1 r2 c k)
+  (let* ((u "(-log(x^2)+x)/x")
+         (g (nf-cat "(exp(" r1 (if (equal? kind 3) (nf-cat " + " r2) "") " + " u ") + " k "*log(x))/log(log(" c "/x))")))
+    (cond ((equal? kind 1)
+           (list (nf-cat "(((exp(" r1 ")*log(" c "/x)*log(x^2) - 2*exp(" r1 ")*log(" c "/x))*exp(" u ") + " k "*x*log(" c "/x))*log(log(" c "/x)) + x*exp(" r1 " + " u ") + " k "*x*log(x))/x^2/log(" c "/x)/log(log(" c "/x))^2") g))
+          ((equal? kind 2)
+           (list (nf-cat "(((exp(" r1 " + " u ")*log(" c "/x)*log(x^2) - 2*exp(" r1 " + " u ")*log(" c "/x)) + " k "*x*log(" c "/x))*log(log(" c "/x)) + x*exp(" r1 ")*exp(" u ") + " k "*x*log(x))/x^2/log(" c "/x)/log(log(" c "/x))^2") g))
+          (else
+           (list (nf-cat "(((exp(" r1 ")*exp(" r2 ")*log(" c "/x)*log(x^2) - 2*exp(" r1 ")*exp(" r2 ")*log(" c "/x))*exp(" u ") + " k "*x*log(" c "/x))*log(log(" c "/x)) + x*exp(" r1 " + " r2 " + " u ") + " k "*x*log(x))/x^2/log(" c "/x)/log(log(" c "/x))^2") g)))))
+
+; (nf-expconst-fakes n seed) → n подделок класса exp-констант (G′ = f, виды 1–3 по кругу); x > 0 в точках (0, 1) — log(c/x) > 0, log(log(c/x)) веществен
+(define (nf-expconst-fakes n seed)
+  (nf-reset! seed)
+  (map (lambda (i)
+         (let* ((pr (nf-expconst-pair (+ 1 (modulo i 3))
+                                      (nf-pick nf-expconst-r) (nf-pick nf-expconst-r)
+                                      (nf-pick nf-expconst-c) (nf-pick nf-expconst-k))))
+           (list (nf-cat "fake-expconst-" (to-string i)) 'expconst (cadr pr) (car pr))))
+       (range n)))
+
+; G′ = f численно при x ∈ {0,2; 0,5; 0,9} (< любой c из nf-expconst-c): #t — все точки сошлись (относительно 1e−8)
+(define (nf-expconst-ok? fs gs)
+  (let* ((f (math-read fs)) (dG (diff 'x (math-read gs))) (ok #t))
+    (for-each (lambda (x0)
+                (let* ((s (list (list 'x x0))) (u (eval-num (subst s f))) (v (eval-num (subst s dG))))
+                  (if (not (and (number? u) (number? v) (< (abs (- u v)) (* 0.00000001 (+ 1 (abs u))))))
+                      (set! ok #f))))
+              '(0.2 0.5 0.9))
+    ok))
+
 ; составная башня: произведение/сумма G двух трансцендентных типов (exp·log, exp·tan·log, …) — каскад берёт реже,
 ; и вердикт Риша на ней проверяется по-настоящему
 (define (nf-g-combo)

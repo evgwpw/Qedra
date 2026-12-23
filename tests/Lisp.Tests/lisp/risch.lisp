@@ -282,6 +282,13 @@
     (assert-equal (rt-levels r) '())
     (assert-equal (cadr r) 'x)))
 
+; INT.FIX2.b (продолжение): линейная зависимость уровней exp: η3 = η1 + η2 (q = (1,1)); при неединственном решении
+; свободные неизвестные перебираются, чтобы найти рациональное q (иначе q = (Dr,0) — нерационально и уровень дублируется)
+(deftest "риш/башня: θ3 = θ1·θ2 при неединственном решении (экспоненты x и 2x(e⁴−e))"
+  (let ((r (rt-build (math-read "(exp(x) + exp(2*x*(exp(4)-exp(1))) + exp(x + 2*x*(exp(4)-exp(1))))"))))
+    (assert-equal (rt-kinds r) '(exp exp))
+    (assert-true (rt-eq? (cadr r) (list '+ (rt-th r 0) (rt-th r 1) (list '* (rt-th r 0) (rt-th r 1)))))))
+
 (deftest "риш/башня: a^x и x^a через exp; параметр — генерическая независимость с условием"
   (let ((r (rt-build '(^ 2 x))))
     (assert-equal (rt-kinds r) '(exp))
@@ -1948,3 +1955,66 @@
          (R (car cr)) (cs (cadr cr)))
     (assert-equal (car R) 'integrate)
     (assert-true (iu-ne-cond? cs))))
+
+(deftest "риш/RISCH.LW.PL: risch-integrate и risch-only берут W(u) и Li_s(u), сертификаты классов W и Li"
+  ; W(u): подстановка v = W(u) — ответ проверяется дифференцированием
+  (let ((f '(lambert_w (* a x))))
+    (assert-true (let ((F (risch-integrate f 'x)))
+                   (and F (not (contains-sym? F 'integrate)) (int-check F f 'x))))
+    (assert-true (let ((R (risch-only f 'x)))
+                   (and R (not (contains-sym? R 'integrate)) (int-check R f 'x)))))
+  ; Li_s(u): примитивный моном башни — эталон корпуса t_8_8/0
+  (let* ((f '(* (^ x 4) (polylog 2 (* a x)))) (R (risch-only f 'x)))
+    (assert-true (and R (not (contains-sym? R 'integrate)) (int-check R f 'x))))
+  ; W вне таблицы элементарных + W — невычисленная форма и сертификат класса W
+  (let* ((f '(^ (lambert_w (* a x)) -2))
+         (cc (capture-conditions (lambda () (risch-only f 'x))))
+         (r (car cc)) (cs (filter (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (cadr cc))))
+    (assert-true (and (pair? r) (equal? (car r) 'integrate)))
+    (assert-true (and (= (length cs) 1) (string-contains? (cadr (car cs)) "элементарных + W")))
+    (assert-true (equal? (risch-nonelementary? f 'x) #t)))
+  ; Li вне таблицы элементарных + Li (символический показатель) — сертификат класса Li
+  (let* ((f '(* (^ x 2) (polylog 2 (* a (^ x q)))))
+         (cc (capture-conditions (lambda () (risch-only f 'x))))
+         (r (car cc)) (cs (filter (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (cadr cc))))
+    (assert-true (and (pair? r) (equal? (car r) 'integrate)))
+    (assert-true (and (= (length cs) 1) (string-contains? (cadr (car cs)) "элементарных + Li")))
+    (assert-true (equal? (risch-nonelementary? f 'x) #t)))
+  ; вне класса подстановки — невычисленная форма и «не знаю», сертификата нет
+  (let ((f '(lambert_w (lambert_w x))))
+    (let ((r (risch-only f 'x)))
+      (assert-true (and (pair? r) (equal? (car r) 'integrate))))
+    (assert-true (not (equal? (risch-nonelementary? f 'x) #t))))
+  ; сертификат класса не останавливает integrate и виден как класс: после записи в таблицу (risch-only)
+  ; интеграл с W берётся ступенью спецфункций (Ei, без Rubi), а для Li остаётся невычисленная форма
+  ; с условием-заметкой «элементарные + Li» (а не обычным «неэлементарен»)
+  (let* ((fw '(^ (lambert_w (* a x)) -2)))
+    (risch-only fw 'x)
+    (let ((F (without-rubi (lambda () (integrate fw 'x)))))
+      (assert-true (and (not (contains-sym? F 'integrate)) (int-check F fw 'x)))))
+  (let* ((fl '(* (^ x 2) (polylog 2 (* a (^ x q)))))
+         (cc (without-rubi (lambda () (capture-conditions (lambda () (integrate fl 'x))))))
+         (r (car cc))
+         (cs (filter (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (cadr cc))))
+    (assert-true (and (pair? r) (equal? (car r) 'integrate)))
+    (assert-true (and (pair? cs) (string-contains? (cadr (car cs)) "элементарных + Li")))))
+
+; Записка куратора 2026-12-21, 13 задач с polylog в эталоне: bondarenko/28–30 и t_3_5/263 раньше получали
+; risch-nonelementary (сертификат), хотя ответ в классе полилога есть. Причина — int-rubi-loses-realness? отвергал
+; ответ Rubi с Li₂ от комплексных аргументов (комплексные значения вне вещественной области подынтегральной, где
+; ветви log/sqrt; и при F — частичном/невычисленном ответе терять вещественность нечего). Регрессия: ответ в классе,
+; не сертификат; проверка — int-check (дифференцирование с pl-resolve) и отсутствие risch-nonelementary.
+(deftest "риш/RISCH.LW.PL: 13 задач с полилогом — bondarenko/28–30 и t_3_5/263 берутся integrate (полилог), не сертификат"
+  (for-each
+   (lambda (s)
+     (let* ((e (math-read s))
+            (cc (capture-conditions (lambda () (math-eval (string-append "integrate(" s ", x)")))))
+            (F (car cc)) (cs (cadr cc)))
+       (assert-true (and (pair? F) (not (contains-sym? F 'integrate))))
+       (assert-true (contains-sym? F 'polylog))
+       (assert-true (int-check F e 'x))
+       (assert-true (not (any? (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) cs)))))
+   '("log(x + sqrt(x + 1))/(x^2 + 1)"
+     "log(x + sqrt(x + 1))^2/(x + 1)^2"
+     "log(x + sqrt(x + 1))/x"
+     "log(sqrt(x) - x + 1)/x")))

@@ -7,6 +7,9 @@
 ;   ∫ c·log(x)/(1 − x) dx     = c·Li₂(1 − x)       (и log(x)/(x − 1) → −c·Li₂(1 − x))
 ;   ∫ c·W(a·x + b) dx         = (c/a)·(u·(W − 1) + e^W) = (c/a)·u·(W − 1 + 1/W),  u = a·x + b  (W·e^W = u)
 ;   ∫ c·W(a·x)/x dx          = c·(W + W²/2)
+; Шаг INT.UNINT.2d/D1a (таблица W, «по частям» с u = W): ∫ c·x^k·W(a·x^m)^n dx и ∫ c·x^k/(1 + W(a·x^m)) dx
+;   при t = W(a·x^m) — подстановка t (см. ниже, iw-): при целых показателях ответ — многочлен от W,
+;   иначе неполная гамма Γ(a, z).
 ; Сумма почленно (c·(a + b·atanh(k x²))/x) раскрывается каскадом (int-linear/int-expand). Ответ выдаётся только после
 ; проверки дифференцированием (int-check; остатки (diff u v) двуарной головы polylog вычисляет int-diff через pl-resolve).
 ; Без проверки или при x вне допущений ответ не выдаётся. Внутренние имена: ipl-.
@@ -348,6 +351,192 @@
                     #f)
                 ans))))
 
+; ---------- шаг INT.UNINT.2d/D2: таблица Li по частям (u = a·x^n, n = 1, 2; s целое ≥ 0) ----------
+; d/dx Li_s(a·x^n) = n·Li_{s−1}(a·x^n)/x, поэтому
+;   ∫ x^k·Li_s(a·x^n) dx = x^{k+1}/(k+1)·Li_s(a·x^n) − n/(k+1)·∫ x^k·Li_{s−1}(a·x^n) dx   (k целое ≠ −1);
+; база s = 0: Li_0(u) = u/(1−u), ∫ x^k·Li_0 dx = a·∫ x^{k+n}/(1−a·x^n) dx — рациональный интеграл (n = 1, 2).
+; k = −1 (∫Li_s(u)/x) уже берёт ipl-over-x (→ Li_{s+1}/n); дробные k дают гипергеометрический остаток — #f.
+(define (il-int-rat m a x)       ; ∫ x^m/(1 − a·x) dx, m целое
+  (cond ((equal? m 0)
+         (simplify (list '* -1 (list '^ a -1) (list 'log (list '+ 1 (list '* -1 a x))))))
+        ((> m 0)
+         (simplify (list '- (list '* (list '^ a -1) (il-int-rat (- m 1) a x))
+                         (list '* (list '^ a -1) (/ 1 m) (list '^ x m)))))
+        ((= m -1)
+         (simplify (list '- (list 'log x) (list 'log (list '+ 1 (list '* -1 a x))))))
+        (else
+         (let ((n (- m)))
+           (simplify (list '+ (list '* (/ 1 (- 1 n)) (list '^ x (- 1 n)))
+                           (list '* a (il-int-rat (- 1 n) a x))))))))
+
+(define (il-rat-even r a x)      ; ∫ x^{2r}/(1 − a·x²) dx, r целое
+  (cond ((= r 0)
+         (let ((sa (list 'sqrt a)))
+           (simplify (list '* (list '^ sa -1) (list 'atanh (list '* sa x))))))
+        ((> r 0)
+         (simplify (list '* (list '^ a -1)
+                         (list '- (il-rat-even (- r 1) a x)
+                               (list '* (/ 1 (- (* 2 r) 1)) (list '^ x (- (* 2 r) 1)))))))
+        (else
+         (let ((n (- r)))
+           (simplify (list '+ (list '* (/ 1 (- 1 (* 2 n))) (list '^ x (- 1 (* 2 n))))
+                           (list '* a (il-rat-even (- 1 n) a x))))))))
+
+(define (il-rat-b2 m a x)        ; ∫ x^m/(1 − a·x²) dx, m целое
+  (if (equal? (remainder m 2) 0)
+      (il-rat-even (quotient m 2) a x)
+      (let ((y (list '^ x 2)))
+        (simplify (list '* 1/2 (il-int-rat (quotient (- m 1) 2) a y))))))
+
+(define (il-polylog f x)         ; f = polylog(s, a·x^n), s целое ≥ 0, n ∈ {1, 2} → (s a n) | #f
+  (and (ipl-head? f 'polylog 3) (integer? (cadr f)) (>= (cadr f) 0)
+       (let ((p (ipl-kxn (caddr f) x)))
+         (and p (member? (cadr p) '(1 2)) (list (cadr f) (car p) (cadr p))))))
+
+; остальные множители — целые степени x (сумма k)
+(define (il-rest-k vs x)
+  (let loop ((l vs) (k 0))
+    (cond ((null? l) k)
+          ((equal? (car l) x) (loop (cdr l) (+ k 1)))
+          ((and (pair? (car l)) (equal? (car (car l)) '^) (= (length (car l)) 3)
+                (equal? (cadr (car l)) x) (integer? (caddr (car l))) (not (equal? (caddr (car l)) 0)))
+           (loop (cdr l) (+ k (caddr (car l)))))
+          (else #f))))
+
+(define (il-f s n k a x)         ; ∫ x^k·Li_s(a·x^n) dx (k целое ≠ −1)
+  (let* ((u (simplify (list '* a (list '^ x n))))
+         (inv-k1 (list '^ (list '+ k 1) -1))
+         (base (simplify (list '* a
+                               (if (equal? n 1) (il-int-rat (+ k 1) a x) (il-rat-b2 (+ k 2) a x))))))
+    (let loop ((j s) (prev base))
+      (if (<= j 0)
+          prev
+          (let ((cur (simplify (list '- (list '* inv-k1 (list '^ x (+ k 1)) (list 'polylog j u))
+                                     (list '* n inv-k1 prev)))))
+            (loop (- j 1) cur))))))
+
+(define (il-answer c vs x)
+  (let* ((pf (filter (lambda (f) (il-polylog f x)) vs))
+         (rest (filter (lambda (f) (not (il-polylog f x))) vs)))
+    (and (= (length pf) 1)
+         (let* ((pp (il-polylog (car pf) x)) (s (car pp)) (a (cadr pp)) (n (caddr pp))
+                (k (il-rest-k rest x)))
+           (and k (not (equal? k -1))
+                (simplify (list '* c (il-f s n k a x))))))))
+
+; ---------- шаг INT.UNINT.2d/D1a: таблица W по подстановке t = W(a·x^m) («по частям», u = W) ----------
+; При t = W(a·x^m): a·x^m = t·e^t, x = (t·e^t/a)^{1/m}, dx/x = (1+t)/(m·t)·dt, поэтому для G с «кирпичиком» W
+;   ∫ x^k·G(W(a·x^m)) dx = (1/m)·a^{−p}·∫ t^{p−1}·e^{p·t}·(1+t)·G(t) dt,   p = (k+1)/m.
+; G(t) = t^n (таблица «по частям», u = W) даёт слагаемые t^{p+n−1} и t^{p+n}; G(t) = 1/(1+t) даёт одно t^{p−1}.
+; Первообразная ∫t^j·e^{p·t}dt берётся через неполную гамму Γ(a, z) — голова ядра (d/dz Γ(a,z) = −z^{a−1}·e^{−z},
+; значение считает eval-num, поэтому ответ проверяется ipl-F-ok?/int-check):
+;   ∫ t^j·e^{p·t} dt = −(−p)^{−(j+1)}·Γ(j+1, −p·t).
+; Если показатели j целые ≥ 0 (тогда и p целое), гамма раскрывается в многочлен от W — «по частям» без спецфункций:
+;   F(j) = Σ_{i=0..j} (−1)^i·j!/(j−i)!·t^{j−i}·e^{p·t}/p^{i+1}, а e^{p·t}·t^r = a^p·x^{k+1}·t^{r−p} (e^t = a·x^m/t),
+;   то есть множитель a^{−p} сокращается и остаётся (c/m)·x^{k+1}·(многочлен от W).
+; Чётное m и чётное k: подынтегральное чётно, а x = ±(t·e^t/a)^{1/m} даёт ту же t — t-выражение чётно, тогда как
+; первообразная чётного f нечётна; ответ умножается на sgn(x) = x·(x²)^{−1/2} (иначе при x < 0 получается F′ = −f,
+; шаг INT.NUMCHK). При чётном m и нечётном k знак не нужен (проверено на задачах t_8_9/177, 151, 153, 157, 359).
+; p = 0 (k = −1) — форма ∫(…)/x, её берут прежние ступени (ipl-over-x и др.); p ≠ 0 обязательно.
+; Вне таблицы: W от W, W в показателе, нецелые m, дробные показатели x у множителя.
+
+(define (iw-xint f x)     ; f = x^k, k целое ≠ 0 → k | #f
+  (cond ((equal? f x) 1)
+        ((and (pair? f) (equal? (car f) '^) (= (length f) 3) (equal? (cadr f) x)
+              (integer? (caddr f)) (not (equal? (caddr f) 0)))
+         (caddr f))
+        (else #f)))
+
+(define (iw-mono u x)     ; u = a·x^m, a без x, m целое ≠ 0 → (a m) | #f
+  (and (pair? u)
+       (let* ((fs (if (equal? (car u) '*) (cdr u) (list u)))
+              (vs (filter (lambda (f) (not (x-free? f x))) fs))
+              (cs (filter (lambda (f) (x-free? f x)) fs)))
+         (and (= (length vs) 1) (iw-xint (car vs) x)
+              (list (if (null? cs) 1 (simplify (cons '* cs))) (iw-xint (car vs) x))))))
+
+(define (iw-wf f)         ; f = W(u)^n (n целое ≠ 0) либо W(u) → (u n) | #f
+  (cond ((and (pair? f) (equal? (car f) 'lambert_w) (= (length f) 2)) (list (cadr f) 1))
+        ((and (pair? f) (equal? (car f) '^) (= (length f) 3) (integer? (caddr f)) (not (equal? (caddr f) 0))
+              (pair? (cadr f)) (equal? (car (cadr f)) 'lambert_w) (= (length (cadr f)) 2))
+         (list (cadr (cadr f)) (caddr f)))
+        (else #f)))
+
+(define (iw-of f)         ; f = (1 + W(u))^{−1} → u | #f
+  (and (pair? f) (equal? (car f) '^) (= (length f) 3) (equal? (caddr f) -1)
+       (let ((b (cadr f)))
+         (and (pair? b) (equal? (car b) '+) (= (length b) 3) (equal? (cadr b) 1)
+              (pair? (caddr b)) (equal? (car (caddr b)) 'lambert_w) (= (length (caddr b)) 2)
+              (cadr (caddr b))))))
+
+; остальные множители — только степени x^ki; сумма показателей = k | #f
+(define (iw-rest-xk vs x)
+  (let loop ((l vs) (k 0))
+    (cond ((null? l) k)
+          ((iw-xint (car l) x) (loop (cdr l) (+ k (iw-xint (car l) x))))
+          (else #f))))
+
+; ∫t^j·e^{p·t}dt через Γ(j+1, −p·t) — неполная гамма
+(define (iw-gamma p j t)
+  (list '* -1 (list '^ (list '* -1 p) (- (+ j 1))) (list 'gamma (+ j 1) (list '* -1 p t))))
+
+; тот же интеграл при целом j ≥ 0 — многочлен: Σ_i (−1)^i·j!/(j−i)!·t^{j−i−p}/p^{i+1}
+; (множитель e^{p·t} = a^p·x^{k+1}·t^{−p} сокращён с a^{−p}, x^{k+1} выносится в iw-form)
+(define (iw-poly j p t)
+  (cons '+ (map (lambda (i)
+                  (list '* (* (if (ipl-even-int? i) 1 -1) (/ (ipl-fact j) (ipl-fact (- j i))) (^ p (- (+ i 1))))
+                        (list '^ t (- j i p))))
+                (range (+ j 1)))))
+
+(define (iw-sgn x) (list '* x (list '^ (list '^ x 2) -1/2)))   ; sgn(x) = x/√(x²)
+
+; INT.CHECK.SIGN: при a < 0 главная ветвь a^{−p} = |a|^{−p}·e^{−iπp} даёт зеркальный знак/мнимость в Γ-ветви
+; (нужна фаза e^{2iπp} при p > 0; при p < 0 фаза совпадает сама). a^p/|a|^{2p} = a^{−p} при a > 0 и
+; |a|^{−p}·e^{iπp} при a < 0 — верно для любого знака a.
+(define (iw-apow a p)
+  (if (and (not (number? a)) (number? p) (> p 0))
+      (simplify (list '* (list '^ a p) (list '^ (list 'abs a) (* -2 p))))
+      (list '^ a (- p))))
+
+; c·x^k·G(W(a·x^m)) при t = W(a·x^m); mode 1 — G = t^n, mode 0 — G = 1/(1+t)
+(define (iw-answer-at c a m k p wn n-mode x)
+  (let* ((t (list 'lambert_w (simplify (list '* a (list '^ x m)))))
+         (js (if (equal? n-mode 1) (list (+ p wn -1) (+ p wn)) (list (- p 1))))
+         (elem? (and (equal? n-mode 1) (integer? p) (integer? wn) (integer? (car js)) (>= (car js) 0)))
+         (body (if elem?
+                   ; «по частям»: (c/m)·x^{k+1}·Σ_j (многочлены от W), a^{−p} сокращается
+                   (simplify (list '* c (/ 1 m) (list '^ x (+ k 1))
+                                   (cons '+ (map (lambda (j) (iw-poly j p t)) js))))
+                   (simplify (list '* c (/ 1 m) (iw-apow a p)
+                                   (cons '+ (map (lambda (j) (iw-gamma p j t)) js)))))))
+    ; чётное m и чётное k — ветвь подстановки: ответ умножается на sgn(x)
+    (if (and (= (remainder m 2) 0) (= (remainder k 2) 0))
+        (simplify (list '* (iw-sgn x) body))
+        body)))
+
+; разбор множителей: c·x^k·W(a·x^m)^n либо c·x^k/(1 + W(a·x^m)) → ответ | #f
+(define (iw-answer c vs x)
+  (let* ((wf (filter iw-wf vs))
+         (of (filter iw-of vs))
+         (rest (filter (lambda (f) (and (not (iw-wf f)) (not (iw-of f)))) vs))
+         (k (iw-rest-xk rest x)))                        ; остальные множители — только степени x^ki
+    (and k wf (or (null? of) (null? wf))
+         (cond
+           ((and (= (length wf) 1) (null? of))
+            (let* ((w (car wf)) (wu (car (iw-wf w))) (wn (cadr (iw-wf w)))
+                   (am (iw-mono wu x)))
+              (and am (not (equal? (cadr am) 0))
+                   (let ((p (/ (+ k 1) (cadr am))))
+                     (and (number? p) (not (equal? p 0))
+                          (iw-answer-at c (car am) (cadr am) k p wn 1 x))))))
+           ((and (= (length of) 1) (null? wf))
+            (let ((am (iw-mono (iw-of (car of)) x)))
+              (and am (not (equal? (cadr am) 0))
+                   (let ((p (/ (+ k 1) (cadr am))))
+                     (and (number? p) (not (equal? p 0))
+                          (iw-answer-at c (car am) (cadr am) k p 0 0 x))))))
+           (else #f)))))
+
 (define (ipl-answer e x)
   (let* ((sp (ipl-split e x)) (c (car sp)) (vs (cadr sp)))
     (or (ipl-lambert c vs x)
@@ -355,6 +544,8 @@
         (and (= (length vs) 2) (any? (lambda (f) (ipl-inv-x? f x)) vs)
              (let ((h (filter (lambda (f) (not (ipl-inv-x? f x))) vs)))
                (and (= (length h) 1) (ipl-over-x c (car h) x))))
+        (iw-answer c vs x)
+        (il-answer c vs x)
         (ipl-answer-checked c vs x e))))
 
 (define (int-polylog e x d)
