@@ -30,6 +30,7 @@
   ("Rubi 5.3.7 #24" (* (^ (acot (* ?c. x (^ (+ ?a. (* ?b. (^ x 2))) -1/2))) ?m.) (^ (+ ?d. (* ?e. (^ x 2))) -1/2)) #t (acot) 2 (2 -1/2 2 -1/2) neutral)
   ("Rubi 5.3.7 #25" (* ?u. (atan (+ ?v (* ?s. (^ ?w 1/2))))) #t (+ atan) 1 (1/2) neutral)
   ("Rubi 5.3.7 #26" (* ?u. (acot (+ ?v (* ?s. (^ ?w 1/2))))) #t (+ acot) 1 (1/2) neutral)
+  ("Rubi 5.3.7 #27" (* ?u (^ ?v ?n.)) #t () 1 () neutral)
   ("Rubi 5.3.7 #28" (* ?u (^ ?v ?n.)) #t () 1 () neutral)
   ("Rubi 5.3.7 #29" (atan (+ ?c. (* ?d. (tan (+ ?a. (* ?b. x)))))) #t (tan atan) 0 () active)
   ("Rubi 5.3.7 #30" (acot (+ ?c. (* ?d. (tan (+ ?a. (* ?b. x)))))) #t (tan acot) 0 () active)

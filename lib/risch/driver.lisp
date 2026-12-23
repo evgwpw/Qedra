@@ -680,8 +680,11 @@
   ; INT.UNINT.2b: проверка — по форме башни (rs-cur-input; atanh/acoth переведены в log): сравнение F
   ; с остатком от исходной формы при частичном ответе проходило бы через разные ветви одной производной
   (let ((ec (or rs-cur-input e)))
-  (cond (rs-zero-unknown #f)                                            ; нуль константы не решён — ни ответа, ни «неэлементарно»
+  ; TO.DEEP: unknown по константе во вспомогательной проверке (zero-test на exp(3·exp(−exp 5)): hebisch/3273) не отменяет ответ, у которого
+  ; D(F) = f доказано ТОЧНО в башне (полевой сертификат, R = 0): сертификат — формальное тождество, догадок нет.
+  (cond ((and rs-zero-unknown (not (and (equal? R 0) rs-field-cert))) #f)   ; нуль константы не решён — ни ответа, ни «неэлементарно»
         ((equal? R 0)
+         (if rs-field-cert (set! rs-zero-unknown #f))
          (let ((ok (or rs-field-cert (int-check F ec x))))
            (and ok
                 (begin
@@ -819,11 +822,14 @@
                        (let ((tl (call-with-time-limit rs-atom-seconds (lambda () (try (rs-run-core (car at) x) (lambda (err) #f))))))
                          (and (equal? (car tl) 'ok) (cadr tl))))))
                 (r (car cc))
+                (cert (and r rs-field-cert))
                 (ok (and r (not (contains-sym? r 'integrate))
                          (let ((F (simplify (subst (cadr at) r))))
-                           (and (int-check F e x) F)))))
+                           ; TO.DEEP: полевой сертификат D(F′) = f′ при независимых параметрах-атомах верен и после подстановки значений;
+                           ; int-check (числа двойной точности) на exp(3·exp(−exp 5)) = 1 + 3·10⁻⁶⁵ отличить от 1 не может (hebisch/3273)
+                           (and (or cert (int-check F e x)) F)))))
            (if ok
-               (begin (set! rs-zero-unknown saved-zu)
+               (begin (set! rs-zero-unknown (if cert #f saved-zu))   ; unknown от const-clean (скрытое рациональное значение константы) ответ с сертификатом не отменяет
                       (rs-replay (filter (lambda (c) (not (any? (lambda (b) (contains-sym? (car c) (car b))) (cadr at)))) (cadr cc)))
                       ok)
                (begin (set! rs-ne-table saved-ne) (set! rs-ne-reason-last saved-reason) (set! rs-ne-proved saved-proved)

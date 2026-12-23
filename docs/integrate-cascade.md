@@ -1,0 +1,197 @@
+# Каскад `integrate`: путь от входа до ответа
+
+Схема составлена по коду `master` на коммите `330b4e28` (2026-12-23); номера строк — на этот коммит. **При правке каскада
+(`lib/integrate/api.lisp`, `core.lisp`, порядок загрузки в `lib/prelude.lisp`) обновить эту схему и тест
+`tests/Lisp.Tests/lisp/doc-cascade.lisp`** (тест проверяет, что все функции из схемы определены; номера строк он не проверяет —
+их сверять вручную или `Lisp.exe --query def <имя>`). Факты проверять так: `Lisp.exe --query outline lib/integrate/api.lisp`,
+`--query def int-go`, `--query callees integrate` (`docs/lisp-dialect.md` §14a).
+
+Порядок и бюджеты менялись шагами TIMEOUT.CASCADE, RUBI.FIRST, STEPS.LIMIT.2/3/4, INT.ORDER (отчёты шагов —
+`research/integration-suites/`; здесь — только то, что в коде сейчас).
+
+Имена без префикса лежат в модуле `integrate` (`lib/integrate/*.lisp`); у приватных снаружи префикс `integrate::`.
+Исключения: `risch::…` (`lib/risch/`), `rubi-…` (`lib/rubi/engine.lisp`), `definite-…` (`lib/definite.lisp`).
+
+## 1. Вход и три ветви
+
+`(integrate e x)` — `lib/integrate/api.lisp:1446`. Разбор аргументов `int-parse-args` (`api.lisp:809`); дальше по числу пределов:
+
+| Вызов | Ветвь | Строка |
+|---|---|---|
+| `(integrate f x)` | неопределённый: каскад §2–§6 в рамке `int-task-budget` | `api.lisp:1450` |
+| `(integrate f x a b)` | определённый: `int-definite` (§8) | `api.lisp:1490` |
+| `(integrate f x a b 'classic)` | внутренний: `int-definite-classic` (его ставит модуль `definite`, `lib/definite.lisp:1200`) | `api.lisp:1492` |
+| `f` — объект (`object?`) | метод `integrate` объекта (`try-method`) | `api.lisp:1449` |
+
+Возвращает: ответ (выражение), **частичный ответ** (выражение с невычисленным `(integrate g x)`), либо невычисленную форму
+`(integrate f x)` — с условием `risch-nonelementary` (доказанный отказ) или `timeout`/без условия («не нашли»).
+
+## 2. Бюджеты (единицы — «номинальные секунды Release»)
+
+Бюджеты считаются в **работе** (`work-count`: шаги интерпретатора + алгебра F#), не по часам: `int-work-per-second` = 24 млн/с
+(`core.lisp:517`); часы — только потолок от зависаний (`int-clock-ceiling-factor` = 1,5, `core.lisp:518`). Примитив —
+`int-call-with-budget` / `int-call-with-budget-f` (`core.lisp:538`, `541`): вложенный бюджет, не кончающийся раньше объемлющего,
+своей границы не ставит. Результат — `(ok v)` или `(timeout)`.
+
+| Бюджет | Значение | Где |
+|---|---|---|
+| вся задача `int-time-limit` | 20 | `core.lisp:557`; граница задачи — `int-task-budget` (`api.lisp:1024`), по работе и по стене |
+| каждая ступень каскада | не больше остатка задачи (`int-in-task`, `api.lisp:1080`, `int-task-left-seconds`, `core.lisp:520`) | |
+| стратегия `int-go` (d = 0) | `int-strategy-limit` = 6 | `core.lisp:600`, `int-strategy` `core.lisp:604` |
+| переборные приёмы (d = 0) | `int-combinatorial-limit` = 3 | `core.lisp:620` |
+| предпроверка Риша | `int-precheck-limit` = 2,5 | `api.lisp:167` |
+| короткая попытка каскада до Rubi | `int-rubi-first-work` = 1 (потолок по часам ×`int-rubi-first-wall-factor` = 2) | `api.lisp:1410`, `1417` |
+| короткий проход Rubi | `int-rubi-first-limit` = 1 | `api.lisp:1409` |
+| короткий проход Риша и башен (INT.ORDER) | `int-order-risch-work` = 3, `int-order-nested-work` = 6 работы, часы ×`int-order-wall-factor` = 2 | `api.lisp`, `int-order-pass` |
+| запасной Rubi (`int-rubi-fallback`) | `int-rubi-time-limit` = 6, после доказанной неэлементарности `int-rubi-ne-time-limit` = 6 | `api.lisp:824`, `825` |
+| Rubi в шагах | `int-rubi-step-limit` = 100 млн шагов при 6 с, часы-потолок `int-rubi-time-ceiling` = 30 | `api.lisp:887`, `888` |
+| уточнение Rubi (сомнительный ответ) | `int-rubi-doubt-time-limit` = 3 | `api.lisp:1180` |
+| доводка ответа стратегии | `int-final-time-limit` = 8 | `api.lisp:1069` |
+| быстрые распознаватели до Rubi | `int-quick-work` = 6 работы и `int-quick-wall` = 2,5 с по часам, каждый | `api.lisp:1054`, `1055` |
+| анзац | `int-ansatz-time-limit` = 3 (последняя ступень — `int-capped` на 2×) | `ansatz.lisp:27`, `api.lisp:1485` |
+| Блейк / вложенный радикал / приём по структуре / подстановка | 8 / 8 / 8 / 3 | `blake.lisp:23`, `nested.lisp:14`, `heur.lisp:18`, `subst.lisp:16` |
+
+Исчерпан бюджет верхнего вызова (`int-budgeted`, `core.lisp:560`) — невычисленная форма и условие `(timeout integrate 20)`.
+Исчерпан бюджет ступени — ступень возвращает `#f`, каскад идёт дальше. Ошибки внутри ступени гасит `int-guard`
+(`core.lisp:498`; ошибка = `#f`).
+
+## 3. Верхний уровень неопределённого интеграла
+
+`api.lisp:1450-1489`: `int-sf-real-final` (§7) от первого непустого из следующих (`or`); каждая ступень — внутри
+`int-in-task` (остаток бюджета задачи). Слева направо:
+
+1. **Параметры** — `int-param-integrate` (`lib/integrate/param.lisp:288`): подынтегральное с 1–3 параметрами, разбор случаев по
+   знаку/нулю параметра, ответ `piecewise` с сертификатом ветвей; не наше семейство — `#f`. Ответ уточняется `int-optional` +
+   `int-refine-by-rubi` (§5, 3 с).
+2. **`int-antiderivative-or-rubi`** (`api.lisp:1434`) → `(cascade F)` или `(rubi R)` (§4). Внутри определённого интеграла
+   (`int-no-refusal-steps`) прохода Rubi нет — всегда `(cascade …)`.
+3. Для `(cascade F)`, `F` ≠ `#f` — **уточнения ответа** по цепочке (каждое при исчерпании бюджета возвращает прежний ответ):
+   `int-refine-by-rubi` (`api.lisp:1193`, необязательная, `int-optional` `api.lisp:1036`) → `int-ansatz-complete-cheap`
+   (`api.lisp:1136`, остатки частичного ответа анзацем) → `int-rubi-complete` (`api.lisp:924`, полный ответ Rubi вместо частичного) →
+   `int-resid-complete` (`api.lisp:1141`).
+4. Выбор результата (`api.lisp:1463-1488`), первый непустой:
+   - ответ короткого прохода Rubi `(rubi R)`;
+   - `G`, если он **не частичный** (`int-partial-open?`, `api.lisp:1398`);
+   - `G` частичный: по целой `f` — `int-blake-fallback`, `int-subst-fallback`, `int-nested-fallback`, `int-heur-fallback`;
+     все отказали — вернуть частичный `G`;
+   - **каскад отказал** (`F` = `#f`): `int-quick-fallbacks` (подстановка, анзац, Блейк, вложенный радикал — каждая ≤ 2,5 с,
+     не после доказанной неэлементарности; `api.lisp:1059`), `int-rubi-fallback` от `(int-pre-trig f)` (`api.lisp:909`,
+     `core.lisp:756`), `int-hz-fallback` (`hurwitz.lisp:79`), `int-pg-fallback` (`hurwitz.lisp:226`), `int-blake-fallback`
+     (`api.lisp:968`), `int-subst-fallback` (`api.lisp:980`), `int-nested-fallback` (`api.lisp:992`), `int-heur-fallback`
+     (`api.lisp:1003`), `int-invsub-fallback` (`invsub.lisp:278`), `int-trigalg-fallback` (`trigalg.lisp:583`),
+     `int-mixed-fallback` (`trigalg.lisp:623`), `int-powsubst-fallback` (`powsubst.lisp:99`), `int-ansatz-fallback` под
+     `int-capped` на 2×`int-ansatz-time-limit` (`api.lisp:948`, `1045`), `int-partial-fallback` (`partial.lisp:176`);
+   - иначе — отказ: `int-note-refusal-steps` (`api.lisp:312`, шаг в журнале) и `int-unevaluated-final` (`api.lisp:294`).
+
+Каждая из ступеней `*-fallback` принимает ответ, только если он не `unknown`, не содержит `integrate` и проходит собственную
+проверку дифференцированием (§7). Блейк/подстановка/вложенный радикал/приём по структуре/анзац — **не после доказанной
+неэлементарности** (`int-ne-proved?`, `api.lisp:855`); исключения (ответ в спецфункциях, `int-rubi-after-proof`,
+`api.lisp:1164`) — у Rubi и анзаца: после доказательства они принимают только ответ через спецфункции и снимают условие
+`risch-nonelementary` (`int-drop-ne-conditions`, `api.lisp:864`); элементарный ответ Rubi при доказанной неэлементарности
+пишет условие-дефект `risch-rubi-conflict`.
+
+## 4. Короткая попытка каскада и короткий проход Rubi (RUBI.FIRST)
+
+`int-antiderivative-or-rubi*` (`api.lisp:1438`):
+1. `int-antiderivative` под бюджетом `int-rubi-first-work` (1 работы, потолок часов ×2). Уложился — `(cascade результат)`:
+   ответ, отказ или доказанная неэлементарность — как есть.
+2. Не уложился — `int-rubi-first` (`api.lisp:1418`): `rubi-integrate` с лимитом 1 по `int-norm f`; ответ принимается, если не
+   `unknown`, без `integrate` и проходит `int-check-F-final-ok?` (`check.lisp:1163`). Есть — `(rubi R)`, остальной каскад не идёт.
+3. Нет — **INT.ORDER** `int-order-pass` (`api.lisp`, рядом с `int-antiderivative-or-rubi*`): `int-order-risch` — `risch-only` под
+   `int-order-risch-work` = 3 работы, затем `int-order-nested` — `int-nested-fallback` под `int-order-nested-work` = 6 работы, только
+   если `nb-tower-shape?`; потолок часов ×`int-order-wall-factor` = 2. Принимается только проверенный ответ (`int-order-accept`);
+   «неэлементарно» и частичные проход не засчитывает. Есть — `(rubi R)`, как у прохода Rubi.
+4. Нет — `int-antiderivative` заново с полным бюджетом: `(cascade …)`.
+
+## 5. Основной каскад `int-antiderivative` (`api.lisp:247`)
+
+Рамка шагов `integration` (S.3) вокруг `int-guard`. Порядок:
+
+1. `int-norm` (`core.lisp:166`: `simplify` + `int-pre-trig`: `acos u → π/2 − asin u`, `exp(n·acoth/atanh)`).
+2. **Предпроверка**: `int-polylog-first` (`polylog.lisp:377`, формы с Li_s/W до Риша), иначе `int-precheck` (`api.lisp:168`) →
+   `risch::rs-precheck-ne` (`risch/driver.lisp:899`; без частичных решений RDE; ≤ 2,5 с). Исходы: `#t` — **доказана
+   неэлементарность**, каскад не идёт; частичный ответ — возвращается сразу; `#f` — идём дальше (полный ответ Риша может быть
+   сохранён для `int-risch`, `rs-precheck-cache`).
+3. `int-go n x 0` (§6). Отказ — `int-go-rewritten` (`core.lisp:809`: домножение на сопряжённое), иначе `int-note-refusal`
+   (`api.lisp:242`), «нет подходящего приёма».
+4. Ответ стратегии: `int-final-capped` (`api.lisp:1070`, ≤ 8 с) = `int-tidy` + `int-final` (`api.lisp:209`: упрощение, `trigsimp`,
+   полуугловые формы, защита от константы, ветвь логарифма, численная проверка самого `F`; §7). `#f` — «кандидат отвергнут»:
+   пробуется `int-rubi-fallback` (`api.lisp:909`), затем `int-unevaluated-final`.
+5. Доказанная неэлементарность всей формы (`int-none-proved`) — `int-unevaluated-final` (`api.lisp:294`): невычисленный
+   интеграл и условие `risch-nonelementary` (таблица `risch::rs-ne-known?` или `int-ansatz-ne`, `ansatz-cert.lisp:224`).
+
+**Уточнения Rubi.** `int-refine-by-rubi` (`api.lisp:1193`): ответ каскада сомнителен (`int-doubtful-why`, `api.lisp:1184`: root-sum,
+громоздкий, проверен только численно) — Rubi 3 с; заменяет, только если строго короче и без `%i`/root-sum/потери вещественности.
+`int-rubi-complete` (`api.lisp:924`): вместо частичного ответа — полный от Rubi (спецфункции). Запасной `int-rubi-fallback`
+(`api.lisp:909`): `int-rubi-call` → `rubi-integrate-within-steps` (`rubi/engine.lisp:2732`) с бюджетом в шагах.
+
+## 6. Стратегии `int-go` (`core.lisp:689`)
+
+Порядок проб внутри `int-go e x d` (d — глубина рекурсии); первая давшая ответ побеждает:
+константа и `x` (шаги `int-table`), `int-go-exp-consts` (`rational.lisp:838`), таблица `int-table-try` (`core.lisp:281`), AC-таблица, при d = 0 и
+двух радикалах/алгебраической сумме — `alg-int-strategy`, `int-two-rad-odd` (`parts.lisp:379`), при d > 0 `int-rubi-nested`
+(`parts.lisp:365`, два радикала), при d = 0 `int-mixed` (`mixed.lisp:516`, радикал над exp/log), при d > 0 `int-go-conj`
+(`core.lisp:800`), затем `int-try-strategies` (`core.lisp:591`) по списку `int-strategies`, если верхняя форма не признана
+неэлементарной. Каждая стратегия при d = 0 — под `int-strategy` (≤ 6 с).
+
+Список `int-strategies` = порядок вызовов `int-add-strategy` = порядок загрузки файлов в `lib/prelude.lisp:298-364` (+ `risch` в `:413-419`):
+
+| № | Стратегия | Файл:строка |
+|---|---|---|
+| 1 | `int-polylog` | `polylog.lisp:360` |
+| 2-5 | `int-linear`, `int-rational`, `int-rational-lrt`, `int-usub` | `core.lisp:393`, `rational.lisp:146`, `:796`, `core.lisp:490` |
+| 6-11 | `int-trig`, `int-sqrt-quad`, `int-prodsum`, `int-prodsum-sq`, `int-tan-pow`, `int-trig-lin` | `trig.lisp:104`, `:169`, `:191`, `:214`, `:308`, `:360` |
+| 12 | `int-chebyshev` | `chebyshev.lisp:299` |
+| 13 | `int-elliptic` | `elliptic.lisp:358` |
+| 14 | `int-genus0` | `genus0.lisp:219` |
+| 15-17 | `alg-int-strategy`, `int-trigexp-atan`, `int-atan-exp` | `algebraic.lisp:1091`, `:1281`, `:1313` |
+| 18-19 | `int-genus0-conic`, `int-mixed-strategy` | `genus0.lisp:224`, `mixed.lisp:531` |
+| 20-23 | `int-powsub`, `int-sqrtsub`, `int-parts`, `int-expand` | `parts.lisp:233`, `:298`, `:142`, `:328` |
+| 24 | `int-risch` (только d = 0, есть ядро exp/log/степень с x в показателе) | `risch/driver.lisp:838` |
+
+Порядок регистрации определён порядком `(load …)` в `prelude.lisp`; проверен на сборке Release выводом `integrate::int-strategies` (24 элемента, как в таблице).
+
+## 7. Проверка ответа
+
+Ответ не выдаётся без проверки; два уровня:
+
+- **`int-check`** (`check.lisp:1498`) = `int-check-how` (`check.lisp:1218`): `simplify` → `together` (точно) → численно в точках; `#t`, если
+  d/dx F = f. Применяется внутри стратегий и ступеней (каждый `*-fallback` и Rubi проверяют свой ответ).
+- **Финальная приёмка** `int-final` (`api.lisp:209`): `int-log-branch-state` (`api.lisp:190`, ветвь логарифма: верен только при x > 0 — условие
+  `(> x 0)`; неверен и там — отказ) и `int-check-F-final-ok?` (`check.lisp:1163`, численная производная самого ответа: ветвь √(u²), знак).
+  Ответ Rubi проходит те же проверки внутри `rubi-integrate*` (`rubi/engine.lisp:2880-2894`).
+- **Вещественная форма** `int-sf-real-final` (`api.lisp:1365`, последняя обёртка): ответ со спецфункциями (`Γ(0,z)`, `Ei(ln u)`) переписывается
+  в `Ei/li/Si/Ci/erf` без мнимой константы; принимается только после `int-check` и численной проверки.
+
+## 8. Определённые интегралы (`int-definite`, `api.lisp:789`)
+
+Порядок: `tp-try` (`trigpow.lisp`, Валлис) и `kg-try` (`king.lisp`, симметрия) → `ifl-definite` (`floor.lisp`, floor/ceiling) →
+`pw-definite` (`pwabs.lisp`, abs) → `int-definite-nofloor` (`api.lisp:799`): `int-definite-param-stage` (`api.lisp:735`, приём Фейнмана,
+`lib/definite-param.lisp`) от `int-dimensional-step` (`dimensional.lisp:22`) от `int-definite-raw` (`api.lisp:748`).
+`int-definite-raw1` (`api.lisp:759`): **бесконечные пределы** — при доказанной сходимости (`definite-convergence`) сначала
+классика, иначе `int-definite-new` (модуль `definite`, `definite-integral`, `lib/definite.lisp:1325`) первым; **конечные** — особые
+точки `int-scan` → классика `int-definite-classic` (`api.lisp:665`) → `int-definite-new` → `int-definite-special` (`api.lisp:702`, `risch-special` +
+пределы). Затем `int-definite-residues` (`api.lisp:725`, `definite-by-residues`; ответ только после сверки с квадратурой) и сверка значения
+с квадратурой `int-definite-value-ok?`. Классика (`int-definite-core`, `api.lisp:629`) зовёт **`int-antiderivative`** (только §5, без короткого
+прохода Rubi и без `*-fallback` верхнего уровня), затем подстановка пределов (`int-direct-step`) или пределы первообразной (`int-limits-step`).
+Расходимость — невычисленная форма и условие `(divergent …)`; разрыв первообразной внутри отрезка — разбиение `int-jump-sum`. Модуль `definite` местами
+зовёт неопределённый `integrate` целиком (`lib/definite.lisp:1231`).
+
+## 9. Что возвращает каждый исход (для статуса MCP/JSON)
+
+| Исход | Значение | Условия | Статус `AgentApi.fs` |
+|---|---|---|---|
+| ответ без `integrate` | первообразная | иногда `(> x 0)` (ветвь), `declare`-условия | `answer` |
+| частичный ответ `F + (integrate g x)` | остаток доказанно неэлементарен (если так) | `risch-nonelementary` на остатке | `answer` + предупреждение (по `docs/guide/topics/integration.md`; классификация `nonelementary` — `src/Lisp.Core/AgentApi.fs:184-222`) |
+| невычисленная форма + `risch-nonelementary` | доказано: элементарной нет (Лиувилль) | `risch-nonelementary` | `nonelementary` (`AgentApi.fs:221`; сертификат `skipped`: независимой проверки нет, `AgentApi.fs:1335`) |
+| невычисленная форма без условия | «не нашли» | — | `unknown` |
+| невычисленная форма + `timeout` | бюджет 20 с | `(timeout integrate 20)` | статус для этого условия не проверялся (в `AgentApi.fs` `timeout` — прерывание всего запроса по `timeout_s`) |
+| ответ в спецфункциях после доказательства | условие `risch-nonelementary` снято | — | `answer` |
+
+## Где что лежит (карта файлов)
+
+`core.lisp` — каскад, бюджеты, `int-go`; `api.lisp` — `integrate`, определённые, ступени `*-fallback`, финальная приёмка; `check.lisp` —
+`int-check`; `rational/trig/chebyshev/elliptic/genus0/algebraic/mixed/parts/polylog.lisp` — стратегии; `param.lisp` — параметры;
+`ansatz*.lisp`, `blake.lisp`, `subst.lisp`, `nested.lisp`, `heur.lisp`, `hurwitz.lisp`, `invsub.lisp`, `powsubst.lisp`, `trigalg.lisp`, `partial.lisp` —
+запасные ступени; `lib/risch/` — алгоритм Риша (`driver.lisp`: `int-risch`, предпроверка, таблица неэлементарных); `lib/rubi/` —
+движок и правила Rubi (`engine.lisp`: `rubi-integrate`); `lib/definite*.lisp` — определённые интегралы. Профиль ступеней по задачам — `tools/integrate/`.

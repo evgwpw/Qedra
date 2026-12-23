@@ -28,6 +28,7 @@
   ("Rubi 7.3.7 #22" (* (^ (acoth (* ?c. x (^ (+ ?a. (* ?b. (^ x 2))) -1/2))) ?m.) (^ (+ ?a. (* ?b. (^ x 2))) -1/2)) #t (acoth) 2 (2 -1/2 2 -1/2) neutral)
   ("Rubi 7.3.7 #23" (* (^ (atanh (* ?c. x (^ (+ ?a. (* ?b. (^ x 2))) -1/2))) ?m.) (^ (+ ?d. (* ?e. (^ x 2))) -1/2)) #t (atanh) 2 (2 -1/2 2 -1/2) neutral)
   ("Rubi 7.3.7 #24" (* (^ (acoth (* ?c. x (^ (+ ?a. (* ?b. (^ x 2))) -1/2))) ?m.) (^ (+ ?d. (* ?e. (^ x 2))) -1/2)) #t (acoth) 2 (2 -1/2 2 -1/2) neutral)
+  ("Rubi 7.3.7 #25" (* ?u (^ ?v ?n.)) #t () 1 () neutral)
   ("Rubi 7.3.7 #26" (* ?u (^ ?v ?n.)) #t () 1 () neutral)
   ("Rubi 7.3.7 #27" (atanh (+ ?c. (* ?d. (tanh (+ ?a. (* ?b. x)))))) #t (tanh atanh) 0 () active)
   ("Rubi 7.3.7 #28" (acoth (+ ?c. (* ?d. (tanh (+ ?a. (* ?b. x)))))) #t (tanh acoth) 0 () active)

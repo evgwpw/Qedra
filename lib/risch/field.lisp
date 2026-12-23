@@ -154,8 +154,39 @@
 (define (rs-rem a b) (cadr (rs-divmod a b)))
 
 ; НОД — унитарный (gcd(0, 0) = 0)
+(define (rs-gcd-euclid a b)
+  (if (null? b) (rs-monic a) (rs-gcd-euclid b (rs-rem a b))))
+; (rs-gcd ниже — вход: быстрый путь либо rs-gcd-euclid)
+
+; TO.DEEP: коэффициенты с одной трансцендентной константой (log 2, exp 5): Евклид над ℚ(log 2)(x, θ…) на каждом шаге тянет together
+; (рациональные функции от log 2 раздуваются: hebisch/6400, rde-frac по знаменателю степени 24 — 3 с на НОД). Над ОДНИМ константным ядром
+; K[θ]-НОД = унитарный примитивный (по θ) множитель многочленного НОД в ℚ[x, θᵢ, параметры, ядро] (лемма Гаусса; θ-свободное содержание —
+; единица K, rs-monic его убирает); ядро — независимая переменная законно (константа трансцендентна), поэтому ≥ 2 разных ядер (log 2,
+; log 3: алгебраическая независимость неизвестна, скрытые соотношения ловит rs-zero?) идут прежним Евклидом.
+(define (rs-kern-acc e acc)
+  (cond ((equal? acc 'bad) 'bad)
+        ((equal? (type-of e) 'algebraic) 'bad)
+        ((not (pair? e)) acc)
+        ((member? (car e) '(+ * - /)) (foldl (lambda (a x) (rs-kern-acc x a)) acc (cdr e)))
+        ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e))) (rs-kern-acc (cadr e) acc))
+        ((and (member? (car e) '(log exp)) (= (length e) 2) (null? (const-free-syms (cadr e))))
+         (if (member? e acc) acc (cons e acc)))
+        (else 'bad)))
+(define (rs-gcd-one-kernel? a b)
+  (let ((ks (foldl (lambda (acc c) (rs-kern-acc c acc)) '() (append a b))))
+    (and (pair? ks) (null? (cdr ks)))))
+(define (rs-to-poly-expr p th)
+  (cons '+ (map2 (lambda (c k) (list '* c (list '^ th k))) p (reverse (range (length p))))))
+(define (rs-gcd-poly a b th)
+  (let* ((na (numer (together (rs-to-poly-expr a th)))) (nb (numer (together (rs-to-poly-expr b th))))
+         (g (poly-gcd na nb)))
+    (rs-monic (rs-from-expr g th))))
+(define rs-gcd-fast-min-deg 3)
 (define (rs-gcd a b)
-  (if (null? b) (rs-monic a) (rs-gcd b (rs-rem a b))))
+  (if (and (pair? a) (pair? b) (>= (rs-deg a) rs-gcd-fast-min-deg) (>= (rs-deg b) rs-gcd-fast-min-deg)
+           (rs-gcd-one-kernel? a b))
+      (rs-gcd-poly a b '%gcd-theta)               ; список не помнит θ — многочлены переводятся с рабочим символом (коэффициенты его не содержат)
+      (rs-gcd-euclid a b)))
 
 ; (rs-gcdex a b) → (s t g): s·a + t·b = g = НОД (унитарный)
 (define (rs-gcdex-loop r0 s0 t0 r1 s1 t1)

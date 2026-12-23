@@ -119,7 +119,7 @@
         (cond ((not rest) #f)
               ((< (rs-deg Q) 1) (list (car rest) #f))
               (else
-               (let* ((mem (if (= m (rs-deg d)) (rs-monic d) (rs-prs-member prs m)))
+               (let* ((mem (if (= m (rs-deg d)) (rs-monic d) (rs-prs-member (if (pair? prs) prs (prs)) m)))
                       (S (and mem (if (= m (rs-deg d)) mem (rs-reduce-member mem Q)))))
                  (cond ((not S) (rs-unknown "ЛРТ: нет члена ПРС нужной степени или старший коэффициент необратим по модулю Q" (list m Q)))
                        (else (list (cons (list Q S) (car rest))
@@ -147,7 +147,10 @@
         (begin (set! rs-lrt-last '()) (list '() #t))
         (let* ((lower (rs-lower tw)) (Dd (rs-deriv-poly tw d))
                (b (rs-sub a1 (rs-scale Dd rs-z)))
-               (prs (rs-prs d b))
+               ; TO.DEEP: ПРС нужна лишь для множителя резольвенты кратности ≠ deg d (при единственном вычете m = deg d, S = d);
+               ; считается по требованию и один раз (hebisch/1353, 7783: единственный лог, ПРС 15–26 с была не нужна)
+               (prs-memo #f)
+               (prs (lambda () (if (not prs-memo) (set! prs-memo (list (rs-prs d b)))) (car prs-memo)))
                (res (rs-resultant d b)))
           (if (rs-zero? res)
               (begin (set! rs-lrt-last '()) (rs-unknown "ЛРТ: результант равен нулю" d))

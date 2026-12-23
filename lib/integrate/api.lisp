@@ -1435,13 +1435,48 @@
   (if int-no-refusal-steps
       (list 'cascade (int-antiderivative f x))
       (int-antiderivative-or-rubi* f x)))
+; INT.ORDER: после прохода Rubi — ещё один короткий проход: (а) Риш (risch-only), (б) башня радикалов (nested), только для формы
+; башни (nb-tower-shape?, без вычисления). Бюджеты — номинальные секунды работы (детерминированно), потолок часов — вдвое. Берутся только
+; ответы (проверены int-check внутри и int-check-F-final-ok? здесь); «неэлементарно» и частичные ответы проход не засчитывает — их
+; решает каскад как прежде. Не нашёл — каскад с начала (int-antiderivative заново).
+(define int-order-risch-work 3)
+(define int-order-nested-work 6)
+(define int-order-wall-factor 2)
+(define (int-order-accept r f x)
+  (and r (pair? r) (not (equal? r 'unknown)) (not (int-has-integrate? r))
+       (int-guard-raw (lambda () (int-check-F-final-ok? r (int-norm f) x)))
+       r))
+(define (int-order-risch f x)
+  (let ((cc (capture-conditions
+             (lambda ()
+               (let ((v (int-call-with-budget-f
+                         int-order-risch-work int-order-wall-factor
+                         (lambda ()
+                           (with-step ('risch "Алгоритм Риша" (int-form f x)
+                                              :comment "короткий проход: полный алгоритм Риша (рациональная часть, трансцендентная башня, алгебраическая часть) до остальных стратегий каскада, ответ проверен дифференцированием"
+                                              :after (lambda (v) (if (and (pair? v) (not (int-has-integrate? v))) (int-p v) "")))
+                             (int-guard-raw (lambda () (risch-only f x))))))))
+                 (and (pair? v) (equal? (car v) 'ok) (int-order-accept (cadr v) f x)))))))
+    (and (car cc) (begin (int-resid-conditions (cadr cc)) (car cc)))))
+(define (int-order-nested f x)
+  (and (int-guard-raw (lambda () (nb-tower-shape? (int-norm f) x)))
+       (let ((v (int-call-with-budget-f int-order-nested-work int-order-wall-factor
+                                        (lambda () (int-nested-fallback f x)))))
+         (and (pair? v) (equal? (car v) 'ok) (int-order-accept (cadr v) f x)))))
+(define (int-order-pass f x)
+  (or (int-in-task (lambda () (int-order-risch f x)))
+      (int-in-task (lambda () (int-order-nested f x)))))
+
 (define (int-antiderivative-or-rubi* f x)
   (let ((v (int-call-with-budget-f int-rubi-first-work int-rubi-first-wall-factor
                                    (lambda () (int-antiderivative f x)))))
     (if (and (pair? v) (equal? (car v) 'ok))
         (list 'cascade (cadr v))
         (let ((r (int-in-task (lambda () (int-rubi-first f x)))))
-          (if r (list 'rubi r) (list 'cascade (int-antiderivative f x)))))))
+          (if r
+              (list 'rubi r)
+              (let ((o (int-order-pass f x)))
+                (if o (list 'rubi o) (list 'cascade (int-antiderivative f x)))))))))
 
 (define (integrate e &rest more)
   (let* ((args (int-parse-args e more)) (f (car args)) (x (cadr args)) (lims (cdr (cdr args))))

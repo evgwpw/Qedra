@@ -277,6 +277,32 @@
         (else #f)))
 (define cz-in-complex #f)
 
+; TO.DEEP: константа — рациональная функция с рациональными коэффициентами от ОДНОГО трансцендентного атома t (log p при рациональном
+; p > 0, p ≠ 1; exp r при рациональном r ≠ 0; pi; e) — трансцендентность t (Эрмит–Линдеман) даёт: значение = 0 ⇔ числитель — нулевой
+; многочлен от t. Раньше такие константы (hebisch/6400: коэффициенты — многочлены от log 2 степени 20+ с числами в 10^150, значение
+; через интервал не отделялось от нуля) падали в unknown, и Риш отказывал. Атомы: список (без повторов) либо 'bad.
+(define (cz-atom-acc e acc)
+  (cond ((equal? acc 'bad) 'bad)
+        ((or (integer? e) (equal? (type-of e) 'rational)) acc)
+        ((member? e '(pi %pi e %e)) (if (member? e acc) acc (cons e acc)))
+        ((not (pair? e)) 'bad)
+        ((and (equal? (car e) 'log) (= (length e) 2) (cz-pos-rat? (cadr e)) (not (equal? (cadr e) 1)))
+         (if (member? e acc) acc (cons e acc)))
+        ((and (equal? (car e) 'exp) (= (length e) 2) (cz-exact-number? (cadr e)) (not (cz-exact-number-alg? (cadr e)))
+              (not (equal? (cadr e) 0)))
+         (if (member? e acc) acc (cons e acc)))
+        ((member? (car e) '(+ * - /)) (foldl (lambda (a x) (cz-atom-acc x a)) acc (cdr e)))
+        ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e))) (cz-atom-acc (cadr e) acc))
+        (else 'bad)))
+(define (cz-exact-number-alg? e) (equal? (type-of e) 'algebraic))
+
+; 'nonzero | #f
+(define (cz-one-atom-verdict s)
+  (let ((as (cz-atom-acc s '())))
+    (and (pair? as) (null? (cdr as))
+         (let ((n (try (expand (numer (together s))) (lambda (err) #f))))
+           (and n (not (equal? n 0)) 'nonzero)))))
+
 (define (cz-decide c)
   (cond ((integer? c) (equal? c 0))
         ((not (const-closed? c)) 'unknown)
@@ -287,6 +313,7 @@
            (cond ((equal? v 'zero) #t)
                  ((equal? v 'nonzero) #f)
                  ((cz-struct-nonzero? s) #f)
+                 ((equal? (cz-one-atom-verdict s) 'nonzero) #f)
                  ((cz-iv-loop s cz-digits) #f)
                  ((and (not (const-enclosure s 30)) (not cz-in-complex) (not (equal? (cz-complex-zero s) 'none)))
                   (cz-complex-zero s))

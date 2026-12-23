@@ -31,6 +31,8 @@
   ("Rubi 1.3.2 #25" (/ (+ ?a (* ?b. (^ x 2)) (* ?c. (^ x 4))) (+ ?d (* ?e. (^ x 2)) (* ?f. (^ x 4)) (* ?g. (^ x 6)))) #t (+ +) 0 (6 4 2 4 2) neutral)
   ("Rubi 1.3.2 #26" (/ (+ ?a (* ?c. (^ x 4))) (+ ?d (* ?e. (^ x 2)) (* ?f. (^ x 4)) (* ?g. (^ x 6)))) #t (+ +) 0 (6 4 2 4) neutral)
   ("Rubi 1.3.2 #27" (* ?u (^ ?Q6 ?p)) #t () 1 () neutral)
+  ("Rubi 1.3.2 #28" (/ ?Pm ?Qn) #t () 0 () neutral)
+  ("Rubi 1.3.2 #29" (* ?Pm (^ ?Qn ?p)) #t () 1 () neutral)
   ("Rubi 1.3.2 #30" (/ ?Pm ?Qn) #t () 0 () neutral)
   ("Rubi 1.3.2 #31" (* ?Pm (^ ?Qn ?p)) #t () 1 () neutral)
   ("Rubi 1.3.2 #32" (* ?Pm (^ ?Qn ?p.)) #t () 1 () neutral)))

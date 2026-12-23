@@ -83,9 +83,26 @@
                (let ((p (bk-flatten (car l) x)))
                  (and p (loop (cdr l) (append rat (car p)) (append rad (cdr p))))))))
         ((and (op-expr? e) (equal? (car e) '^) (bk-rat? (nth e 2)) (not (integer? (nth e 2))))
-         (and (bk-polyq? (nth e 1) x) (contains-sym? (nth e 1) x) (cons '() (list (cons (nth e 1) (nth e 2))))))
+         (cond ((not (and (bk-ratl? (nth e 1) x) (contains-sym? (nth e 1) x))) #f)
+               ((bk-polyq? (nth e 1) x) (cons '() (list (cons (nth e 1) (nth e 2)))))
+               (else (bk-flatten-ratio (nth e 1) (nth e 2) x))))
         ((bk-ratl? e x) (cons (list e) '()))
         (else #f)))
+
+; BLAKE.PQ. Радиканд — рациональная дробь P/Q, показатель a/m (m > 1): (P/Q)^(a/m) = (P·Q^(m−1))^(a/m) / Q^a — радикал над многочленом,
+; Q^(−a) — рациональный множитель. Равенство верно при Q > 0 (и при нечётном m); при чётном m и нечётном a для Q < 0 левая часть
+; = (Q/|Q|)^a·правая: Q записывается в bk-pq-sfs, bk-normalize добавляет его к знаковым множителям (s = Q/|Q|, как BLAKE.SQUAREFREE).
+(define bk-pq-sfs '())
+(define (bk-flatten-ratio b ex x)
+  (let* ((tg (together b)) (pp (numer tg)) (qq (denom tg)) (m (denom ex)) (a (numer ex)))
+    (and (bk-polyq? pp x) (bk-polyq? qq x) (contains-sym? qq x)
+         ; ответ со знаком (abs) — только на верхнем уровне: вложенные ступени (башни, подстановки, эвристики) проверяют внутренний
+         ; интеграл формальной производной и ответ с abs отвергают, потеряв прежний путь (замер 300 взятых: 1603, 2101, 1153)
+         (not (and (even? m) (odd? a) (> (+ nb-depth su-depth he-depth) 0)))
+         (begin
+           (if (and (even? m) (odd? a) (not (member? qq bk-pq-sfs))) (set! bk-pq-sfs (append bk-pq-sfs (list qq))))
+           (cons (list (list '^ qq (- a)))
+                 (list (cons (expand (list '* pp (list '^ qq (- m 1)))) ex)))))))
 
 ; результат: (R r m j N) — R выражение (рациональная часть), r — многочлен-выражение, m, j, N
 ; (sqrt B) → (^ B 1/2): math-eval и результаты упрощения пишут корень головой sqrt
@@ -100,7 +117,7 @@
 ; ok-sign: #t — радиканд с нечётным выносимым множителем при чётном m разбирается с пометкой signed (знак множителя вернёт bk-run-signed)
 (define (bk-parse* f0 x ok-sign)
   (let* ((f (if (bk-has-sqrt? f0) (simplify (bk-unsqrt f0)) f0))
-         (p (bk-flatten f x)))
+         (p (begin (set! bk-pq-sfs '()) (bk-flatten f x))))
     (cond ((not p) (bk-fail! (if (pair? (int-symbols f x)) 'parameters 'not-single-radical)))
           ((null? (cdr p)) (bk-fail! 'no-radical))
           (else
@@ -121,6 +138,10 @@
       (map car (filter (lambda (fk) (not (equal? fk #f)))
                        (map2 (lambda (fk cc) (and (not (equal? (car fk) x)) (odd? (quotient (* n (- (cadr fk) cc)) m)) fk)) fs rr)))))
 
+; знаковые множители: кратные множители радиканда (SQUAREFREE) и знаменатель дроби-радиканда (BLAKE.PQ)
+(define (bk-all-sfs fs rr n m x)
+  (append (bk-sign-factors fs rr n m x) (if (odd? m) '() bk-pq-sfs)))
+
 (define (bk-normalize rat0 bexp q x ok-sign)
   (let* ((m (denom q)) (n (numer q))
          (fl (factor-list bexp))
@@ -135,14 +156,14 @@
          (rat (simplify (list '* rat0 rest (list '^ r fl2)))))
     (cond ; знак: при чётном m вынос fᵢ^(n·(kᵢ−cᵢ)/m) из-под корня верен только если этот показатель чётен — иначе теряется |fᵢ|
           ; (пилот c1b8d62: ∫√((5x+3)²) давал 5x²/2 + 3x — неверно при x < −3/5); множитель x — отдельный путь (x/|x|)·F̂ с численной проверкой
-          ((and (not ok-sign) (pair? (bk-sign-factors fs rr n m x)))
+          ((and (not ok-sign) (pair? (bk-all-sfs fs rr n m x)))
            (bk-fail! 'sign))
           ((<= nn 2)
            ; радикал после сокращения кратных множителей — квадратный (1/√(x⁴+4x+3) = 1/((x+1)·√(x²−2x+3))): интеграл упрощённой формы
            (if (or (not (= fl2 0)) (any? (lambda (d) (not (= d 0))) (map2 (lambda (fk cc) (- (cadr fk) cc)) fs rr)))
-               (bk-signed (bk-sign-factors fs rr n m x) (list 'reduced (list '* rat (list '^ r (/ j m)))))
+               (bk-signed (bk-all-sfs fs rr n m x) (list 'reduced (list '* rat (list '^ r (/ j m)))))
                (bk-fail! 'degree-le-2)))
-          (else (bk-signed (bk-sign-factors fs rr n m x) (list rat r m j nn))))))
+          (else (bk-signed (bk-all-sfs fs rr n m x) (list rat r m j nn))))))
 
 (define (bk-signed sfs inner) (if (null? sfs) inner (list 'signed sfs inner)))
 

@@ -6,6 +6,8 @@
 (rubi-rules-nf-data '(
   ("Rubi 4.1.5 #4" (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1) (i-sin i-cos +) 0 (-1) inert)
   ("Rubi 4.1.5 #5" (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -2) (i-sin i-cos +) 0 (-2) inert)
+  ("Rubi 4.1.5 #35" (* (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (^ (i-sin (+ ?c. (* ?d. x))) -1)) (i-sin i-sin i-cos +) 2 (-1) inert)
+  ("Rubi 4.1.5 #36" (* (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (^ (i-cos (+ ?c. (* ?d. x))) -1)) (i-cos i-sin i-cos +) 2 (-1) inert)
   ("Rubi 4.1.5 #27" (* (i-sin (+ ?c. (* ?d. x))) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-sin) 2 (-1) inert)
   ("Rubi 4.1.5 #28" (* (i-cos (+ ?c. (* ?d. x))) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-cos) 2 (-1) inert)
   ("Rubi 4.1.5 #29" (* (^ (i-sin (+ ?c. (* ?d. x))) ?m) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-sin) 2 (-1) inert)
@@ -14,7 +16,5 @@
   ("Rubi 4.1.5 #32" (* (^ (i-cos (+ ?c. (* ?d. x))) -1) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-cos) 2 (-1 -1) inert)
   ("Rubi 4.1.5 #33" (* (^ (i-sin (+ ?c. (* ?d. x))) ?m) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-sin) 2 (-1) inert)
   ("Rubi 4.1.5 #34" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-cos) 2 (-1) inert)
-  ("Rubi 4.1.5 #35" (* (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (^ (i-sin (+ ?c. (* ?d. x))) -1)) (i-sin i-sin i-cos +) 2 (-1) inert)
-  ("Rubi 4.1.5 #36" (* (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) ?n) (^ (i-cos (+ ?c. (* ?d. x))) -1)) (i-cos i-sin i-cos +) 2 (-1) inert)
   ("Rubi 4.1.5 #41" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m.) (^ (i-sin (+ ?c. (* ?d. x))) ?n.) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-sin i-cos) 3 (-1) inert)
   ("Rubi 4.1.5 #42" (* (^ (i-cos (+ ?c. (* ?d. x))) ?m.) (^ (i-sin (+ ?c. (* ?d. x))) ?n.) (^ (+ (* ?a. (i-cos (+ ?c. (* ?d. x)))) (* ?b. (i-sin (+ ?c. (* ?d. x))))) -1)) (i-sin i-cos + i-sin i-cos) 3 (-1) inert)))
