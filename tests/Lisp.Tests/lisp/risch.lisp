@@ -459,7 +459,14 @@
 (define rd-inv-log '(^ (log x) -1))
 (define rd-e11 '(* (^ (+ (^ (log x) 3) (* -1 (^ x 2) (log x))) -1) (+ (* 2 (^ (log x) 2)) (* -1 (log x)) (* -1 (^ x 2)))))
 ; ((ответ шаги) условия): ответ — результат integrate, шаги — capture-step-log 'full
-(define rd-r11 (capture-conditions (lambda () (capture-step-log (lambda () (integrate rd-e11 'x)) 'full))))
+; RUBI.FIRST.STEPS: потолок часов короткой попытки каскада (2 с) в Debug (≈ 5 раз медленнее Release) режет этот пример (10 млн работы:
+; 0,5 с Release, 2,7 с Debug) — исход зависел от сборки; на время вычисления потолок поднят, исход определяет работа, как в Release
+(define rd-r11
+  (let ((old integrate::int-rubi-first-wall-factor))
+    (set! integrate::int-rubi-first-wall-factor 20)
+    (unwind-protect
+      (capture-conditions (lambda () (capture-step-log (lambda () (integrate rd-e11 'x)) 'full)))
+      (set! integrate::int-rubi-first-wall-factor old))))
 
 (deftest "риш/драйвер: ∫log x = x log x − x, ∫log²x, ∫x log x, ∫log x / x — элементарные, проверка дифференцированием"
   (let ((F1 (risch-integrate '(log x) 'x)))

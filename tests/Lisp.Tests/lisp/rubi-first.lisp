@@ -18,3 +18,16 @@
   (let* ((f (math-read "x*sin(x)^2"))
          (r (integrate f 'x)))
     (assert-true (int-check r f 'x))))
+
+; RUBI.FIRST.STEPS: пример 11 туториала (≈ 10 млн работы: 0,5 с Release, 2,7 с Debug) укладывается в 1 номинальную секунду работы
+; (24 млн) — при поднятом потолке часов (в Debug штатный 2 с режет попытку) ответ каскада, не прохода Rubi, в любой сборке
+(deftest "rubi-first/5: тяжёлый вход в бюджете работы — каскад, когда потолок часов не мешает"
+  (let* ((e '(* (^ (+ (^ (log x) 3) (* -1 (^ x 2) (log x))) -1) (+ (* 2 (^ (log x) 2)) (* -1 (log x)) (* -1 (^ x 2)))))
+         (old integrate::int-rubi-first-wall-factor)
+         (w0 (work-count))
+         (a (begin (set! integrate::int-rubi-first-wall-factor 20)
+                   (unwind-protect (integrate::int-antiderivative-or-rubi e 'x)
+                     (set! integrate::int-rubi-first-wall-factor old))))
+         (w (- (work-count) w0)))
+    (assert-equal (car a) 'cascade)
+    (assert-true (< w integrate::int-work-per-second))))

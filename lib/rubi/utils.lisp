@@ -6044,7 +6044,12 @@
     (if rz rz
         (let ((k (rubi-apart-variable u x)))
           (if (equal? k x)
-              (rubi-smart-apart-1 u x)
+              ; RUBI-28: Apart по x; если x входит ТОЛЬКО внутрь ядер (4.7.7/917: sin x, cos x, E^(-x) — при замене
+              ; ядер x исчезает, Apart[x] возвращает u), переменная — последнее ядро (rubi-apart-last-kernel, RUBI-24).
+              (if (rubi-x-in-kernels-only? u x)
+                  (let ((k2 (rubi-apart-last-kernel u x)))
+                    (if (equal? k2 x) (rubi-smart-apart-1 u x) (rubi-smart-apart-kernel u x k2)))
+                  (rubi-smart-apart-1 u x))
               (rubi-smart-apart-kernel u x k))))))
 (define (rubi-smart-apart-v u v x)
   (let ((rz (try (rubi-rationalize-sqrt-denom u x) (lambda (err) #f))))
@@ -6059,8 +6064,8 @@
 ; Sin^2/(b + a Sin)^2 = 1/a^2 - 2 b/(a^2 (b + a Sin)) + b^2/(a^2 (b + a Sin)^2). Так ExpandIntegrand раскладывает
 ; правую часть 4.5.10 #12 / 4.6.10 (x^m Sin^(-n)/(b + a Sin)^(-n)); без этого произведение не раскладывалось и
 ; Int[x Sin^2/(b + a Sin)^2] уходил в no-rule (t_4_5_11/24, t_4_6_11/24, t_4_5_10/40).
-; Несколько ядер (sin и cos, E^(2i(e+f x)) и x, …) — выбор переменной см. rubi-apart-variable (RUBI-24): последнее
-; по каноническому порядку.
+; Несколько ядер (sin(a x) и cos(a x) — 4.7.7/{581..592}) — Apart по x: выбор переменной см. rubi-apart-variable
+; (RUBI-28: ядро — только если оно одно).
 ; Ядро — применение функции (sin, log, …) или F^v с F, свободным от x. Сам x и степень x-зависимого основания с
 ; нецелым показателем (алгебраика: Sqrt[x], (a+b x)^(1/3)) помечаются: алгебраика не становится переменной Apart
 ; (её разбирают ExpandAlgebraicFunction и rubi-rationalize-sqrt-denom), голый x — только если ядер от x нет.
@@ -6076,20 +6081,40 @@
          (let loop ((fs (cdr u)) (acc acc))
            (if (null? fs) acc (loop (cdr fs) (rubi-x-kernels (car fs) x acc)))))
         (else (rubi-kernel-list-merge (list u) acc))))
-; ---- RUBI-24: переменная Apart[expr] без второго аргумента (SmartApart, IUF.m:3897-3900) ----
+; RUBI-28: #t, если x входит в u только внутрь ядер (голого x вне ядер нет): тогда Apart по x после замены ядер
+; gensym-ами возвращает u, и переменной Apart служит ядро (rubi-apart-last-kernel).
+(define (rubi-x-in-kernels-only? u x)
+  (cond ((rubi-atom? u) (not (equal? u x)))
+        ((not (contains-sym? u x)) #t)
+        ((and (equal? (car u) '^) (= (length u) 3) (integer? (caddr u)))
+         (rubi-x-in-kernels-only? (cadr u) x))
+        ((member? (car u) '(+ * - /))
+         (let loop ((fs (cdr u)))
+           (if (null? fs) #t (and (rubi-x-in-kernels-only? (car fs) x) (loop (cdr fs))))))
+        (else #t)))
+; ---- RUBI-28: переменная Apart[expr] без второго аргумента (SmartApart, IUF.m:3897-3900) ----
 ; MakeAssocList/GensymSubst/KernelSubst (IUF.m:3909-3945) заменяют gensym-ами только СВОБОДНЫЕ от x ядра (не атомы, не
 ; целые степени, не суммы/произведения) — всё x-зависимое Apart видит своими «переменными»: сам символ x и ядра
-; от x (sin(c+d x), E^(2i(e+f x)), …). С одним аргументом Apart раскладывает по ПОСЛЕДНЕЙ переменной
-; канонического порядка, а в нём составное выражение идёт после символа: ядро от x — после x (в системе источника
-; порядок выражений: символы раньше выражений, выражения — по голове, длине, аргументам).
-; Поэтому голый x переменной разложения становится только тогда, когда ядер от x нет вовсе; при нескольких ядрах
-; берётся последнее по каноническому порядку. Правило одно — списка голов нет.
-; Свидетельства корпуса (ответы и шаги источника):
-;   4.1.10/244–249 — u = (e1+f x)·sin(c+d x)·(a+b·sin(c+d x))^-2; ответ — частичные дроби по sin(c+d x) с x в
-;     коэффициенте (e1+f x): (1/b)·(e1+f x)/(a+b·sin) − (a/b)·(e1+f x)/(a+b·sin)² → шлюз 4.1.0.1 #1 → 4.1.10 #28/#29;
-;   4.3.10/58–60 — правило #19 даёт ExpandIntegrand[(c+d x)^m, (1/(a−i b) − 2 i b/(a²+b²+(a−i b)²·E^(2i(e+f x))))^(−n), x];
-;     ответ — дроби по ядру E^(2i(e+f x)) с (c+d x)^m в коэффициенте (log/polylog от E^(…)); по x разложения нет
-;     (числитель — полином по x) — значит Apart выбрал ядро E^(…), хотя рядом есть x.
+; от x (sin(c+d x), E^(2i(e+f x)), …).
+; Если x входит в u через ОДНО ядро k (не через сумму, произведение, целую степень и не голым x), u — рациональная
+; функция от k, и Apart раскладывает её по k: 4.1.10/244–249 — частичные дроби по sin(c+d x) с (e1+f x) в
+; коэффициенте; 4.3.10/58–60 — по E^(2i(e+f x)) (правило #19: ExpandIntegrand[(c+d x)^m, (…E^(2i(e+f x))…)^n]).
+; При НЕСКОЛЬКИХ ядрах (sin(a x) и cos(a x) — 4.7.7/{581..592}; x и sin, x и E; …) Apart раскладывает по x:
+;   u = sin(a x)^4/(x²(a x cos(a x) − sin(a x))²) → дроби по x с ядрами в коэффициенте; ответ корпуса 4.7.7/583
+;   (Si(2 a x) и sin³/(x³(a x cos − sin))) получается за 1,7 с.
+; RUBI-24 выбирал при нескольких ядрах последнее по каноническому порядку (sin(a x) после cos(a x) и x) —
+; разложение по sin(a x) уводило 4.7.7/{581..592} в 9.3 #67 unintegrable / бюджет (unknown); RUBI-23 (rubi-sole-x-kernel)
+; брал ядро только когда оно одно, а при нескольких — Apart по x (rubi-smart-apart-1: ядра → gensym, Apart[x]).
+; Правило: ядро — переменная, только если оно одно; иначе x. Списка голов нет.
+; Если x входит ТОЛЬКО внутрь ядер (4.7.7/917: sin x, cos x, E^(-x); после замены ядер x исчезает),
+; rubi-x-in-kernels-only? → переменная — последнее ядро (rubi-apart-last-kernel, RUBI-24): 917 — логарифм по sin x.
+(define (rubi-apart-variable u x)
+  (let ((ks (filter (lambda (k) (and (pair? k) (not (equal? k x)))) (rubi-x-kernels u x '()))))
+    (if (and (pair? ks) (null? (cdr ks)))
+        (car ks)
+        x)))
+; RUBI-24: последнее по каноническому порядку ядро от x (символы раньше выражений, выражения — по голове, длине,
+; аргументам). Им пользуется rubi-smart-apart, когда Apart по x не разложил (x входит только внутрь ядер).
 (define (rubi-canon<? a b)
   (cond ((equal? a b) #f)
         ((and (number? a) (number? b)) (< a b))
@@ -6103,7 +6128,7 @@
                 (cond ((null? p) #f)
                       ((equal? (car p) (car q)) (loop (cdr p) (cdr q)))
                       (else (rubi-canon<? (car p) (car q))))))))
-(define (rubi-apart-variable u x)
+(define (rubi-apart-last-kernel u x)
   (let ((ks (filter (lambda (k) (and (pair? k) (not (equal? k x)))) (rubi-x-kernels u x '()))))
     (if (null? ks)
         x
