@@ -735,7 +735,7 @@
                    ((and (not (equal? e1 e)) (not (rs-has-kernel? e1 x)))
                     ; RISCH.ONLY.REST (4): после const-clean ядер нет — только рациональная база Риша, без каскада integrate
                     (rs-only-rational e1 x))
-                   (else (rs-run-core e1 x)))))
+                   (else (or (rs-run-atoms e1 x) (rs-run-core e1 x))))))
       (let ((unk rs-zero-unknown) (ne rs-ne-proved))
         (set! rs-zero-unknown saved)
         (set! rs-ne-proved saved-ne)
@@ -747,6 +747,88 @@
 (define (rs-run-core e x)
   (let* ((cc (capture-conditions (lambda () (rs-solve e x)))) (r (car cc)))
     (and r (begin (rs-replay (cadr cc)) (rs-conclude e x (car r) (cadr r))))))
+
+; ---------- RISCH.TOWER: константы-экспоненты как независимые параметры ----------
+; Постоянные коэффициенты вида exp(−4), exp(5 + 512·exp(−4)) арифметика K[θ] не приводит к общей форме: exp(768c) и exp(256c)³ —
+; разные атомы, дроби в Евклиде распухают (hebisch/3163: Эрмит не кончается за 20 с, а с символом вместо константы — 0,3 с).
+; Решение: каждое x-свободное exp(a) раскладывается по слагаемым a = Σ rₖ·uₖ в ∏ exp(uₖ/L)^(rₖ·L) (L — общий знаменатель rₖ при одном u:
+; целые степени одного свободного символа; u = 1 — число e), символ — параметр башни. Ответ с символами подставляется обратно и проверяется
+; int-check на ИСХОДНОМ выражении; «неэлементарно» и частичные ответы по независимым символам не принимаются (соотношения между
+; константами — проблема Шануэля): тогда идёт прежний путь с числами.
+(define (rs-rat? t) (or (integer? t) (equal? (type-of t) 'rational)))
+(define rs-atom-count 0)
+(define rs-atom-seconds 4)                                          ; предел одной попытки с символами; затем прежний путь с числами
+
+; слагаемое показателя → (ключ . r): r·ключ, ключ 1 — число
+(define (rs-atom-term t)
+  (cond ((rs-rat? t) (if (> (abs t) 8) (cons t 1) (cons 1 t)))      ; exp(2209) — свой атом: E^2209 в сумме даёт степень 2209
+        ((and (pair? t) (equal? (car t) '*) (pair? (cdr t)) (rs-rat? (cadr t)))
+         (cons (simplify (cons '* (cddr t))) (cadr t)))
+        (else (cons t 1))))
+(define (rs-atom-terms a) (map rs-atom-term (let ((s (simplify a))) (if (and (pair? s) (equal? (car s) '+)) (cdr s) (list s)))))
+
+; обход: режим 'collect — таблица ключ → знаменатель L; режим 'rewrite — подстановка
+(define (rs-atom-walk e x tab mode)
+  (cond ((not (pair? e)) e)
+        ((and (equal? (car e) 'exp) (= (length e) 2) (x-free? e x))
+         (let ((ts (rs-atom-terms (cadr e))))
+           (if (equal? mode 'collect)
+               (begin (for-each (lambda (p)
+                                  (hash-set! tab (car p) (lcm (hash-ref tab (car p) 1) (denom (cdr p)))))
+                                ts)
+                      e)
+               (simplify (cons '* (map (lambda (p)
+                                         (let* ((en (hash-ref tab (car p) 1)) (sym (rs-atom-sym tab (car p) en)))
+                                           (list '^ sym (* (cdr p) en))))
+                                       ts))))))
+        ((and (equal? (car e) 'exp) (= (length e) 2) (rs-atom-split e x))
+         (rs-atom-walk (rs-atom-split e x) x tab mode))
+        (else (cons (car e) (map (lambda (a) (rs-atom-walk a x tab mode)) (cdr e))))))
+
+; exp(c + g(x)) с x-свободной частью c → exp(c)·exp(g(x)) | #f
+(define (rs-atom-split e x)
+  (let* ((s (simplify (cadr e))) (ts (if (and (pair? s) (equal? (car s) '+)) (cdr s) (list s)))
+         (cs (filter (lambda (t) (x-free? t x)) ts)) (ds (filter (lambda (t) (not (x-free? t x))) ts)))
+    (and (pair? cs) (pair? ds)
+         (list '* (list 'exp (simplify (cons '+ cs))) (list 'exp (simplify (cons '+ ds)))))))
+
+; символ атома exp(ключ/L) — один на пару (ключ L); пары (символ значение) копятся в (hash-ref tab 'binds)
+(define (rs-atom-sym tab key en)
+  (let* ((kk (list 'atom key en)) (hit (hash-ref tab kk #f)))
+    (or hit
+        (let ((sym (begin (set! rs-atom-count (+ rs-atom-count 1))
+                          (string->symbol (string-append "%ra" (to-string rs-atom-count))))))
+          (hash-set! tab kk sym)
+          (hash-set! tab 'binds (cons (list sym (list 'exp (simplify (list '* (/ 1 en) key)))) (hash-ref tab 'binds '())))
+          sym))))
+
+; (rs-atomize e x) → (e′ binds) либо #f (экспоненциальных констант нет)
+(define (rs-atomize e x)
+  (let ((tab (make-hash)))
+    (rs-atom-walk e x tab 'collect)
+    (let ((e2 (rs-atom-walk e x tab 'rewrite)))
+      (and (not (equal? e2 e)) (list e2 (hash-ref tab 'binds '()))))))
+
+(define (rs-run-atoms e x)
+  (let* ((at (and (not rs-log?) (try (rs-atomize e x) (lambda (err) #f)))))
+    (and at
+         (let* ((saved-ne rs-ne-table) (saved-reason rs-ne-reason-last) (saved-proved rs-ne-proved)
+                (saved-cur rs-cur-input) (saved-pl rs-prep-log-used) (saved-zu rs-zero-unknown)
+                (cc (capture-conditions
+                     (lambda ()
+                       (let ((tl (call-with-time-limit rs-atom-seconds (lambda () (try (rs-run-core (car at) x) (lambda (err) #f))))))
+                         (and (equal? (car tl) 'ok) (cadr tl))))))
+                (r (car cc))
+                (ok (and r (not (contains-sym? r 'integrate))
+                         (let ((F (simplify (subst (cadr at) r))))
+                           (and (int-check F e x) F)))))
+           (if ok
+               (begin (set! rs-zero-unknown saved-zu)
+                      (rs-replay (filter (lambda (c) (not (any? (lambda (b) (contains-sym? (car c) (car b))) (cadr at)))) (cadr cc)))
+                      ok)
+               (begin (set! rs-ne-table saved-ne) (set! rs-ne-reason-last saved-reason) (set! rs-ne-proved saved-proved)
+                      (set! rs-cur-input saved-cur) (set! rs-prep-log-used saved-pl) (set! rs-zero-unknown saved-zu)
+                      #f))))))
 
 ; стратегия каскада: последняя, только d = 0 и только если есть exp/log/степень с x в показателе
 ; кэш ответа предпроверки: int-risch, дойдя до формы, не гоняет Риш второй раз (INT.UNINT.2a: precheck -> go)
