@@ -1643,6 +1643,264 @@
       (let ((n (try (eval-num v) (lambda (err) #f))))
         (if (and n (real-numeric? n)) n #f))))
 
+; ---------- ANSATZ.DOMAIN: ответ — первообразная на ВСЕЙ вещественной области подынтегрального ----------
+; Ответ запасной ступени проверяется int-check в нескольких точках; ответ, верный лишь на части области (1/3·log(3x − 2 + √Q)
+; для 1/√Q, Q = (3x − 2)²: при x < 2/3 аргумент log равен 0), численные проверки пропускали — точки по другую сторону
+; корня давали 'skip. Здесь: корни радикандов, оснований дробных/отрицательных степеней, аргументов log, знаменателей
+; (многочлены — nroots при пробных параметрах) f и F; точки — по обе стороны каждого корня (середины между соседними и
+; по краям) и редкая сетка (корни непрозрачных аргументов не находятся — их ловит сетка). В каждой точке, где f вещественна
+; и конечна: значение F должно быть конечным (не ±inf/nan) и производная F — совпадать с f (вердикт int-F-point-verdict,
+; вещественная часть: log отрицательного числа — комплексное значение с той же вещественной производной, не отказ).
+; (int-domain-status F f x) → 'ok | 'undef (F не определена там, где f вещественна) | 'bad (F′ ≠ f) | 'skip (нечем судить).
+(define int-dom-grid '(-37/10 -11/5 -3/10 3/10 11/5 37/10))
+(define int-dom-max-points 14)
+(define (int-dom-crit e x acc)
+  (cond ((not (pair? e)) acc)
+        ((not (contains-sym? e x)) acc)
+        (else
+         (let* ((h (car e))
+                (acc2 (cond ((and (equal? h '^) (= (length e) 3) (contains-sym? (cadr e) x)
+                                  (not (and (integer? (caddr e)) (> (caddr e) 0))))
+                             (cons (cadr e) acc))
+                            ((and (member? h '(log sqrt abs)) (= (length e) 2)) (cons (cadr e) acc))
+                            ((and (member? h '(asin acos atanh)) (= (length e) 2))
+                             (cons (list '+ (cadr e) 1) (cons (list '+ (cadr e) -1) acc)))
+                            ((and (equal? h 'acosh) (= (length e) 2)) (cons (list '+ (cadr e) -1) acc))
+                            ((and (equal? h '/) (= (length e) 3)) (cons (caddr e) acc))
+                            (else acc))))
+           (foldl (lambda (a u) (int-dom-crit u x a)) acc2 (cdr e))))))
+
+(define (int-dom-real-roots u x vals)
+  (let ((v (try (expand (subst vals u)) (lambda (er) #f))))
+    ; радикант — сама переменная (√x, log x): atom, а не список — корень 0 тоже граница области
+    (if (and v (or (pair? v) (equal? v x)) (every? (lambda (s) (equal? s x)) (variables v)) (polynomial? v x)
+             (> (degree v x) 0) (<= (degree v x) 8))
+        (filter (lambda (r) (and (number? r) (real-numeric? r))) (try (nroots v x) (lambda (er) '())))
+        '())))
+
+(define (int-dom-round r) (/ (floor (+ (* r 1000) 1/2)) 1000))
+
+(define (int-dom-points F f x vals)
+  (let* ((us (int-dom-take (int-dedupe (int-dom-crit F x (int-dom-crit f x '()))) 24))
+         (rs (sort (map (lambda (r) (int-dom-round (eval-num r)))
+                        (append-map (lambda (u) (int-dom-real-roots u x vals)) us))
+                   (lambda (a b) (< a b))))
+         (rs (int-dedupe rs))
+         (mids (if (null? rs) '()
+                   (append (list (- (car rs) 1))
+                           (let loop ((l rs) (acc '()))
+                             (if (or (null? l) (null? (cdr l))) (reverse acc)
+                                 (loop (cdr l) (cons (/ (+ (car l) (cadr l)) 2) acc))))
+                           (list (+ (car (reverse rs)) 1)))))
+         (all (int-dedupe (append mids int-dom-grid)))
+         ; точка ближе 1/100·max(1,|r|) к корню (корни округлены до 1/1000, шаг конечной разности — 1/1000 от |p|) — шаг
+         ; перешагивает особенность, F′ ≈ f сравнивать нельзя (log(a + b·x) с коэффициентами 1e16 у x = −1,1175, корень −1,11765)
+         (all (sort (filter (lambda (p) (not (any? (lambda (r) (< (abs (- p r)) (/ (max 1 (abs r)) 100))) rs))) all)
+                    (lambda (a b) (< a b)))))
+    (if (> (length all) int-dom-max-points)
+        (let ((n (length all)))
+          (map (lambda (j) (nth all (floor (/ (* j n) int-dom-max-points)))) (range int-dom-max-points)))
+        all)))
+
+(define (int-dom-take l n) (if (> (length l) n) (take l n) l))
+
+; nan в этом диалекте сравнивается как наименьшее число ((< nan 1e300) → #t, (= nan nan) → #t), поэтому конечность — двусторонне
+(define (int-dom-fin? v) (let ((a (abs v))) (and (< a 1e300) (> a -1))))
+(define (int-dom-finite? c)
+  (and c (int-dom-fin? (car c)) (int-dom-fin? (cdr c))))
+
+; значение выражения в точке как (re . im) | #f (не разобрано) | 'err (ошибка вычисления)
+(define (int-dom-val e x p vals)
+  (let ((raw (try (eval-num (int-subst-hyp e x p vals)) (lambda (er) 'err))))
+    (if (equal? raw 'err) 'err (int-cx-parts raw))))
+
+(define (int-dom-status-set F f x params)
+  (let* ((ps (int-symbols (list '+ F f) x))
+         (vals (map2 list ps params))
+         (pts (int-dom-points F f x vals))
+         ; особые точки ПОДЫНТЕГРАЛЬНОЙ (корень знаменателя/радиканда/аргумента log у f): сама f там не определена, точка не судится.
+         ; Корень критического выражения ТОЛЬКО у F (log(u + √u²) = 0 при u < 0, а f там вещественна) — это и есть дефект, точка нужна
+         (us (int-dom-take (int-dedupe (int-dom-crit f x '())) 24))
+         (obs (int-dom-take (int-dedupe (int-dom-oddroot-bases F (int-dom-oddroot-bases f '()))) 12))
+         (ovf? (int-dom-overflow-prone? F x))
+         (sats (int-dom-take (int-dedupe (int-dom-sat-args F x (int-dom-sat-args f x '()))) 8))
+         (good (filter (lambda (p)
+                         (let ((fv (int-dom-val f x p vals)))
+                           ; точка внутри области, не изолированная (x²/(x²−1) при x = 0 равно 0, рядом комплексно)
+                           (and (pair? fv) (int-dom-finite? fv) (int-dual-real? fv)
+                                (int-numchk-stable? f x p params)
+                                (int-dom-regular? us x p vals)
+                                (int-dom-oddroot-ok? obs x p vals)
+                                (int-dom-unsaturated? sats x p vals))))
+                       pts)))
+    (if (< (length good) 2)
+        'skip
+        ; fin? — хоть в одной точке F конечна: если F нечисловая ВЕЗДЕ (exp(exp(14)) вне double), это переполнение, а не
+        ; «не определена на части области» — нечем судить
+        (let loop ((l good) (res 'ok) (undef? #f) (fin? #f))
+          (if (null? l)
+              (if undef? (if fin? 'undef 'skip) res)
+              (let* ((p (car l)) (Fv (int-dom-val F x p vals)))
+                ; переполнение double (exp от exp …) — не «неопределённость»: там и f огромна; судим, когда f умеренна
+                (cond ((and (pair? Fv) (int-dom-exact-undef? F x p vals)
+                            (not (int-dom-removable-continuous? F f x p vals)))   ; log(1 − √(1+x)) в x = 0: особенность сокращается с atanh
+                       (loop (cdr l) res #t #t))
+                      ((and (pair? Fv) (not (int-dom-finite? Fv))
+                            (< (abs (car (int-dom-val f x p vals))) 1e30)
+                            (not ovf?))
+                       (if (int-dom-removable? F f x p vals)
+                           (loop (cdr l) res undef? fin?)
+                           (loop (cdr l) res #t fin?)))
+                      ((and (pair? Fv)
+                            (member? (int-F-point-verdict F f x p vals) '(bad gross))
+                            (not (int-dom-dual-ok? F f x p vals))
+                            (not (equal? (int-dom-exact-verdict F f x p vals) 'equal)))
+                       (loop (cdr l) 'bad undef? #t))
+                      (else (loop (cdr l) res undef? (or fin? (pair? Fv)))))))))))
+
+; точка не лежит на корне ни одного критического выражения (радиканд, аргумент log, знаменатель): корни непрозрачных
+; аргументов (log x = 0 при x = 1 у log(log x)) int-dom-real-roots не находит, а сама точка сетки в них попадает
+(define (int-dom-regular? us x p vals)
+  (every? (lambda (u)
+            (let ((uv (int-dom-val u x p vals)))
+              (or (not (pair? uv)) (> (+ (abs (car uv)) (abs (cdr uv))) 0.000000001))))
+          us))
+
+; Корень нечётной степени (u^(1/3), u^(2/3)) от ОТРИЦАТЕЛЬНОГО основания: eval-num берёт главную ветвь (комплексную, множитель
+; e^(iπ/3)), ответ же написан для вещественного корня — F′ и f расходятся ровно в cos(π/3) = ±1/2 раз (blake: (a³ + b²/x)^(1/3)
+; при x < 0, 24 ответа r253), хотя оба верны. Такие точки не судятся: условие соглашения о ветви, а не области определения.
+(define (int-dom-oddroot-bases e acc)
+  (cond ((not (pair? e)) acc)
+        ((and (equal? (car e) '^) (= (length e) 3) (number? (caddr e)) (not (integer? (caddr e)))
+              (> (denom (caddr e)) 1) (= (modulo (denom (caddr e)) 2) 1))
+         (int-dom-oddroot-bases (cadr e) (cons (cadr e) acc)))
+        (else (foldl (lambda (a u) (int-dom-oddroot-bases u a)) acc (cdr e)))))
+(define (int-dom-oddroot-ok? obs x p vals)
+  (every? (lambda (b)
+            (let ((bv (int-dom-val b x p vals)))
+              (not (and (pair? bv) (< (car bv) 0) (int-dual-real? bv)))))
+          obs))
+
+; F с exp(…) или степенью с показателем, зависящим от x (F^(a + b(c + dx)³), (x e^(−x))^(−80x²), exp(−x⁵ − x³ log²)), даёт в double
+; inf·0 и inf − inf там, где настоящее значение конечно (f умеренна или мала): «F не определена» тут — переполнение, не область.
+(define (int-dom-overflow-prone? e x)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) 'exp) (contains-sym? e x)) #t)
+        ((and (equal? (car e) '^) (= (length e) 3) (contains-sym? (caddr e) x)) #t)
+        (else (any? (lambda (u) (int-dom-overflow-prone? u x)) (cdr e)))))
+
+; Насыщение tanh/coth: при |аргумент| > 12 значение отличается от ±1 меньше чем на 1e-10, а ответы Rubi пишут 1 − tanh и
+; (i·tanh)^(2/3) — вся точность double уходит в сокращение (tanh(8x)^(1/3), x = 2,2: F′ = 0,71 − 0,34i вместо 1, при x ≤ 1 совпадение
+; до 1e-10). Такие точки не судятся.
+(define (int-dom-sat-args e x acc)
+  (cond ((not (pair? e)) acc)
+        ((and (member? (car e) '(tanh coth)) (= (length e) 2) (contains-sym? (cadr e) x)) (cons (cadr e) acc))
+        (else (foldl (lambda (a u) (int-dom-sat-args u x a)) acc (cdr e)))))
+(define (int-dom-unsaturated? sats x p vals)
+  (every? (lambda (u)
+            (let ((uv (int-dom-val u x p vals)))
+              (or (not (pair? uv)) (<= (abs (car uv)) 12))))
+          sats))
+
+; точное подтверждение при подозрении на 'bad: F′(p) и f(p) в РАЦИОНАЛЬНОЙ точке с рациональными параметрами — подстановка
+; в int-diff и simplify до eval-num (коэффициенты 1e16 у log(a + b·x)/(…) в double теряют все цифры, точное значение — нет).
+; → 'equal | 'differ | 'unknown (не рационально, ошибка, лимит 3 с)
+(define (int-dom-exact-verdict F f x p vals)
+  (if (not (and (int-dom-exact-num? p) (every? (lambda (v) (int-dom-exact-num? (cadr v))) vals)))
+      'unknown
+      (let ((r (call-with-time-limit 3
+                 (lambda ()
+                   (try (let* ((b (cons (list x p) vals))
+                               (dv (eval-num (simplify (subst b (int-diff x F)))))
+                               (fv (eval-num (simplify (subst b f))))
+                               (dp (int-cx-parts dv)) (fp (int-cx-parts fv)))
+                          (if (and dp fp (int-dom-finite? dp) (int-dom-finite? fp))
+                              (if (and (<= (abs (cdr dp)) (* 0.000001 (+ 1 (abs (car dp)))))
+                                       (<= (abs (- (car dp) (car fp))) (* 0.000001 (+ 1 (abs (car fp))))))
+                                  'equal 'differ)
+                              'unknown))
+                        (lambda (er) 'unknown))))))
+        (if (equal? (car r) 'ok) (cadr r) 'unknown))))
+
+; F комплексна, а F′ вещественна (log отрицательного: мнимая часть постоянна; ответ с %i·atanh): int-F-point-verdict дуальное
+; число не берёт (оно требует вещественного значения F), а конечная разность при огромной или сильно колеблющейся f (cos(e^7,4))
+; даёт ложное 'bad. Дуальная производная точна: сверяем её вещественную часть с f. Допуск 1e-3 (не 1e-5): ответы с √3,
+; вложенными радикалами и коэффициентами 1e6 сами считаются double с потерей 1e-5…1e-4 (f у hebisch/7283 при x = −3,7 —
+; на 3e-4 мимо точного значения; точная подстановка F′ = f до 1e-12), а неверная ветвь/знак даёт расхождение порядка |f|.
+(define int-dom-dual-tol 0.001)
+(define (int-dom-dual-ok? F f x p vals)
+  (let ((fv (int-cx-at f x p vals))
+        (dd (try (dual-eval-parts F x p vals) (lambda (err) #f))))
+    (and fv dd (pair? (cdr dd)) (int-dual-real? (cdr dd))
+         (<= (abs (- (car (cdr dd)) (car fv))) (* int-dom-dual-tol (+ 1 (abs (car fv))))))))
+
+; устранимая особенность В САМОЙ точке выборки (0/0 у x = 1, x = 0 в сумме дробей): по ОБЕ стороны рядом F конечна и F′ = f —
+; это не область неопределённости (там соседние точки не определены, либо шум округления даёт F′ ≠ f; одной стороны мало:
+; у log(u + √u²) при u < 0 одиночная соседняя точка с шумом может «подтвердиться»)
+(define (int-dom-removable? F f x p vals)
+  (or (int-dom-removable-verdict? F f x p vals) (int-dom-removable-continuous? F f x p vals)))
+
+; F непрерывна через точку: по обе стороны на расстоянии 1e-6 значения конечны, f вещественна и конечна, а скачок Re F не больше
+; 10·(2δ)·(|f₊| + |f₋| + 1) (F′ = f ограничена) — log(L) + log(3/L + e^x) при L = log x = 0, x = 1: inf − inf в самой точке.
+; У log(u + √u²) при u < 0 соседние значения — шум double или −inf, скачок велик.
+(define (int-dom-removable-continuous? F f x p vals)
+  (let* ((d (/ (max 1 (abs p)) 1000000))
+         (fl (int-dom-val f x (- p d) vals)) (fr (int-dom-val f x (+ p d) vals))
+         (Fl (int-dom-val F x (- p d) vals)) (Fr (int-dom-val F x (+ p d) vals)))
+    (and (pair? fl) (pair? fr) (pair? Fl) (pair? Fr)
+         (int-dom-finite? fl) (int-dom-finite? fr) (int-dom-finite? Fl) (int-dom-finite? Fr)
+         (int-dual-real? fl) (int-dual-real? fr)
+         (<= (abs (- (car Fr) (car Fl))) (* 10 2 d (+ 1 (abs (car fl)) (abs (car fr))))))))
+
+(define (int-dom-removable-verdict? F f x p vals)
+  (every? (lambda (d)
+          (let* ((q (+ p d)) (fv (int-dom-val f x q vals)) (Fq (int-dom-val F x q vals)))
+            ; конечность F в соседней точке — явно: вердикт 'ok при F = ±inf выходит из сравнения с nan (nan < допуск)
+            (and (pair? fv) (int-dom-finite? fv) (int-dual-real? fv)
+                 (pair? Fq) (int-dom-finite? Fq)
+                 (member? (int-F-point-verdict F f x q vals) '(ok okw)))))
+        (list (/ (max 1 (abs p)) -1000) (/ (max 1 (abs p)) 1000))))
+
+; log(u + √(u²)) при u < 0: аргумент в double — шум ±1 ulp (log от 1e-15 выглядит конечным значением), точка (рационального
+; p) судится ТОЧНО: подстановка и simplify дают (log 0). Только для ответов с радикалом внутри log (иначе simplify на каждой
+; точке — лишняя цена); любая ошибка точной подстановки — «не знаю», не отказ.
+(define (int-dom-log-radical? e)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) 'log) (= (length e) 2) (int-dom-has-radical? (cadr e))) #t)
+        (else (any? int-dom-log-radical? (cdr e)))))
+(define (int-dom-has-radical? e)
+  (cond ((not (pair? e)) #f)
+        ((equal? (car e) 'sqrt) #t)
+        ((and (equal? (car e) '^) (= (length e) 3) (number? (caddr e)) (not (integer? (caddr e)))) #t)
+        (else (any? int-dom-has-radical? (cdr e)))))
+(define (int-dom-has-log0? e)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) 'log) (= (length e) 2) (equal? (cadr e) 0)) #t)
+        (else (any? int-dom-has-log0? (cdr e)))))
+(define (int-dom-exact-num? v) (and (number? v) (member? (type-of v) '(integer rational))))
+(define (int-dom-exact-undef? F x p vals)
+  (and (int-dom-log-radical? F) (int-dom-exact-num? p)
+       (every? (lambda (v) (int-dom-exact-num? (cadr v))) vals)
+       (try (int-dom-has-log0? (simplify (subst (cons (list x p) vals) F))) (lambda (er) #f))))
+
+; степень с целым показателем |n| > 300 (x^2022): в точках сетки выходит из диапазона double (3,7^2022 = ∞, 0,3^2022 = 0) — судить нечем
+(define (int-dom-huge-pow? e)
+  (cond ((not (pair? e)) #f)
+        ((and (equal? (car e) '^) (= (length e) 3) (integer? (caddr e)) (> (abs (caddr e)) 300)) #t)
+        (else (any? int-dom-huge-pow? (cdr e)))))
+
+(define (int-domain-status F f x)
+  (if (or (int-ell-answer? F) (int-dom-huge-pow? F) (int-dom-huge-pow? f))
+      'skip
+      (let ((r1 (try (int-dom-status-set F f x int-test-params) (lambda (er) 'skip))))
+        (if (equal? r1 'skip)
+            (try (int-dom-status-set F f x (car int-numchk-params-neg)) (lambda (er) 'skip))
+            r1))))
+
+; #t — ответ определён и верен на всей области вещественности f (или судить нечем)
+(define (int-domain-ok? F f x)
+  (not (member? (int-domain-status F f x) '(undef bad))))
+
 ; вещественный корень знаменателя в [a, b] (для символьных пределов — любой вещественный корень)
 (define (int-singular? e x a b)
   (let ((den (try (denom e) (lambda (err) 1))) (na (int-num a)) (nb (int-num b)))

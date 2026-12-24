@@ -110,17 +110,38 @@
     (and (= (rs-deg (caddr e)) 0)
          (map (lambda (c) (rs-to-expr (rs-rem (rs-mul c (car e)) Q) rs-z)) zs))))
 
+; RISCH.RESULTANT: корни Q — константы c ∈ K (все множители Q линейны по z): S_c = НОД(d, a − c·Dd) считается прямо над K[θ]
+; (Бронштейн, «Symbolic Integration I», теорема 5.6.1 и ЛРТ 5.6: Sᵢ = gcd(d, a − cᵢ·Dd)), без ПРС над K[z]; m — кратность множителя в R
+; (deg S_c обязан равняться m). Результат — унитарный S ∈ (K[z]/(Q))[θ] (склейка S_c интерполяцией Лагранжа по корням: Σ S_c·Π_{c'≠c}(z − c')/(c − c'),
+; вид пары (Q S) тот же, что у пути ПРС) или #f (есть нелинейный множитель, НОД другой степени — прежний путь).
+(define (rs-lagrange-weight cs c)                                        ; Π_{c'≠c} (z − c')/(c − c') как выражение от z
+  (cons '* (map (lambda (c2) (list '* (list '+ rs-z (list '* -1 c2)) (list '^ (list '+ c (list '* -1 c2)) -1)))
+                (filter (lambda (c2) (not (equal? c2 c))) cs))))
+(define (rs-lrt-linear-S d b Q m)
+  (let ((fl (try (cdr (factor-list (rs-to-expr Q rs-z))) (lambda (err) #f))))
+    (and fl (pair? fl)
+         (every? (lambda (fm) (equal? (degree (car fm) rs-z) 1)) fl)
+         (let* ((cs (map (lambda (fm) (rs-nf (list '* -1 (coeff (car fm) rs-z 0) (list '^ (coeff (car fm) rs-z 1) -1)))) fl))
+                (Ss (map (lambda (c) (rs-gcd d (rs-trim (map (lambda (e) (rs-nf (rs-subst-z e c))) b)))) cs)))
+           (and (every? (lambda (S) (= (rs-deg S) m)) Ss)
+                (if (null? (cdr cs))
+                    (car Ss)
+                    (let ((ws (map (lambda (c) (rs-lagrange-weight cs c)) cs)))
+                      (map (lambda (i) (rs-nf (cons '+ (map2 (lambda (S w) (list '* (nth S i) w)) Ss ws))))
+                           (range (+ m 1))))))))))
+
 ; пары (Q S) по бесквадратным множителям R: (list-of-(Q S) элементарно?) или #f
-(define (rs-lrt-entries tw d prs fs lower)
+(define (rs-lrt-entries tw d b prs fs lower)
   (if (null? fs)
       (list '() #t)
       (let* ((f (car (car fs))) (m (cadr (car fs))) (Q (rs-gcd f (rs-kappa lower f)))
-             (rest (rs-lrt-entries tw d prs (cdr fs) lower)))
+             (rest (rs-lrt-entries tw d b prs (cdr fs) lower)))
         (cond ((not rest) #f)
               ((< (rs-deg Q) 1) (list (car rest) #f))
               (else
-               (let* ((mem (if (= m (rs-deg d)) (rs-monic d) (rs-prs-member (if (pair? prs) prs (prs)) m)))
-                      (S (and mem (if (= m (rs-deg d)) mem (rs-reduce-member mem Q)))))
+               (let* ((lin (and (not (= m (rs-deg d))) (rs-lrt-linear-S d b Q m)))
+                      (mem (and (not lin) (if (= m (rs-deg d)) (rs-monic d) (rs-prs-member (if (pair? prs) prs (prs)) m))))
+                      (S (or lin (and mem (if (= m (rs-deg d)) mem (rs-reduce-member mem Q))))))
                  (cond ((not S) (rs-unknown "ЛРТ: нет члена ПРС нужной степени или старший коэффициент необратим по модулю Q" (list m Q)))
                        (else (list (cons (list Q S) (car rest))
                                    (and (cadr rest) (= (rs-deg Q) (rs-deg f))))))))))))
@@ -138,6 +159,49 @@
                0
                (rs-nf (list '* (if (= (remainder (* da db) 2) 1) -1 1) (list '^ (car b) (- da (rs-deg r))) (rs-resultant b r))))))))
 
+; RISCH.RESULTANT: R(z) = res_θ(d, b(z)) по значениям z (Кох-Коэн: вычисление–интерполяция; Бронштейн, «Symbolic Integration I», §5.6 и
+; гл. 1 — результант как многочлен по параметру). b линейна по z, d унитарен степени n ⇒ deg_z R ≤ n: n+1 значений z = 0, 1, 2, …, в каждом
+; Евклид над K без z (коэффициенты — рациональные функции двух переменных, а не трёх). Значение z, на котором падает θ-степень b, пропускается
+; (результант по формальной степени отличался бы множителем). Ньютон по разделённым разностям; ответ — выражение от z.
+(define (rs-subst-poly p z0) (rs-trim (map (lambda (e) (rs-nf (rs-subst-z e z0))) p)))
+(define (rs-resultant-points d b n z0 acc)                               ; n точек, начиная с z0 → ((z . значение) …)
+  (if (<= n 0)
+      (reverse acc)
+      (let ((bc (rs-subst-poly b z0)))
+        (if (and (pair? bc) (= (rs-deg bc) (rs-deg b)))
+            (rs-resultant-points d b (- n 1) (+ z0 1) (cons (cons z0 (rs-resultant d bc)) acc))
+            (rs-resultant-points d b n (+ z0 1) acc)))))
+; Лагранж по целым узлам: Lᵢ(z) = Πⱼ≠ᵢ (z − xⱼ)/(xᵢ − xⱼ) — коэффициенты числа, поэтому на коэффициент результанта приходится один together
+; (а не O(n²) сложений/умножений над выражениями, как в форме Ньютона: 8689 — 2,5 с на сборку).
+(define (rs-poly-times-z-minus p r)                                      ; p — числа по убыванию степени; p·(z − r)
+  (map2 + (append p '(0)) (cons 0 (map (lambda (c) (* -1 r c)) p))))
+(define (rs-lagrange-basis xs xi)                                        ; Lᵢ как числа по убыванию степени
+  (let loop ((rest xs) (p (list 1)) (den 1))
+    (cond ((null? rest) (map (lambda (c) (/ c den)) p))
+          ((= (car rest) xi) (loop (cdr rest) p den))
+          (else (loop (cdr rest) (rs-poly-times-z-minus p (car rest)) (* den (- xi (car rest))))))))
+(define (rs-interpolate xs ys)                                           ; многочлен K[z] (список по убыванию степени) по значениям ys в узлах xs
+  (let ((ls (map (lambda (xi) (rs-lagrange-basis xs xi)) xs)))
+    (rs-trim (map (lambda (k) (rs-nf (cons '+ (map2 (lambda (y l) (list '* y (nth l k))) ys ls))))
+                  (range (length xs))))))
+(define (rs-resultant-interp d b)
+  (let ((pts (rs-resultant-points d b (+ (rs-deg d) 1) 0 '())))
+    (if (< (length pts) 2)
+        (rs-resultant d b)
+        (rs-to-expr (rs-interpolate (map car pts) (map cdr pts)) rs-z))))
+; Евклид в K(z)[θ] быстрее, пока нет разбухания коэффициентов по z (3 с-переменных выражения), и многократно дороже на башнях с
+; константными ядрами (hebisch/7783: Евклид ≈ 10 с, по значениям ≈ 3 с; 1034, 8689: Евклид ≈ 1 с, по значениям 3–8 с). Сначала Евклид
+; с детерминированным бюджетом работы (24 млн ед. = 1 номинальная секунда ≈ 2 с стены; Евклид на 1034 — 12 млн, 8689 — 5 млн, 7783 —
+; 156 млн), исчерпан — вычисление по значениям; обе ветви точны, порог — не математический, а соотношение стоимости двух способов.
+(define rs-resultant-direct-work 24000000)
+; Результат Евклида принимается только многочленным по z: у hebisch/5219 (θ₁ и exp 9 в коэффициентах) together не сокращает частное, остаётся
+; (многочлен)·(многочлен)⁻¹ с z в знаменателе — rs-from-expr отказывает; интерполяция даёт многочлен.
+(define (rs-resultant-z d b)
+  (let* ((r (call-with-work-limit #f rs-resultant-direct-work (lambda () (rs-resultant d b)))))
+    (if (and (equal? (car r) 'ok) (not (contains-sym? (denom (cadr r)) rs-z)))
+        (cadr r)
+        (rs-resultant-interp d b))))
+
 ; (rs-residue-reduce tw a d) → ((( Q S) …) элементарно?) | #f
 ; d унитарен/бесквадратен/нормален; многочленная часть a div d отбрасывается (её интегрирует драйвер). Q — многочлен от z (список
 ; коэффициентов в K, унитарный), S — унитарный многочлен K[θ] (список выражений от z, коэффициенты по модулю Q). Пусто — вычетов нет.
@@ -151,7 +215,7 @@
                ; считается по требованию и один раз (hebisch/1353, 7783: единственный лог, ПРС 15–26 с была не нужна)
                (prs-memo #f)
                (prs (lambda () (if (not prs-memo) (set! prs-memo (list (rs-prs d b)))) (car prs-memo)))
-               (res (rs-resultant d b)))
+               (res (rs-resultant-z d b)))
           (if (rs-zero? res)
               (begin (set! rs-lrt-last '()) (rs-unknown "ЛРТ: результант равен нулю" d))
               (let* ((R (rs-monic (rs-from-expr res rs-z))) (sf (rs-sqfree R)))
@@ -163,7 +227,7 @@
                                          (rs-deg (rs-gcd (car fm) (rs-kappa lower (car fm))))
                                          (rs-deg (car fm))))
                                  (cdr sf))))
-                (rs-lrt-entries tw d prs (cdr sf) lower)))))))
+                (rs-lrt-entries tw d b prs (cdr sf) lower)))))))
 
 ; ---------- сборка ответа ----------
 ; Σ_{Q(z)=0} z·log S(z, θ) для одной пары: линейные множители Q над ℚ(параметры) — явные a·log S(a, θ); остальное — root-sum по tv

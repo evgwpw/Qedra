@@ -5065,19 +5065,17 @@
 (define (rubi-expand-integrand-top u rest)
   (cond ((equal? (length rest) 1) (rubi-expand-integrand-2 u (car rest)))
         ((equal? (length rest) 2)
-         ; RUBI.ELL1.4: IUF.m:3384-3385 ExpandIntegrand[u,v,x] = DistributeOverTerms[u, ExpandIntegrand[v,x], x]:
-         ; раскладывается только v, u остаётся множителем каждого слагаемого. Раньше раскрывалось всё произведение u*v,
-         ; и (a + c x^4)^p (d/(d^2 - e^2 x^4) - e x^2/(...))^1 (1.2.2.3 #98) оставалось произведением с множителем-суммой
-         ; (PolyQ его не принимал: 1.1.3.7 #45, 1.1.1.6 #7).
-         ; Когда ExpandIntegrand[v,x] не дала суммы, сохраняется прежний путь (раскрытие u*v, apart): наш
-         ; ExpandIntegrand[v,x] охватывает не все ветви IUF.m, и без запасного пути терялись ответы 1.1.3.4 (716 и др.).
-         ; Распределение по IUF.m включается, только если прежний путь не дал суммы: там, где раскрытие u*v уже
-         ; давало сумму, разложение иное (апарт по u*v) и ответы 1.1.3.4 (716 и др.) держатся на нём.
-         (let* ((v (car rest)) (x (cadr rest)) (old (rubi-expand-integrand-2 (list '* u v) x)))
-           (if (rubi-sumq old)
-               old
-               (let ((w (rubi-expand-integrand-2 v x)))
-                 (if (rubi-sumq w) (rubi-distribute-over-terms u w x) old)))))
+         ; IUF.m:3384-3385 ExpandIntegrand[u,v,x] = DistributeOverTerms[u, ExpandIntegrand[v,x], x]:
+         ; раскладывается только v, u остаётся множителем каждого слагаемого.
+         ; RUBI-36: порядок источника — сначала ExpandIntegrand[v,x]. Прежний запасной путь (раскрытие u*v,
+         ; apart) брался ПЕРВЫМ, если давал сумму: для 1.2.2.3 #98 v = (d/(d^2-e^2 x^4) - e x^2/(d^2-e^2 x^4))
+         ; после d=1,e=-1 сворачивался в 1/(1-x^2), apart давал -1/2/(x-1) + 1/2/(x+1), и исходные слагаемые
+         ; с (1-x^4) терялись (185/186/187 — класс Appell F1). Теперь ExpandExpression полон
+         ; (с ExpandCleanup/CollectReciprocals), ExpandIntegrand[v,x] возвращает исходные два слагаемых.
+         (let* ((v (car rest)) (x (cadr rest)) (w (rubi-expand-integrand-2 v x)))
+           (if (rubi-sumq w)
+               (rubi-distribute-over-terms u w x)
+               (rubi-expand-integrand-2 (list '* u v) x))))
         (else u)))
 
 ; DistributeOverTerms[u,v,x] (IUF.m:3388-3392): u*FreeTerms[v] + u*Nonfree-слагаемые. MergeMonomials не применяется
@@ -5330,6 +5328,13 @@
 (define (rubi-expand-integrand-2 u x)
   (cond ((not (contains-sym? u x)) u)
         ((rubi-ei-binom-neg-even-parts u x) (rubi-ei-binom-neg-even u x))
+        ; IUF.m:3412-3416: ExpandIntegrand[u^p, x] = ExpandCleanup[Expand[u^p, x]] при SumQ[u] && IGtQ[p, 0].
+        ; RUBI-36: (d/(d^2-e^2 x^4) - e x^2/(d^2-e^2 x^4))^(-q) при q = -2, -3 (1.2.2.3 #98, задачи 186/187)
+        ; — степень суммы; без ветви ExpandIntegrand[v,x] раскладывал 1/(1-x^2)^k по (x±1) и терял (1-x^4).
+        ((and (pair? u) (equal? (car u) '^) (= (length u) 3)
+              (integer? (caddr u)) (> (caddr u) 0)
+              (pair? (cadr u)) (equal? (car (cadr u)) '+))
+         (rubi-expand-cleanup (rubi-expand-expression u x) x))
         ; IUF.m:3604-3607: 1/(a+b*u^n) по корням двучлена: при r/s=Sqrt[-a/b]
         ;   1/(a+b*z^n) = r/(2*a*(r-s*z^(n/2))) + r/(2*a*(r+s*z^(n/2))), FreeQ[{a,b},x] && IGtQ[n/2,0].
         ; Без этой ветви ExpandIntegrand не раскладывал 1/(a+c*x^2): /365 (e+f*x)^n/(x*(a+c*x^2))
@@ -5494,11 +5499,13 @@
               (integer? (caddr u)) (> (caddr u) 0) (rubi-linear-match-q (cadr u) x))
          (expand u))
         (else
-         ; последняя ветвь первоисточника: ExpandExpression, если получилась сумма
-         (let ((a (rubi-ei-apart u x)))
-           (if a a
-               (let ((v (rubi-expand-expression-general u x)))
-                 (if (rubi-sumq v) v u)))))))
+         ; IUF.m:3762-3773: ExpandIntegrand[u,x] = ExpandExpression[u,x], если сумма; иначе u.
+         ; RUBI-36: ExpandExpression берётся целиком (с ExpandCleanup/CollectReciprocals внутри):
+         ; прежний обход через сырой rubi-ei-apart возвращал сумму до ExpandCleanup, и пара
+         ; -1/2/(x-1) + 1/2/(x+1) не сворачивалась обратно в 1/(1-x^2) — ExpandIntegrand терял
+         ; исходные слагаемые с (1-x^4) (185/186/187 и др. класс Appell F1).
+         (let ((v (rubi-expand-expression-general u x)))
+           (if (rubi-sumq v) v u)))))
 ; --- SmartApart (Rubi/IntegrationUtilityFunctions.m, стр. 3897) ---
 ; Встроенный apart не раскладывает дроби с символьными коэффициентами (a, b), поэтому
 ; разложение на простейшие сделано своим методом неопределённых коэффициентов:
@@ -6308,7 +6315,14 @@
         ; (ActivateTrig) давал форму, которую не узнавали 4.7.6 #19 и др. (4.1.10/323).
         ((or (member? (car u) (rubi-trig-heads)) (member? (car u) (rubi-inert-trig-heads))
              (member? (car u) (rubi-hyperbolic-heads))) #t)
-        ((and (equal? (car u) '^) (= (length u) 3) (number? (caddr u))) (rubi-together-form-q (cadr u)))
+        ; RUBI-37: степень с НЕчисловым показателем (x^(2 n), (a+c x^(2 n))^p) — атом для Together источника:
+        ; Together[3 d e^2 x^(2 n)/(d^2 - e^2 x^(2 n))^3] показатель (d^2 - e^2 x^(2 n))^3 не раскрывает
+        ; (дробь не рациональна по x при символьном n). Наш together раскрывал знаменатель в
+        ; (d^6 + 3 d^2 e^4 x^(4 n) - 3 d^4 e^2 x^(2 n) - e^6 x^(6 n))^-1 — и слагаемые ExpandCleanup
+        ; переставали быть (c + d x^n)^q: 1.2.3.3 #48 (стр. 52) -> 1.1.3.4 #78 (AppellF1) не срабатывал,
+        ; шёл цикл 9.3 #12/#63 (1.2.3.3/64, 90, 91 — условие #82 «EqQ[mn,-n]» отказывало только на
+        ; раскрытой форме). Проверяем только основание — оно тоже должно быть «чистым».
+        ((and (equal? (car u) '^) (= (length u) 3)) (rubi-together-form-q (cadr u)))
         ; RUBI.2.3.102: E^v (v не число) — атом для Together источника; together ядра раскрывал степень суммы
         ; в знаменателе ((1 - E^(2v))^-2 -> 1 - 2 E^(2v) + E^(4v)), а Together источника её сохраняет
         ((and (equal? (car u) '^) (= (length u) 3) (equal? (cadr u) 'E)) #t)
@@ -6341,42 +6355,50 @@
               (else (loop (cdr fs) (+ i 1)))))
       #f))
 
+; CollectReciprocals — IUF.m:3805, 3824-3832: e/(a+b x) + f/(c+d x) при b c+a d=0 сворачивается обратно
+; в дробь со знаменателем a c+b d x^2. RUBI-36: два исправления по источнику:
+; (1) образец u_ + e_/(a_+b_.*x_) + f_/(c_+d_.*x_) при u = 0 (Plus сопоставляется с нулём на месте
+;     отсутствующего слагаемого) применим и к ДВУМ слагаемым — прежняя ограда (< n 3) пару не сворачивала;
+; (2) поиск пары (loop2) возвращает найденное (j, новый член), а не уходит во внешний цикл изнутри ветви
+;     cond — прежняя вложенная структура теряла значение свёртки.
+; Зачем (185: (b x^4+1)^p/(1-x^2)): Apart даёт -1/2/(x-1) + 1/2/(x+1), ExpandCleanup обязан свернуть пару
+; обратно в 1/(1-x^2) — тогда ExpandExpression отдаёт не-сумму, ExpandIntegrand оставляет исходные два
+; слагаемых с (1-x^4) → 1.1.3.3 #61 (стр. 68) и 1.1.3.4 #78 (стр. 82) → appell-f1 (эталон корпуса).
 (define (rubi-collect-reciprocals u x)
-  (if (rubi-sumq u)
+  (if (not (rubi-sumq u))
+      u
       (let* ((ts (cdr u)) (n (length ts)))
         (let loop ((i 0))
-          (if (or (>= i n) (< n 3))
+          (if (>= i (- n 1))
               u
               (let ((pi (rubi-recip-linear-parts (nth ts i) x)))
-                (if pi
-                    (let loop2 ((j (+ i 1)))
-                      (if (>= j n)
+                (if (not pi)
+                    (loop (+ i 1))
+                    (let ((hit (let loop2 ((j (+ i 1)))
+                                 (if (>= j n)
+                                     #f
+                                     (let ((pj (rubi-recip-linear-parts (nth ts j) x)))
+                                       (if (not pj)
+                                           (loop2 (+ j 1))
+                                           (let* ((e (car pi)) (a (cadr pi)) (b (caddr pi))
+                                                  (f (car pj)) (c (cadr pj)) (d (caddr pj)))
+                                             (cond
+                                               ; EqQ[b c+a d,0] && EqQ[d e+b f,0]
+                                               ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
+                                                     (rubi-eqq (list '+ (list '* d e) (list '* b f)) 0))
+                                                (list j (list '/ (list '+ (list '* c e) (list '* a f))
+                                                              (list '+ (list '* a c)
+                                                                    (list '* b d (list '^ x 2))))))
+                                               ; EqQ[b c+a d,0] && EqQ[c e+a f,0]
+                                               ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
+                                                     (rubi-eqq (list '+ (list '* c e) (list '* a f)) 0))
+                                                (list j (list '/ (list '* (list '+ (list '* d e) (list '* b f)) x)
+                                                              (list '+ (list '* a c)
+                                                                    (list '* b d (list '^ x 2))))))
+                                               (else (loop2 (+ j 1)))))))))))
+                      (if (not hit)
                           (loop (+ i 1))
-                          (let ((pj (rubi-recip-linear-parts (nth ts j) x)))
-                            (if (not pj)
-                                (loop2 (+ j 1))
-                                (let* ((e (car pi)) (a (cadr pi)) (b (caddr pi))
-                                       (f (car pj)) (c (cadr pj)) (d (caddr pj)))
-                                  (cond
-                                    ; EqQ[b c+a d,0] && EqQ[d e+b f,0]
-                                    ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
-                                          (rubi-eqq (list '+ (list '* d e) (list '* b f)) 0))
-                                     (rubi-cr-continue ts i j
-                                                       (list '/ (list '+ (list '* c e) (list '* a f))
-                                                             (list '+ (list '* a c)
-                                                                   (list '* b d (list '^ x 2))))
-                                                       x))
-                                    ; EqQ[b c+a d,0] && EqQ[c e+a f,0]
-                                    ((and (rubi-eqq (list '+ (list '* b c) (list '* a d)) 0)
-                                          (rubi-eqq (list '+ (list '* c e) (list '* a f)) 0))
-                                     (rubi-cr-continue ts i j
-                                                       (list '/ (list '* (list '+ (list '* d e) (list '* b f)) x)
-                                                             (list '+ (list '* a c)
-                                                                   (list '* b d (list '^ x 2))))
-                                                       x))
-                                    (else (loop2 (+ j 1))))))))))
-                    (loop (+ i 1))))))
-      u))
+                          (rubi-cr-continue ts i (car hit) (cadr hit) x))))))))))
 
 (define (rubi-cr-continue ts i j newterm x)
   (let ((others (let loop ((l ts) (k 0) (acc '()))

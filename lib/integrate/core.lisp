@@ -686,6 +686,22 @@
                (equal? (cadr (car c)) (int-unevaluated e x '()))))
         (conditions)))
 
+; TOGETHER.PRE (TO.DEEP, mit_bee_official/228): правило — приводить к общему знаменателю ДО разложения на простейшие.
+; Сумма рациональных по x дробей (≥ 2 слагаемых с x в знаменателе), у которой форма с общим знаменателем (together)
+; проще суммы (меньше узлов: слагаемые сократились), интегрируется как одна дробь: без этого apart/подстановки в
+; int-rational/int-usub работают на несокращённой форме (знаменатель степени 2020: 8,5 + 9,8 с и отказ).
+(define (int-together-pre e x d)
+  (and (op-expr? e) (equal? (car e) '+) (> (length e) 2)
+       (int-rational? e x)
+       (let* ((dens (map (lambda (t) (denom (together t))) (cdr e)))
+              (xd (filter (lambda (q) (not (x-free? q x))) dens)))
+         (and (>= (length xd) 2)
+              (let ((tg (together e)))
+                (and (not (equal? tg e))
+                     (< (int-size tg) (int-size e))
+                     (with-step ('int-rewrite "Сумма дробей приведена к общему знаменателю" (int-form e x) :after int-p)
+                       (int-go tg x d))))))))
+
 (define (int-go e x d)
   (cond ((x-free? e x)
          (with-step ('int-table "Интеграл постоянной" (int-form e x) :comment "∫ c dx = c·x" :after int-p)
@@ -708,6 +724,8 @@
                   ; чётное R(x², √P₁, √P₂) на вложенном шаге (остаток «по частям»: ∫dx/(√(x²+c)√(x²+d)) — эллиптика): Rubi, 2 с
                   (and (> d 0) int-rubi-enabled (int-two-rad? e) (int-algebraic-in? e x)
                        (int-guard (lambda () (int-rubi-nested e x))))
+                  ; TOGETHER.PRE: сумма рациональных дробей, сократимая при приведении к общему знаменателю, — одной дробью
+                  (and (= d 0) (int-guard (lambda () (int-together-pre e x d))))
                   ; R3 (mixed.lisp): радикал над exp/log — смешанный случай до каскада; доказанный отказ
                   ; верхней формы (int-none-proved) каскад не гоняет — ответ всё равно невычисленная форма
                   (and (= d 0) (int-guard (lambda () (int-mixed e x d))))

@@ -368,6 +368,10 @@
                     (record-condition
                      (list 'risch-nonelementary (int-unevaluated e x '()))
                      "эллиптический интеграл первого рода: элементарной первообразной нет (Лиувилль); ответ — через F"))
+                ; DISC.COND: радиканд с параметрами бесквадратен генерически — условие дискриминанта (alg-note-disc!)
+                (let ((sr (try (alg-single-radical e) (lambda (err) #f))))
+                  (if (and sr (member? (car f) '(f1 f cubic cubab cubreal f2 f3)) (polynomial? (car sr) x))
+                      (alg-note-disc! (car sr) x)))
                 ans))))))
 
 (int-add-strategy int-elliptic)

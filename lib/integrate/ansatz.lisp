@@ -63,7 +63,11 @@
 ; Приёмка ответа: int-check по исходному f0; если проходит только по нормализованному f (запись sqrt и т. п.),
 ; дополнительно — численная проверка самого F против f0 (обязательно 'ok, не 'skip): нормализация может
 ; потерять ветвь (√(x−1)·√(1/(x−1)) → 1, а при x < 1 это −1; анзац давал x + 1 — ложный ответ).
+; ANSATZ.DOMAIN: сверх того ответ обязан быть определён и верен на всей области вещественности f (int-domain-ok?,
+; check.lisp): 1/3·log(3x − 2 + √Q) для 1/√Q верен лишь при x > 2/3 — отказ, поиск идёт дальше.
 (define (an-accept? F f0 f x)
+  (and (an-accept-pointwise? F f0 f x) (int-domain-ok? F f0 x)))
+(define (an-accept-pointwise? F f0 f x)
   (or (int-check F f0 x)
       (and (int-check F f x)
            (let ((old *check-numeric-F*))

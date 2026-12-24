@@ -263,6 +263,11 @@
               ((not (int-check-F-final-ok? res e0 x))
                (attempt-fail "ответ не проходит численную проверку самого F (ветвь/знак) — отказ")
                #f)
+              ; DOMAIN.ALL: ответ определён и F′ = f на ВСЕЙ области вещественности подынтегральной (одна приёмка для ступеней
+              ; каскада; ответ Rubi — int-rubi-first / поиск движка — не судится: это ответ источника, правило сверки с ним — отдельное решение)
+              ((not (try (int-domain-ok? res e0 x) (lambda (err) #t)))
+               (attempt-fail "ответ не определён или не верен на части области вещественности подынтегральной — отказ")
+               #f)
               (else res)))))
 
 ; Доказанный отказ верхней формы стратегией, не входившей в int-go напрямую (кружной путь каскада: Чебышёв, алгебраика
@@ -935,9 +940,96 @@
   (if int-rubi-step-limit
       (rubi-integrate-within-steps f x (or int-rubi-time-ceiling (* 5 limit)) (int-rubi-steps-for limit))
       (rubi-integrate-within f x limit)))
-(define (int-rubi-call f x limit)
+(define (int-rubi-call-raw f x limit)
   (let ((r (int-rubi-within f x limit)))
     (and r (int-sf-canon (int-sf-prefer-table r f x)))))
+
+; RUBI.STEPS: при включённом журнале шаги правил (рамки rubi-step движка) собираются отдельно и переносятся в журнал только
+; при ответе — без неудачных попыток: правила с отказом (rubi-no-rule/unknown/…) и с ответом, отвергнутым проверкой, не показываются
+; (движок пишет рамку до проверки; отвергнутые ответы — rubi::*rubi-rejected*). Цепочка длиннее int-rubi-steps-cap правил
+; сжимается в одну запись «ещё N правил: #a ×k, …». Без журнала — прямой вызов (ни времени, ни поведения не меняется).
+(define int-rubi-steps-cap 40)
+(define int-rs-left 0)
+(define int-rs-omit '())
+
+(define (int-rubi-call f x limit)
+  (if (not (step-log-enabled?))
+      (int-rubi-call-raw f x limit)
+      (begin
+        (set! rubi::*rubi-rejected* '())
+        (let ((cap (capture-step-log (lambda () (int-rubi-call-raw f x limit)))))
+          (set! int-rs-left int-rubi-steps-cap)
+          (set! int-rs-omit '())
+          (set! int-rs-var x)
+          (for-each int-rs-replay-one (cadr cap))
+          (int-rs-flush-omitted)
+          (set! rubi::*rubi-rejected* '())
+          (car cap)))))
+
+(define (int-rs-rule? st) (equal? (nth st 0) 'rubi-step))
+
+(define (int-rs-failed? st)
+  (and (int-rs-rule? st)
+       (let ((title (nth st 1)) (a (nth st 4)))
+         (or (and (symbol? a) (member? a '(rubi-no-rule unknown unintegrable rubi-eval-error complex-infi)))
+             (and (pair? a) (rubi::rubi-tainted? a))
+             (any? (lambda (rj) (and (equal? (cdr rj) a)
+                                     (or (equal? (car rj) title) (equal? (string-append "Rubi " (car rj)) title))))
+                   rubi::*rubi-rejected*)))))
+
+; «Rubi 1.2.1.2 #93» → пояснение со ссылкой на источник: раздел и номер правила в его файле
+(define (int-rs-comment title)
+  "правило таблицы Rubi (порядок правил — как в источнике); «стало» — результат правила с уже найденными вложенными интегралами")
+
+(define (int-rs-omit-node! st)
+  (if (int-rs-rule? st)
+      (set! int-rs-omit
+            (if (assoc (nth st 1) int-rs-omit)
+                (map (lambda (p) (if (equal? (car p) (nth st 1)) (cons (car p) (+ (cdr p) 1)) p)) int-rs-omit)
+                (append int-rs-omit (list (cons (nth st 1) 1))))))
+  (for-each int-rs-omit-node! (nth st 6)))
+
+(define (int-rs-flush-omitted)
+  (if (pair? int-rs-omit)
+      (record-step 'rubi-omitted
+                   (string-append "Rubi: ещё " (to-string (foldl (lambda (acc p) (+ acc (cdr p))) 0 int-rs-omit)) " правил")
+                   (string-join (map (lambda (p) (string-append (nth (string-split (car p) " ") 2)
+                                                                " раздела " (nth (string-split (car p) " ") 1)
+                                                                (if (> (cdr p) 1) (string-append " ×" (to-string (cdr p))) "")))
+                                     int-rs-omit)
+                                ", ")
+                   "" "" 'detail)))
+
+; «до»/«после» правила — во внутренней записи движка (E как символ, эллиптические функции с параметром m, переменная x):
+; те же возвраты, что делает rubi-integrate* с ответом (rubi-restore-e, rubi-fold-log-e, rubi-ell-convert), и имя переменной вызова
+(define int-rs-var 'x)
+(define (int-rs-out e)
+  (let ((r1 (rubi::rubi-fold-log-e (rubi::rubi-restore-e e))))
+    (if (rubi::rubi-has-ell? r1) (rubi::rubi-ell-convert r1) r1)))
+(define (int-rs-fix e)
+  (let ((o (try (int-rs-out e) (lambda (err) e))))
+    (if (equal? int-rs-var 'x) o (try (rubi::rubi-rename o (list (cons 'x int-rs-var))) (lambda (err) o)))))
+(define (int-rs-fix-before b)
+  (if (and (pair? b) (= (length b) 2) (symbol? (car b)))
+      (list (string->symbol (string-append "int/d" (to-string int-rs-var))) (int-rs-fix (cadr b)))
+      b))
+
+(define (int-rs-replay-one st)
+  (cond ((int-rs-failed? st) #f)
+        ; не рамка правила (проверки int-check — differentiation, внутренние решатели движка): сама в журнал не идёт,
+        ; правила Rubi внутри неё поднимаются на уровень выше
+        ((not (int-rs-rule? st)) (for-each int-rs-replay-one (nth st 6)))
+        ((<= int-rs-left 0) (int-rs-omit-node! st))
+        (else
+         (set! int-rs-left (- int-rs-left 1))
+         ; пояснение «что такое шаг rubi-step» — только у первого правила вызова (на каждом оно только шумит)
+         (let ((cm (if (= int-rs-left (- int-rubi-steps-cap 1)) (int-rs-comment (nth st 1)) ""))
+               (b (int-rs-fix-before (nth st 3))) (a (int-rs-fix (nth st 4))))
+           (if (null? (nth st 6))
+               (record-step (nth st 0) (nth st 1) cm b a (nth st 5))
+               (call-with-step (nth st 0) (nth st 1) b
+                               (lambda () (for-each int-rs-replay-one (nth st 6)) a)
+                               cm (nth st 5)))))))
 ; ответ Rubi в комплексной записи (%i, e^(±iπ/2)·Γ(0, ±i·u) вместо Ci/Si) — если таблица спецфункций Риша (Ei, li, Si, Ci)
 ; даёт вещественный ответ на ту же задачу и он проходит int-check, берётся он (∫cos 3x/x = Ci(3x), а не сумма Γ(0, ±3ix))
 (define (int-sf-prefer-table r f x)
@@ -1022,6 +1114,8 @@
                   (int-guard-raw (lambda () (if poles-only (int-sf-poles f x) (int-ansatz f x)))))))
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
               (or (not proved) (int-has-special? r))
+              ; ANSATZ.DOMAIN: ответ любого пути анзаца (полюса, Эрмит, √параметра) — на всей области вещественности f
+              (int-domain-ok? r f x)
               (begin (if proved (int-drop-ne-conditions)) r)))))
 
 ; INT.ANSATZ.7: метод Блейка (integrate/blake.lisp) — радикал от многочлена степени > 2: подстановка Лорана u = s(x)/x^k сводит
@@ -1232,12 +1326,22 @@
 
 ; ответ Rubi r после доказанной неэлементарности f: спецфункция — снять risch-nonelementary и записать шаг;
 ; элементарный ответ — условие-дефект risch-rubi-conflict
+; RUBI.STEPS: кто доказал неэлементарность — по причине условия risch-nonelementary (Трагер — алгебраическая ступень,
+; Чебышёв — биномиальные дифференциалы, Лиувилль — эллиптика первого рода); без условия (таблица Риша, предпроверка) — Риш
+(define (int-ne-prover-name)
+  (let ((cs (filter (lambda (c) (and (pair? (car c)) (equal? (car (car c)) 'risch-nonelementary))) (conditions))))
+    (let ((why (if (pair? cs) (to-string (cadr (car (reverse cs)))) "")))     ; последнее условие — от текущего вызова
+      (cond ((string-contains? why "Трагер") "Трагер")
+            ((string-contains? why "Чебышёв") "Чебышёв")
+            ((string-contains? why "Лиувилль") "Лиувилль")
+            (else "Риш")))))
+
 (define (int-rubi-after-proof f x r)
   (if (int-has-special? r)
-      (begin
+      (let ((who (int-ne-prover-name)))
         (int-drop-ne-conditions)
         (record-step 'rubi "Правила Rubi"
-                     "элементарной первообразной нет (Риш) → ответ через спецфункции (Rubi)"
+                     (string-append "элементарной первообразной нет (" who ") → ответ через спецфункции (Rubi)")
                      (int-form f x) r 'main))
       (record-condition (list 'risch-rubi-conflict (int-unevaluated f x '()))
                         "Rubi нашёл элементарную первообразную, хотя неэлементарность доказана — проверить доказательство")))

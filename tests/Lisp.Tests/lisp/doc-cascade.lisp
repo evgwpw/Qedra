@@ -15,7 +15,7 @@
     int-go int-go-rewritten int-note-refusal int-final-capped int-tidy int-final int-log-branch-state
     int-check int-check-how int-check-F-final-ok? int-sf-real-final int-ansatz-ne
     int-call-with-budget int-call-with-budget-f int-budgeted int-guard int-strategy int-try-strategies
-    int-table-try int-go-exp-consts int-two-rad-odd int-rubi-nested int-mixed int-go-conj
+    int-table-try int-go-exp-consts int-two-rad-odd int-rubi-nested int-together-pre int-mixed int-go-conj
     rubi-integrate rubi-integrate* rubi-integrate-within-steps
     int-definite int-definite-nofloor int-definite-raw int-definite-raw1 int-definite-classic int-definite-core
     int-definite-new int-definite-special int-definite-residues int-definite-param-stage int-scan

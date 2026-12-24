@@ -14,6 +14,7 @@
   ("Rubi 3.5 #8" (* (^ (+ ?d. (* ?e. x)) ?m.) (^ (+ ?a. (* ?b. (log (* ?c. (^ ?RFx ?p.))))) ?n.)) #t (log) 2 () neutral)
   ("Rubi 3.5 #9" (/ (log (* ?c. (^ ?RFx ?n.))) (+ ?d (* ?e. (^ x 2)))) #t (+ log) 0 (2) neutral)
   ("Rubi 3.5 #10" (/ (log (* ?c. (^ ?Px ?n.))) ?Qx) #t (log) 0 () neutral)
+  ("Rubi 3.5 #11" (* ?RGx (^ (+ ?a. (* ?b. (log (* ?c. (^ ?RFx ?p.))))) ?n.)) #t (log) 1 () neutral)
   ("Rubi 3.5 #12" (* ?RGx (^ (+ ?a. (* ?b. (log (* ?c. (^ ?RFx ?p.))))) ?n.)) #t (log) 1 () neutral)
   ("Rubi 3.5 #13" (* ?RFx (+ ?a. (* ?b. (log ?u)))) #t (log) 1 () neutral)
   ("Rubi 3.5 #14" (* (^ (+ ?f. (* ?g. x)) ?m.) (log (+ 1 (* ?e. (^ (^ ?F (* ?c. (+ ?a. (* ?b. x)))) ?n.))))) #t (+ log) 2 () neutral)

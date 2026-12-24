@@ -99,7 +99,7 @@
 (define (int-powsubst-fallback f0 x)
   (let ((f (int-norm f0)))
     (and (not (int-ne-proved? f x))
-         (with-step ('int-substitution "Подстановка t^Q = L(x) (радикалы дробно-линейного выражения)"
+         (or (with-step ('int-substitution "Подстановка t^Q = L(x) (радикалы дробно-линейного выражения)"
                       (int-form f x)
                       :comment "t^Q = (A·x+B)/(C·x+D) (Q — НОК знаменателей дробных степеней L): радикалы уходят, интеграл по t берётся каскадом, ответ и доказательство переносятся обратно"
                       :after (lambda (v) (if v (int-p v) "")))
@@ -107,4 +107,117 @@
            (let* ((rr (int-call-with-budget int-powsubst-time-limit
                                             (lambda () (int-guard-raw (lambda () (int-powsubst f x)))))))
              (let ((r (and (pair? rr) (equal? (car rr) 'ok) (cadr rr))))
-               (and r (not (equal? r 'unknown)) r)))))))
+               (and r (not (equal? r 'unknown)) r))))
+             ; USUB.VERDICT: после отказа — перенос вердикта через замену x = ψ(u) (ответа не даёт, только условие)
+             (int-usub-verdict f0 f x)))))
+
+; ---------- USUB.VERDICT: перенос вердикта неэлементарности через замену переменной ----------
+; Замена u = φ(x) с обратной x = ψ(u) переводит ∫f dx в ∫g du, g(u) = f(ψ(u))·ψ′(u). Если для g доказано «элементарной первообразной
+; нет», то её нет и у f: F элементарна ⇒ F(ψ(u)) — элементарная первообразная g (ψ элементарна). Обратная ψ строится только для φ из
+; списка (uv-inv): x; c + φ₁, c·φ₁ (c ∈ ℚ); φ₁^r (r ∈ ℚ, r ≠ 0, 1, не чётное целое); √φ₁; exp φ₁; log φ₁; дробно-линейная (C ≠ 0).
+; Остальные φ — переноса нет. Проверки — общие с mx-transfer-ne! (mixed.lisp): g без x, константы ℚ (mx-flag-consts-h?), отображение
+; численно (mx-map-ok?); сверх них — точное равенство f = g(φ)·φ′ символьно (simplify до 0) и вердикт для ровно этой формы g
+; (условие risch-nonelementary от внутреннего integrate по u либо таблица Риша). Только условие: ответа ступень не даёт.
+(define uv-heads '(+ * ^ sqrt exp log sin cos tan cot sec csc sinh cosh tanh coth asin acos atan acot asinh acosh atanh acoth))
+(define int-usub-verdict-time-limit 5)   ; секунд на один кандидат
+(define uv-max-cands 3)
+(define uv-busy #f)                      ; защита от вложения: внутренний integrate по u ступень не запускает
+
+(define (uv-rat? c) (and (number? c) (rational-number? c)))
+
+(define (uv-inv-mobius phi x w)
+  (let ((mb (and (pair? phi) (member? (car phi) '(* ^)) (ips-mobius phi x))))
+    (and mb
+         (let ((A (nth mb 0)) (B (nth mb 1)) (C (nth mb 2)) (D0 (nth mb 3)))
+           (and (every? uv-rat? (list A B C D0)) (not (= C 0))
+                (simplify (list '/ (list '- B (list '* D0 w)) (list '- (list '* C w) A))))))))
+
+; x как выражение от w (φ(x) = w) или #f
+(define (uv-inv phi x w)
+  (cond ((equal? phi x) w)
+        ((or (not (pair? phi)) (x-free? phi x)) #f)
+        (else (or (uv-inv-mobius phi x w) (uv-inv-step phi x w)))))
+
+(define (uv-inv-step phi x w)
+  (let ((h (car phi)))
+    (cond ((member? h '(+ *))
+           (let ((cs (filter (lambda (t) (x-free? t x)) (cdr phi)))
+                 (vs (filter (lambda (t) (not (x-free? t x))) (cdr phi))))
+             (and (= (length vs) 1)
+                  (let ((c (simplify (cons h (cons (if (equal? h '+) 0 1) cs)))))
+                    (and (uv-rat? c) (or (equal? h '+) (not (= c 0)))
+                         (uv-inv (car vs) x (simplify (if (equal? h '+) (list '- w c) (list '/ w c)))))))))
+          ((and (equal? h '^) (= (length phi) 3) (x-free? (caddr phi) x))
+           (let ((r (caddr phi)))
+             (and (uv-rat? r) (not (= r 0)) (not (= r 1))
+                  (not (and (integer? r) (= (modulo r 2) 0)))
+                  (uv-inv (cadr phi) x (list '^ w (/ 1 r))))))
+          ((and (equal? h 'sqrt) (= (length phi) 2)) (uv-inv (cadr phi) x (list '^ w 2)))
+          ((and (equal? h 'exp) (= (length phi) 2)) (uv-inv (cadr phi) x (list 'log w)))
+          ((and (equal? h 'log) (= (length phi) 2)) (uv-inv (cadr phi) x (list 'exp w)))
+          (else #f))))
+
+; причина вердикта для g по u: текст условия внутреннего integrate | таблица Риша | #f
+(define (uv-proof-reason g u conds)
+  (let* ((key (list 'risch-nonelementary (int-unevaluated g u '())))
+         (hit (filter (lambda (c) (equal? (car c) key)) conds)))
+    (cond ((pair? hit) (cadr (car hit)))
+          ((int-guard-raw (lambda () (risch::rs-ne-known? (simplify (int-norm g)) u)))
+           "таблица Риша")
+          (else #f))))
+
+; приведение аргументов функций (и оснований степеней) к общему знаменателю: sin(1/(1 + (1−w)/w)) → sin(w) — simplify такого
+; не сворачивает; преобразование тождественное (рациональные аргументы), на проверку равенства f = g(φ)φ′ не влияет
+(define (uv-tog a) (if (pair? a) (try (simplify (together a)) (lambda (e) a)) a))
+(define (uv-canon e)
+  (if (pair? e)
+      (let* ((as (map uv-canon (cdr e)))
+             (n (simplify (cons (car e) (if (member? (car e) '(+ *)) as (map uv-tog as))))))
+        (if (equal? (car e) '+) (uv-tog n) n))
+      e))
+
+; проверки отображения: g без x, константы ℚ, f = g(φ)·φ′ — символьно (разность упрощается в 0) и численно (общий mx-map-ok?)
+(define (uv-map-ok? f x phi u g)
+  (and (mx-flag-xfree? g u x 'risch)
+       (mx-flag-consts-h? f x 1 g u uv-heads)
+       (equal? (try (simplify (uv-canon (list '+ f (list '* -1 (replace-expr g u phi) (diff x phi))))) (lambda (e) #f)) 0)
+       (mx-map-ok? f x 1 g u phi)))
+
+(define (uv-try f0 f x phi)
+  (let* ((u (int-fresh-t f x))
+         (psi (uv-inv phi x u))
+         (g (and psi (try (int-norm (uv-canon (simplify (list '* (replace-expr f x psi) (diff u psi))))) (lambda (e) #f)))))
+    (and g
+         (uv-map-ok? f x phi u g)
+         (let* ((rr (int-call-with-budget
+                     int-usub-verdict-time-limit
+                     (lambda ()
+                       (set! uv-busy #t)
+                       (unwind-protect
+                         (capture-conditions (lambda () (int-guard-raw (lambda () (integrate g u)))))
+                         (set! uv-busy #f)))))
+                (cc (and (pair? rr) (equal? (car rr) 'ok) (cadr rr)))
+                (why (and cc (uv-proof-reason g u (cadr cc)))))
+           (and why
+                (begin
+                  (record-step 'mx-transfer "Перенос отказа на исходный интеграл"
+                               (string-append "замена " (to-string u) " = " (alg-mp phi) " (обратная x = " (alg-mp psi)
+                                              " элементарна): ∫ f dx = ∫ " (alg-mp g) " d" (to-string u)
+                                              "; для g доказано, что первообразной нет; " why)
+                               (int-form f x) 'nonelementary)
+                  (record-condition
+                   (list 'risch-nonelementary (int-unevaluated f0 x '()))
+                   (string-append "замена переменной " (to-string u) " = " (alg-mp phi) " (обратная x = " (alg-mp psi)
+                                  " элементарна): ∫ f dx = ∫ " (alg-mp g) " d" (to-string u) ", внутренний вердикт для интеграла по "
+                                  (to-string u) " — "
+                                  why "; f = g(φ(x))·φ′(x) проверено символьно и численно, константы ℚ — "
+                                  "элементарной первообразной нет (если бы F была элементарной, F(ψ(u)) была бы элементарной первообразной g)"))
+                  #t))))))
+
+(define (int-usub-verdict f0 f x)
+  (and (not uv-busy)
+       (mx-leaves-ok-h? f (list x) uv-heads)
+       (let ((cands (take (filter (lambda (g) (and (not (int-slope g x)) (uv-inv g x 'uv-w)))
+                                  (int-sort-by-size (int-dedupe (int-subexprs f x))))
+                          uv-max-cands)))
+         (and (int-first (lambda (phi) (int-guard-raw (lambda () (uv-try f0 f x phi)))) cands) #f))))

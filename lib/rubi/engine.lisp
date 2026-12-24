@@ -111,6 +111,9 @@
 ; объяснение отказа Rubi остаётся, но перебор правил (сколько и каких успело до бюджета) не зависит от скорости
 ; машины. Движок и проверки не меняются, пишется только журнал.
 (define *rubi-step-log* #t)
+; RUBI.STEPS: правила, чей ответ отвергнут проверкой int-check ((id . ответ)); пишется только при включённом журнале шагов.
+; Рамка rubi-step закрывается до проверки, и integrate (int-rubi-call) по этому списку убирает такие рамки из журнала.
+(define *rubi-rejected* '())
 ; Семантика источника: первое правило, чьи образец и условие подошли, окончательное — даже если его правая
 ; часть дала `unknown` (вложенный Int отказал): Int остаётся невычисленным, следующее правило не пробуется.
 ; Перебор следующего кандидата — только после ошибки правой части или провала int-check (RUBI.19, RUBI.FLAGS.D).
@@ -2376,6 +2379,7 @@
                                        (if *rubi-trace* (rubi-trace-add (list 'fire id ne *rubi-depth* binds)))
                                        ans-f)
                                 (begin (rubi-bt-fallback ne id (and (pair? (cdr cands)) (nth (car (cdr cands)) 1)))
+                                       (if (step-log-enabled?) (set! *rubi-rejected* (cons (cons id ans) *rubi-rejected*)))
                                        (if *rubi-chk-trace* (set! *rubi-chk-log* (cons (list id ans ne) *rubi-chk-log*)))
                                        (if *rubi-trace* (rubi-trace-rhs-fail id ne 'check))
                                        (hash-set! heads id #t)

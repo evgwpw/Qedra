@@ -53,7 +53,12 @@ let private common : (string * string) list =
       "ответ каскада громоздкий → короче по правилам Rubi", "the cascade answer is bulky → shorter by the Rubi rules"
       "ответ каскада проверен только численно → короче по правилам Rubi", "the cascade answer was verified only numerically → shorter by the Rubi rules"
       "частичный ответ каскада: поиск полного ответа по таблице Rubi (спецфункции)", "partial cascade answer: looking for the complete answer in the Rubi table (special functions)"
-      "элементарной первообразной нет (Риш) → ответ через спецфункции (Rubi)", "there is no elementary antiderivative (Risch) → the answer uses special functions (Rubi)" ]
+      "элементарной первообразной нет (Риш) → ответ через спецфункции (Rubi)", "there is no elementary antiderivative (Risch) → the answer uses special functions (Rubi)"
+      "элементарной первообразной нет (Трагер) → ответ через спецфункции (Rubi)", "there is no elementary antiderivative (Trager) → the answer uses special functions (Rubi)"
+      "элементарной первообразной нет (Чебышёв) → ответ через спецфункции (Rubi)", "there is no elementary antiderivative (Chebyshev) → the answer uses special functions (Rubi)"
+      "элементарной первообразной нет (Лиувилль) → ответ через спецфункции (Rubi)", "there is no elementary antiderivative (Liouville) → the answer uses special functions (Rubi)"
+      // RUBI.STEPS: пояснение шага правила Rubi и сжатая запись остатка цепочки
+      "правило таблицы Rubi (порядок правил — как в источнике); «стало» — результат правила с уже найденными вложенными интегралами", "a rule of the Rubi table (rule order as in the source); “after” is the rule result with the nested integrals already found" ]
 
 // Пояснения шагов AC-правил (Rules.acComment): «множитель c = z», «остальные слагаемые: 3 + y», «остаток r = …»;
 // порядок: «множители » раньше «множитель » не нужен (разные окончания), «остальные слагаемые » — до общих
@@ -299,6 +304,7 @@ let private table : (string * Entry) list =
 
       // --- integrate (S.3, S.4) ---
       "rubi-step", e (t "Правило Rubi" "Rubi rule") []
+      "rubi-omitted", e (t "Остаток цепочки правил Rubi" "Rest of the Rubi rule chain") []
       // Четыре варианта пояснения рамки «Правила Rubi» (integrate/api.lisp): запасная стратегия, полный ответ
       // каскада через спецфункции, «сомнительный ответ», остаток «по частям» с двумя радикалами. Под единой
       // формой (*rubi-nf* #t, RUBI.SYM.5) рамка срабатывает чаще, и без этих пар в английском оставался

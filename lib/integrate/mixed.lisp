@@ -72,15 +72,21 @@
 
 ; листья — символы из vs или точные рациональные; головы — + * ^ sqrt exp log;
 ; дробная степень — только от выражения с переменной (√2 и т. п. — константа вне ℚ)
-(define (mx-leaves-ok? e vs)
+(define mx-base-heads '(+ * ^ sqrt exp log))
+(define (mx-leaves-ok? e vs) (mx-leaves-ok-h? e vs mx-base-heads))
+
+; heads — допустимые головы; головы сверх mx-base-heads (тригонометрия и т. п.) — только над выражением с переменной из vs
+; (sin(2) и т. п. — константа вне ℚ)
+(define (mx-leaves-ok-h? e vs heads)
   (cond ((symbol? e) (member? e vs))
         ((number? e) (rational-number? e))
         ((pair? e)
-         (and (member? (car e) '(+ * ^ sqrt exp log))
-              (every? (lambda (a) (mx-leaves-ok? a vs)) (cdr e))
-              (or (not (equal? (car e) 'sqrt)) (not (mx-leaves-ok? (cadr e) '())))
+         (and (member? (car e) heads)
+              (every? (lambda (a) (mx-leaves-ok-h? a vs heads)) (cdr e))
+              (or (member? (car e) mx-base-heads) (any? (lambda (v) (contains-sym? e v)) vs))
+              (or (not (equal? (car e) 'sqrt)) (not (mx-leaves-ok-h? (cadr e) '() heads)))
               (or (not (equal? (car e) '^)) (not (mx-frac? (caddr e)))
-                  (not (mx-leaves-ok? (cadr e) '())))))
+                  (not (mx-leaves-ok-h? (cadr e) '() heads)))))
         (else #f)))
 
 ; ---------- θ-подстановка (§1.1) ----------
@@ -191,8 +197,9 @@
   (and (not (equal? v x)) (not (contains-sym? g x))
        (or (equal? kind 'risch) (not (mx-has-head? g '(exp log))))))
 
-(define (mx-flag-consts? e x c g v)
-  (and (mx-leaves-ok? e (list x)) (mx-leaves-ok? g (list v))
+(define (mx-flag-consts? e x c g v) (mx-flag-consts-h? e x c g v mx-base-heads))
+(define (mx-flag-consts-h? e x c g v heads)
+  (and (mx-leaves-ok-h? e (list x) heads) (mx-leaves-ok-h? g (list v) heads)
        (not (contains-sym? c x)) (not (contains-sym? c v))
        (equal? (const-zero? c) #f)))                         ; c ≠ 0 — доказано (R4), не «unknown»
 

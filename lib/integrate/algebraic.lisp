@@ -1067,6 +1067,7 @@
                (record-condition
                 (list 'risch-nonelementary (int-unevaluated e x '()))
                 "интеграл 1-го рода: остаток H голоморфен во всех точках и H ≠ 0 — элементарной первообразной нет (Лиувилль, Трагер гл. 5)")
+               (alg-note-disc2! a b x)
                (alg-refuse! "остаток H голоморфен во всех точках и H ≠ 0 — интеграл 1-го рода неэлементарен (Лиувилль, Трагер гл. 5)" e x)
                #f))
             (else #f)))))
@@ -1076,6 +1077,35 @@
 ; Шаги (журнал): рамка alg-integration с ключевыми шагами внутри (кривая, Эрмит, вычеты, дивизор, кручение, главность,
 ; логарифмическая часть, сертификат, причина отказа); расчёт тихий (alg-run). Доказанный отказ (alg-refused: путь записал
 ; условие risch-nonelementary) — рамка остаётся с причиной: путь временно возвращает 'alg%refused, снаружи — #f.
+; DISC.COND: доказательство 1-го/3-го рода верно для бесквадратного радиканда P; при параметрах в P (x³ + a·x + b) он бесквадратен
+; лишь генерически — при discrim(P) = 0 корень P кратен, кривая вырождается и интеграл может стать элементарным
+; (4a³ + 27b² = 0: кубика = (x − e)²(x + 2e)). Условие — в канале условий как у Риша: (risch-generic D), D — произведение
+; непостоянных множителей дискриминанта res(P, P′, x); числовые коэффициенты — условия нет.
+(define (alg-disc-factors P x)
+  (let* ((D (try (expand (resultant P (diff x P) x)) (lambda (err) #f)))
+         (fl (and D (pair? D) (try (factor-list D) (lambda (err) #f)))))
+    (if fl
+        (filter (lambda (f) (and (pair? f) (not (number? (car f))))) (cdr fl))
+        (if (and D (pair? D)) (list (list D 1)) '()))))
+
+(define (alg-note-disc-of! fs why)
+  (if (pair? fs)
+      (record-condition (list 'risch-generic (if (null? (cdr fs)) (car (car fs)) (cons '* (map car fs)))) why)))
+
+(define (alg-note-disc! P x)
+  (if (pair? (int-symbols P x))
+      (alg-note-disc-of! (alg-disc-factors P x)
+                         "доказательство неэлементарности верно при бесквадратном радиканде: дискриминант радиканда по x не равен 0 (при D = 0 кривая вырождается, интеграл может быть элементарным)")))
+
+; два радикала: бесквадратность a и b и взаимная простота (res(a, b, x) ≠ 0)
+(define (alg-note-disc2! a b x)
+  (if (or (pair? (int-symbols a x)) (pair? (int-symbols b x)))
+      (let* ((fa (alg-disc-factors a x)) (fb (alg-disc-factors b x))
+             (r (try (expand (resultant a b x)) (lambda (err) #f)))
+             (fr (if (and r (pair? r)) (list (list r 1)) '())))
+        (alg-note-disc-of! (append fa fb fr)
+                           "доказательство неэлементарности верно при бесквадратных радикандах и res(a, b, x) ≠ 0: условие — произведение дискриминантов и результанта не равно 0"))))
+
 (define (alg-refuse! why e x)
   (set! alg-refused #t)
   (set! alg-why why)
@@ -1217,6 +1247,7 @@
          (record-condition
           (list 'risch-nonelementary (int-unevaluated e x '()))
           "интеграл 3-го рода: вычеты и граница кручения Трагера A5 отвергают все n (δ не кручение) либо остаток голоморфен и не 0 либо имеет неснимаемый полюс порядка ≥ 2 (2-й род, A5.4c) — элементарной первообразной нет")
+         (alg-note-disc! P x)
          (alg-refuse! (if (equal? alg-why "")
                           "вычеты и граница кручения Трагера отвергают все n, либо остаток голоморфен и не 0, либо у него неснимаемый полюс порядка ≥ 2 (2-й род)"
                           alg-why)
@@ -1229,6 +1260,7 @@
                (record-condition
                 (list 'risch-nonelementary (int-unevaluated e x '()))
                 "интеграл 1-го рода: остаток H голоморфен во всех точках и H ≠ 0 — элементарной первообразной нет (Лиувилль, Трагер гл. 5)")
+               (alg-note-disc! P x)
                (alg-refuse! "остаток H голоморфен во всех точках и H ≠ 0 — интеграл 1-го рода неэлементарен (Лиувилль, Трагер гл. 5)" e x)
                #f)
              #f))))))

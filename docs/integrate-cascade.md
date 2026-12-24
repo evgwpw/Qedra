@@ -83,7 +83,10 @@
      `core.lisp:756`), `int-hz-fallback` (`hurwitz.lisp:79`), `int-pg-fallback` (`hurwitz.lisp:226`), `int-blake-fallback`
      (`api.lisp:968`), `int-subst-fallback` (`api.lisp:980`), `int-nested-fallback` (`api.lisp:992`), `int-heur-fallback`
      (`api.lisp:1003`), `int-invsub-fallback` (`invsub.lisp:278`), `int-trigalg-fallback` (`trigalg.lisp:583`),
-     `int-mixed-fallback` (`trigalg.lisp:623`), `int-powsubst-fallback` (`powsubst.lisp:99`), `int-ansatz-fallback` под
+     `int-mixed-fallback` (`trigalg.lisp:623`), `int-powsubst-fallback` (`powsubst.lisp`; после отказа — USUB.VERDICT, `int-usub-verdict`:
+     перенос вердикта через замену x = ψ(u) с элементарной обратной — дробно-линейные φ, x^r, exp/log от линейного, c + φ, c·φ,
+     √φ; g = f(ψ)·ψ′ проверена символьно и численно, константы ℚ, внутренний `integrate` по u доказал неэлементарность g — пишется
+     условие `risch-nonelementary` для f; ответа ступень не даёт), `int-ansatz-fallback` под
      `int-capped` на 2×`int-ansatz-time-limit` (`api.lisp:948`, `1045`), `int-partial-fallback` (`partial.lisp:176`);
    - иначе — отказ: `int-note-refusal-steps` (`api.lisp:312`, шаг в журнале) и `int-unevaluated-final` (`api.lisp:294`).
 
@@ -93,6 +96,15 @@
 `api.lisp:1164`) — у Rubi и анзаца: после доказательства они принимают только ответ через спецфункции и снимают условие
 `risch-nonelementary` (`int-drop-ne-conditions`, `api.lisp:864`); элементарный ответ Rubi при доказанной неэлементарности
 пишет условие-дефект `risch-rubi-conflict`.
+
+**Условие дискриминанта (DISC.COND).** Доказательство 1-го/3-го рода (Трагер: `algebraic.lisp` — `alg-int-two`, `alg-int-refuse`;
+эллиптика `elliptic.lisp` — `int-elliptic`) верно для бесквадратного радиканда. При параметрах в радиканде (`x³ + a·x + b`,
+`(x−a)(x−b)(x−c)`, `x⁴ + a·x² + b`) он бесквадратен лишь генерически, поэтому вместе с `risch-nonelementary` пишется условие
+`(risch-generic D)` — `D` произведение непостоянных множителей дискриминанта `res(P, P′, x)` (для двух радикалов ещё `res(a, b, x)`),
+общая функция `alg-note-disc!`/`alg-note-disc2!`. Числовые коэффициенты — условия нет. `int-drop-ne-conditions` снимает только
+`risch-nonelementary`, поэтому ответ Rubi/анзаца после доказательства (`int-rubi-after-proof`) идёт с тем же `risch-generic`.
+При `D = 0` ответ не заявляется: вырожденная ветвь отдельно не вычисляется (кубика с кратным корнем элементарна — каскад берёт её как
+числовую, `x³ − 3x + 2`).
 
 ## 4. Короткая попытка каскада и короткий проход Rubi (RUBI.FIRST)
 
@@ -132,13 +144,24 @@
 `int-rubi-complete` (`api.lisp:924`): вместо частичного ответа — полный от Rubi (спецфункции). Запасной `int-rubi-fallback`
 (`api.lisp:909`): `int-rubi-call` → `rubi-integrate-within-steps` (`rubi/engine.lisp:2732`) с бюджетом в шагах.
 
-## 6. Стратегии `int-go` (`core.lisp:689`)
+**Шаги Rubi в журнале (RUBI.STEPS).** Движок пишет рамку `rubi-step` («Rubi 3.1.5 #28») на каждое правило (`rubi-rule-step`,
+`engine.lisp`), вложенные правила — детьми; «до» — `(int/dx f)`, «после» — результат правила с уже найденными вложенными интегралами.
+При включённом журнале `int-rubi-call` собирает рамки отдельно (`capture-step-log`) и переносит в журнал только при ответе
+(`int-rs-replay-one`, `api.lisp`): без правил-отказов (`rubi-no-rule`/`unknown`/…), без правил, чей ответ отвергла проверка
+(`rubi::*rubi-rejected*`), без внутренних проверок движка (`differentiation`), в записи наружу (`E` → `exp`, эллиптические — наша
+запись, переменная вызова). Цепочка длиннее `int-rubi-steps-cap` = 40 правил — остаток одной записью `rubi-omitted` («#N раздела S ×k»).
+Журнал выключен — прямой вызов `int-rubi-call-raw`. Только в `full`/`trace`: brief ≤ 15 строк (инвариант `integrate-steps.lisp`).
+Подпись шага после доказательства неэлементарности — по тому, кто доказал: Трагер / Чебышёв / Лиувилль (эллиптика) / Риш
+(`int-ne-prover-name`, по причине условия `risch-nonelementary`).
+
+## 6. Стратегии `int-go` (`core.lisp:705`)
 
 Порядок проб внутри `int-go e x d` (d — глубина рекурсии); первая давшая ответ побеждает:
 константа и `x` (шаги `int-table`), `int-go-exp-consts` (`rational.lisp:838`), таблица `int-table-try` (`core.lisp:281`), AC-таблица, при d = 0 и
 двух радикалах/алгебраической сумме — `alg-int-strategy`, `int-two-rad-odd` (`parts.lisp:379`), при d > 0 `int-rubi-nested`
-(`parts.lisp:365`, два радикала), при d = 0 `int-mixed` (`mixed.lisp:516`, радикал над exp/log), при d > 0 `int-go-conj`
-(`core.lisp:800`), затем `int-try-strategies` (`core.lisp:591`) по списку `int-strategies`, если верхняя форма не признана
+(`parts.lisp:365`, два радикала), при d = 0 `int-together-pre` (`core.lisp:693`, сумма рациональных дробей, у которой форма с общим
+знаменателем проще, — одной дробью), `int-mixed` (`mixed.lisp:516`, радикал над exp/log), при d > 0 `int-go-conj`
+(`core.lisp:818`), затем `int-try-strategies` (`core.lisp:591`) по списку `int-strategies`, если верхняя форма не признана
 неэлементарной. Каждая стратегия при d = 0 — под `int-strategy` (≤ 6 с).
 
 Список `int-strategies` = порядок вызовов `int-add-strategy` = порядок загрузки файлов в `lib/prelude.lisp:298-364` (+ `risch` в `:413-419`):
@@ -167,6 +190,15 @@
 - **Финальная приёмка** `int-final` (`api.lisp:209`): `int-log-branch-state` (`api.lisp:190`, ветвь логарифма: верен только при x > 0 — условие
   `(> x 0)`; неверен и там — отказ) и `int-check-F-final-ok?` (`check.lisp:1163`, численная производная самого ответа: ветвь √(u²), знак).
   Ответ Rubi проходит те же проверки внутри `rubi-integrate*` (`rubi/engine.lisp:2880-2894`).
+- **Область определения ответа анзаца** (ANSATZ.DOMAIN): `int-domain-status` (`check.lisp`, перед `int-singular?`) — корни радикандов,
+  оснований дробных/отрицательных степеней, аргументов log и знаменателей (многочлены — `nroots` при пробных параметрах) по f и F, точки
+  по обе стороны каждого корня плюс редкая сетка; там, где f вещественна и конечна (внутри области), F обязана быть конечной и иметь
+  F′ = f по вещественной части. Ответ, верный лишь на части области (`1/3·log(3x − 2 + √Q)` для `1/√Q`: при x < 2/3 аргумент log равен 0),
+  отвергается — в `an-accept?` (`ansatz.lisp`, поиск идёт дальше) и в `int-ansatz-fallback` (любой путь анзаца).
+  DOMAIN.ALL: та же проверка стоит и в `int-final` (все ступени каскада, `int-domain-ok?`: undef/bad — отказ, поиск идёт дальше); ответ Rubi
+  (`int-rubi-first`, поиск движка) ею не судится. Не судятся точки: корень любого критического выражения (в т. ч. `log x = 0`), ближе 1/100 к
+  найденному корню, основание корня нечётной степени отрицательно (ветвь), показатель > 300 по модулю; `bad` подтверждается точно
+  (`int-dom-exact-verdict`: подстановка рациональной точки и параметров в `int-diff`, 3 с), `undef` у `log(… √ …)` — точным `(log 0)`.
 - **Вещественная форма** `int-sf-real-final` (`api.lisp:1365`, последняя обёртка): ответ со спецфункциями (`Γ(0,z)`, `Ei(ln u)`) переписывается
   в `Ei/li/Si/Ci/erf` без мнимой константы; принимается только после `int-check` и численной проверки.
 
