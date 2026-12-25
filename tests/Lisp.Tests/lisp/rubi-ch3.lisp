@@ -68,7 +68,7 @@
                          (rubi::rubi-merged-cands (rubi::rubi-expr-heads e '())))))
          (ne (ac-strip-units (ac-norm e)))
          (b1 (ac-match-prepared (rubi::rubi-prepared r) ne (rubi::rubi-cond-fn r)))
-         (sk (vector (list b1)))
+         (sk (vector (rubi::rubi-tried-set b1)))   ; RUBI-39: множество испробованных привязок — хеш по equal?
          (b2 (rubi::rubi-next-binds r ne sk)))
     (assert-true (pair? b1))
     (assert-true (and (pair? b2) (not (equal? b1 b2))))

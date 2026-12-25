@@ -191,16 +191,53 @@
         (rs-to-expr (rs-interpolate (map car pts) (map cdr pts)) rs-z))))
 ; Евклид в K(z)[θ] быстрее, пока нет разбухания коэффициентов по z (3 с-переменных выражения), и многократно дороже на башнях с
 ; константными ядрами (hebisch/7783: Евклид ≈ 10 с, по значениям ≈ 3 с; 1034, 8689: Евклид ≈ 1 с, по значениям 3–8 с). Сначала Евклид
-; с детерминированным бюджетом работы (24 млн ед. = 1 номинальная секунда ≈ 2 с стены; Евклид на 1034 — 12 млн, 8689 — 5 млн, 7783 —
-; 156 млн), исчерпан — вычисление по значениям; обе ветви точны, порог — не математический, а соотношение стоимости двух способов.
-(define rs-resultant-direct-work 24000000)
+; с детерминированным бюджетом работы (Евклид на 1034 — 12 млн, 8689 — 5 млн, 7783 — 156 млн), исчерпан — вычисление по значениям; обе
+; ветви точны, порог — не математический, а соотношение стоимости двух способов.
+; CERT.DROP: со ЧИСЛОВЫМИ ядрами в d или b (log 3, exp 25 — те башни, ради которых порог введён) бюджет прежний, 24 млн. Без них (параметры a, c, e1
+; — не ядра) Евклид дешевле по значениям, пока нет разбухания: sech/coth/csch(c+dx)/((a+b sinh(c+dx))(e1+fx)) — Евклид 31, 56 и 70 млн, а по значениям
+; дороже и прерывается бюджетом ступени; при 24 млн каждый из трёх вызовов за задачу тратил их впустую, и сертификат неэлементарности за 20 с
+; терялся (r253 → r254, 17 задач). Там бюджет 96 млн (4 номинальные секунды).
+(define rs-resultant-direct-work 96000000)
+(define rs-resultant-direct-work-const 24000000)
+; числовое ядро: константа ветви %bcN (log(c·x) → log x + константа; hebisch/7783), каноническая exp-константа %ceN / %rsE (exp 25;
+; hebisch/6316) либо log/exp (E^) от рационального числа где-либо внутри выражения / списка коэффициентов. %rsz — переменная резольвенты, не ядро.
+(define (rs-const-sym? s)
+  (and (symbol? s)
+       (let ((n (symbol->string s)))
+         (or (and (>= (string-length n) 3) (member? (substring n 0 3) '("%bc" "%ce")))
+             (and (>= (string-length n) 4) (equal? (substring n 0 4) "%rsE"))))))
+(define (rs-const-kernel? e)
+  (cond ((symbol? e) (rs-const-sym? e))
+        ((pair? e)
+         (or (and (member? (car e) '(log exp)) (pair? (cdr e)) (null? (cddr e)) (rational-number? (cadr e)))
+             (and (equal? (car e) '^) (equal? (cadr e) 'E) (pair? (cddr e)) (rational-number? (caddr e)))
+             (any? rs-const-kernel? e)))
+        (else #f)))
 ; Результат Евклида принимается только многочленным по z: у hebisch/5219 (θ₁ и exp 9 в коэффициентах) together не сокращает частное, остаётся
 ; (многочлен)·(многочлен)⁻¹ с z в знаменателе — rs-from-expr отказывает; интерполяция даёт многочлен.
+; CERT.DROP: за одну задачу резольвента нужна трём ступеням (предпроверка, проход INT.ORDER, int-risch), и каждая начинала с нуля — отказ
+; Евклида по бюджету повторялся трижды. Память последних 8 вызовов (d, b → значение, либо interp: Евклид уже отказал — сразу по значениям);
+; запись делается только по завершённому вычислению (прерванное бюджетом объемлющей ступени ничего не запоминает; «Евклид отказал» —
+; только если исчерпан именно бюджет Евклида, а не объемлющий). Функция чистая по (d, b), поэтому запись верна и для другой задачи.
+(define rs-resultant-memo '())
+(define (rs-resultant-memo-put! d b v)
+  (set! rs-resultant-memo (cons (cons (cons d b) v) (take rs-resultant-memo (min 7 (length rs-resultant-memo))))))
 (define (rs-resultant-z d b)
-  (let* ((r (call-with-work-limit #f rs-resultant-direct-work (lambda () (rs-resultant d b)))))
-    (if (and (equal? (car r) 'ok) (not (contains-sym? (denom (cadr r)) rs-z)))
-        (cadr r)
-        (rs-resultant-interp d b))))
+  (let ((hit (assoc (cons d b) rs-resultant-memo)))
+    (if (and hit (not (equal? (cdr hit) 'interp)))
+        (cdr hit)
+        (let* ((w0 (work-count))
+               (lim (if (rs-const-kernel? (list d b)) rs-resultant-direct-work-const rs-resultant-direct-work))
+               (r (if hit #f (call-with-work-limit #f lim (lambda () (rs-resultant d b)))))
+               (euclid-ok (and r (equal? (car r) 'ok) (not (contains-sym? (denom (cadr r)) rs-z)))))
+          (if euclid-ok
+              (begin (rs-resultant-memo-put! d b (cadr r)) (cadr r))
+              (begin
+                (if (and r (or (equal? (car r) 'ok) (>= (- (work-count) w0) lim)))
+                    (rs-resultant-memo-put! d b 'interp))
+                (let ((v (rs-resultant-interp d b)))
+                  (rs-resultant-memo-put! d b v)
+                  v)))))))
 
 ; (rs-residue-reduce tw a d) → ((( Q S) …) элементарно?) | #f
 ; d унитарен/бесквадратен/нормален; многочленная часть a div d отбрасывается (её интегрирует драйвер). Q — многочлен от z (список

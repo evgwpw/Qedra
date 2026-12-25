@@ -2215,24 +2215,32 @@
     b))
 
 
-; sk — вектор из одного элемента: список уже испробованных решений и отвергнутых условием образца (повторно
-; условие не считается); решения идут в том же порядке, что и при первом поиске. Предел — страховка от
-; комбинаторного перебора, у источника предела нет.
+; sk — вектор из одного элемента: множество (make-hash, ключи по equal?) уже испробованных решений и отвергнутых
+; условием образца (повторно условие не считается); решения идут в том же порядке, что и при первом поиске.
+; Предел — страховка от комбинаторного перебора, у источника предела нет.
+; RUBI-39: было списком с member? по нему — на каждом повторном переборе (Flat/Orderless дают сотни привязок)
+; квадратичный проход по всему множеству: 30,6 млн вызовов member? на задаче (865 и 4 соседних — 180 млн шагов
+; вместо 15 млн, бюджет 100 млн исчерпан); множество-хеш даёт то же членство за O(1).
 (define rubi-max-rebinds 20)
+(define (rubi-tried-set b)
+  (let ((h (make-hash)))
+    (hash-set! h b #t)
+    h))
 (define (rubi-next-binds r ne sk)
   (let* ((fe (rubi-flat-form ne))
          (cf (rubi-cond-fn r))
+         (tried (vref sk 0))
          (w (lambda (b)
-              (cond ((member? b (vref sk 0)) #f)
+              (cond ((hash-ref tried b #f) #f)
                     ((or (not cf) (equal? (cf b) #t)) #t)
-                    (else (vset! sk 0 (cons b (vref sk 0))) #f))))
+                    (else (hash-set! tried b #t) #f))))
          (nb (try (ac-match-prepared (rubi-prepared r) fe w) (lambda (err) #f)))
          ; RUBI.INERT.HEADS: тот же мост, что и в rubi-match-binds — перебор решений инертной главы
          ; идёт по инертной записи выражения, если прямой образец не совпал с активной.
          (nb (or nb
                  (let ((al (if (equal? (rubi-rule-class r) 'inert) (rubi-inert-alias fe) #f)))
                    (and al (try (ac-match-prepared (rubi-prepared r) al w) (lambda (err) #f)))))))
-    (if nb (vset! sk 0 (cons nb (vref sk 0))))
+    (if nb (hash-set! tried nb #t))
     nb))
 
 (define (rubi-loop* cands ne orig x heads xc exps)
@@ -2334,7 +2342,7 @@
                                     (let ((m (string-append id " | " (to-string err))))
                                       (hash-set! *rubi-errors* m (+ 1 (hash-ref *rubi-errors* m 0))))
                                     'rubi-eval-error)))))))
-                        (sk (and (equal? ans 'rubi-no-rule) (or skip (vector (list binds)))))
+                        (sk (and (equal? ans 'rubi-no-rule) (or skip (vector (rubi-tried-set binds)))))
                         (nb (and sk (< nrb rubi-max-rebinds) (rubi-next-binds r ne sk)))
                         (grouped-nb (and nb (ac-group-used?))))
                    (if te
@@ -2417,7 +2425,39 @@
          (df (list '- (integrate::int-diff x f) e1))
          (st (lambda (pts) (try (integrate::int-numeric-status-at df e1 x 0.0000001 pts) (lambda (err) 'skip)))))
     (or (equal? (st rubi-hyp-points) 'ok)
-        (equal? (st rubi-hyp-points-neg) 'ok))))
+        (equal? (st rubi-hyp-points-neg) 'ok)
+        (try (rubi-appell-cx-ok? f e x) (lambda (err) #f)))))
+; RUBI-38: ответ с appell-f1, у которого аргумент F1 — ограниченная функция x (cos^{-2}(e1+f x) ≥ 1 при всех
+; вещественных x: 4.5.7/135, 4.3.7/156, 6.1.7/131, 4.1.1.1/70), на вещественных пробных точках не вычисляется
+; (eval-num для appell-f1 считает ряд только при |x|, |y| ≤ 0.9 — lib/specfun.lisp, sf-h-appell) и верный ответ
+; правила источника отвергался как «check». Проверяем там, где ряд сходится: x — чисто мнимые точки
+; (при x = i·t cos(e1 + f i t) = cos e1 cosh(ft) − i sin e1 sinh(ft), |cos|² = cos²e1 + sinh²(ft) > 1 при t ≥ 1/2,
+; так что |cos^{-2}| < 0.9 и F1 считается). Критерий тот же, что у int-numeric-status-at: относительная невязка
+; производной ≤ 1e-7·(1 + |f|), не меньше двух вычислимых точек и ни одной точки с расхождением; параметры —
+; те же int-test-params (символы — integrate::int-symbols, как в rubi-2f1-check). «Проверить нечем» (меньше
+; двух вычислимых точек) — #f, без принятия.
+(define rubi-cx-points (list (list '* 1/2 '%i) (list '* -1/2 '%i) (list '* 3/4 '%i) (list '* -3/4 '%i)
+                             (list '* 1 '%i) (list '* -1 '%i)))
+(define (rubi-appell-cx-ok? f e x)
+  (let* ((e1 (simplify e))
+         (ps (integrate::int-symbols (list '+ f e1) x))
+         (vals (map2 list ps integrate::int-test-params))
+         (df (list '- (integrate::int-diff x f) e1))
+         (sub (lambda (u) (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr))) u vals)))
+         (df1 (sub df)) (e2 (sub e1)))
+    (let loop ((l rubi-cx-points) (ok 0) (bad 0))
+      (cond ((null? l) (and (>= ok 2) (= bad 0)))
+            (else
+             (let* ((p (car l))
+                    (a (try (eval-num (replace-expr df1 x p)) (lambda (err) #f)))
+                    (b (try (eval-num (replace-expr e2 x p)) (lambda (err) #f)))
+                    (aa (and a (try (num-abs a) (lambda (err) #f))))
+                    (bb (and b (try (num-abs b) (lambda (err) #f)))))
+               (if (and aa bb (< aa 1e300) (< bb 1e300))
+                   (if (< aa (* 0.0000001 (+ 1 bb)))
+                       (loop (cdr l) (+ ok 1) bad)
+                       (loop (cdr l) ok (+ bad 1)))
+                   (loop (cdr l) ok bad))))))))
 (define (rubi-has-head? e h)
   (cond ((not (pair? e)) #f)
         ((equal? (car e) h) #t)
@@ -2495,20 +2535,14 @@
         (hash-set! *rubi-chk-how* how (+ 1 (hash-ref *rubi-chk-how* how 0)))
         (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric)
             (and (rubi-has-head? f 'appell-f1)
-                 (let ((e1 (simplify e)))
-                   (equal? (try (integrate::int-numeric-status-at (list '- (integrate::int-diff x f) e1) e1 x 0.0000001 rubi-hyp-points)
-                                (lambda (err) 'skip))
-                           'ok)))
+                 (rubi-appell-points-ok? f e x))
             (and (rubi-has-head? f 'hypergeometric-2f1)
                  (try (rubi-2f1-check f e x) (lambda (err) #f)))
             (rubi-hyp-exp-check f e x)
             (rubi-hyp2-fallback f e x)))
       (or (int-check-rubi f e x)
           (and (rubi-has-head? f 'appell-f1)
-               (let ((e1 (simplify e)))
-                 (equal? (try (integrate::int-numeric-status-at (list '- (integrate::int-diff x f) e1) e1 x 0.0000001 rubi-hyp-points)
-                              (lambda (err) 'skip))
-                         'ok)))
+               (rubi-appell-points-ok? f e x))
           (and (rubi-has-head? f 'hypergeometric-2f1)
                (try (rubi-2f1-check f e x) (lambda (err) #f)))
           (rubi-hyp-exp-check f e x)

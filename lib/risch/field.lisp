@@ -182,9 +182,20 @@
          (g (poly-gcd na nb)))
     (rs-monic (rs-from-expr g th))))
 (define rs-gcd-fast-min-deg 3)
+; CASCADE.PRE: параметрические коэффициенты без константных ядер (a, b, c, d, f, g — независимые символы; ядер log/exp нет): Евклид над
+; ℚ(параметры)(x, θ…) распухает на каждом шаге together (3.2.1/242: rde-frac дроби степеней 2/5 с шестью параметрами — 105 с, 518 млн работы);
+; лемма Гаусса та же, что для одного ядра, — НОД в ℚ[x, θᵢ, параметры] и унитарный по θ множитель. Нужен хотя бы один нечисловой коэффициент
+; (чисто числовые многочлены — прежним Евклидом: он дешевле) и степени обоих ≥ 1.
+(define (rs-kern-free? a b)
+  (null? (foldl (lambda (acc c) (rs-kern-acc c acc)) '() (append a b))))
+(define (rs-gcd-symbolic? a b)
+  (and (>= (rs-deg a) 1) (>= (rs-deg b) 1)
+       (any? (lambda (c) (not (number? c))) (append a b))
+       (rs-kern-free? a b)))
 (define (rs-gcd a b)
-  (if (and (pair? a) (pair? b) (>= (rs-deg a) rs-gcd-fast-min-deg) (>= (rs-deg b) rs-gcd-fast-min-deg)
-           (rs-gcd-one-kernel? a b))
+  (if (and (pair? a) (pair? b)
+           (or (and (>= (rs-deg a) rs-gcd-fast-min-deg) (>= (rs-deg b) rs-gcd-fast-min-deg) (rs-gcd-one-kernel? a b))
+               (rs-gcd-symbolic? a b)))
       (rs-gcd-poly a b '%gcd-theta)               ; список не помнит θ — многочлены переводятся с рабочим символом (коэффициенты его не содержат)
       (rs-gcd-euclid a b)))
 

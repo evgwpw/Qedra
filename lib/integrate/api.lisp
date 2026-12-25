@@ -1598,6 +1598,16 @@
 ; 10 млн работы: 0,5 с Release, 2,7 с Debug) режется потолком, и исход зависит от сборки — тесты, которым нужен исход Release,
 ; поднимают множитель на время вычисления (risch.lisp, rubi-first/5). Корень — недоучёт работы в F#, не в этом блоке.
 (define int-rubi-first-wall-factor 2)
+; CASCADE.PRE: вход с ≥ 4 свободными параметрами (поле ℚ(параметры)) — первый проход Rubi вдвое длиннее (2 с = 33 млн шагов). Риш и стратегии
+; каскада на таком входе идут в F#-алгебре с 6–9 символами (3.2.1/242: предпроверка 4 с, стратегия Риша 10 с — без ответа и без учёта работы),
+; а Rubi с его параметрическими правилами берёт класс за 22–24 млн шагов (запасной Rubi 1,7–1,9 с); на 1 с (16,7 млн) первый проход не
+; дотягивал и ответ приходил на 25–38 с. Числовые входы — прежние 1 с.
+(define int-rubi-first-params 4)
+(define int-rubi-first-limit-params 2)
+(define (int-free-param-count f x)
+  (length (filter (lambda (s) (not (equal? s x))) (const-free-syms f))))
+(define (int-rubi-first-limit-for f x)
+  (if (>= (int-free-param-count f x) int-rubi-first-params) int-rubi-first-limit-params int-rubi-first-limit))
 (define (int-rubi-first f x)
   (and int-rubi-enabled
        (let ((r (with-step ('rubi "Правила Rubi" (int-form f x)
@@ -1605,7 +1615,7 @@
                                   :after (lambda (v) (if v (int-p v) "")))
                   ; вход — после того же приведения int-norm, что у каскада (log(exp(sin x)) → sin x), иначе ответ по сырой форме
                   ; расходится с подынтегральным в точках, где сырая форма не определена
-                  (int-guard-raw (lambda () (int-rubi-call (int-norm f) x int-rubi-first-limit))))))
+                  (int-guard-raw (lambda () (int-rubi-call (int-norm f) x (int-rubi-first-limit-for f x)))))))
          ; как и ответ стратегии каскада (int-final), ответ прохода проходит численную проверку самого F (ветвь/знак, вырожденный 0/0)
          (and r (not (equal? r 'unknown)) (not (int-has-integrate? r))
               (int-guard-raw (lambda () (int-check-F-final-ok? r (int-norm f) x)))
@@ -1639,11 +1649,20 @@
            (any? (lambda (a) (int-order-trig? a x)) (cdr e)))))
 (define (int-order-risch f x)
   (and (not (int-order-trig? f x)) (int-order-risch* f x)))
+; CASCADE.PRE: числовое поле констант (в подынтегральном нет свободных символов, кроме x) — Риш решает такие входы за 3–7 номинальных
+; секунд (профиль r254: 51 из 111 TIMEOUT hebisch — risch-integrate отдельно за 0,3–14 с), а в проходе на 3 с он обрывался и повторялся трижды
+; (предпроверка, проход, стратегия каскада: 15,7 с Риша на hebisch/5615 при ответе за 6 с); поле ℚ(параметры) — прежние 3 с: Риш с 6–9
+; символами идёт в F#-алгебре без учёта работы (3.2.1/242: base-интеграл 10 с при 6,5 млн работы), и бюджет работы его не ограничивает.
+(define int-order-risch-numeric-factor 2)      ; 3 × 2 = 6 номинальных секунд работы; бюджет 0 (тест int-order/4) остаётся 0
+(define (int-order-risch-budget f x)
+  (if (= (int-free-param-count f x) 0)
+      (* int-order-risch-work int-order-risch-numeric-factor)
+      int-order-risch-work))
 (define (int-order-risch* f x)
   (let ((cc (capture-conditions
              (lambda ()
                (let ((v (int-call-with-budget-f
-                         int-order-risch-work int-order-wall-factor
+                         (int-order-risch-budget f x) int-order-wall-factor
                          (lambda ()
                            (with-step ('risch "Алгоритм Риша" (int-form f x)
                                               :comment "короткий проход: полный алгоритм Риша (рациональная часть, трансцендентная башня, алгебраическая часть) до остальных стратегий каскада, ответ проверен дифференцированием"

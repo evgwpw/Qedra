@@ -41,8 +41,8 @@
 | переборные приёмы (d = 0) | `int-combinatorial-limit` = 3 | `core.lisp:620` |
 | предпроверка Риша | `int-precheck-limit` = 2,5 | `api.lisp:167` |
 | короткая попытка каскада до Rubi | `int-rubi-first-work` = 1 (потолок по часам ×`int-rubi-first-wall-factor` = 2) | `api.lisp:1410`, `1417` |
-| короткий проход Rubi | `int-rubi-first-limit` = 1 | `api.lisp:1409` |
-| короткий проход Риша и башен (INT.ORDER) | `int-order-risch-work` = 3, `int-order-nested-work` = 6 работы, часы ×`int-order-wall-factor` = 2 | `api.lisp`, `int-order-pass` |
+| короткий проход Rubi | `int-rubi-first-limit` = 1; на входе с ≥ `int-rubi-first-params` = 4 свободными параметрами (поле ℚ(параметры), `int-free-param-count`) — `int-rubi-first-limit-params` = 2 (CASCADE.PRE, `int-rubi-first-limit-for`) | `api.lisp:1409` |
+| короткий проход Риша и башен (INT.ORDER) | `int-order-risch-work` = 3 (на числовом входе без параметров — вдвое больше, `int-order-risch-numeric-factor` = 2, `int-order-risch-budget`; CASCADE.PRE), `int-order-nested-work` = 6 работы, часы ×`int-order-wall-factor` = 2 | `api.lisp`, `int-order-pass` |
 | проход Блейка (SPEED.CASCADE, `int-order-blake`) | `int-order-blake-work` = 8 работы, часы `int-order-blake-wall` = 6 с | `api.lisp` |
 | запасной Rubi (`int-rubi-fallback`) | `int-rubi-time-limit` = 6, после доказанной неэлементарности `int-rubi-ne-time-limit` = 6 | `api.lisp:824`, `825` |
 | потолки ступеней в работе (SPEED.CASCADE) | запасной Rubi `int-rubi-capped` = 4/3 лимита (8) и часы ×`int-rubi-cap-wall-factor` = 1,25; весь `heur` `int-heur-capped` = 5/4 лимита ветки (10) и ×`int-heur-cap-wall-factor` = 1,25 | `api.lisp` |
@@ -111,10 +111,10 @@
 `int-antiderivative-or-rubi*` (`api.lisp:1438`):
 1. `int-antiderivative` под бюджетом `int-rubi-first-work` (1 работы, потолок часов ×2). Уложился — `(cascade результат)`:
    ответ, отказ или доказанная неэлементарность — как есть.
-2. Не уложился — `int-rubi-first` (`api.lisp:1418`): `rubi-integrate` с лимитом 1 по `int-norm f`; ответ принимается, если не
+2. Не уложился — `int-rubi-first` (`api.lisp:1418`): `rubi-integrate` с лимитом 1 (на входе с ≥ 4 свободными параметрами — 2: Риш и стратегии каскада на 6–9 символах идут в F#-алгебре без учёта работы, а Rubi берёт класс 3.2.1 за 22–24 млн шагов) по `int-norm f`; ответ принимается, если не
    `unknown`, без `integrate` и проходит `int-check-F-final-ok?` (`check.lisp:1163`). Есть — `(rubi R)`, остальной каскад не идёт.
 3. Нет — **INT.ORDER** `int-order-pass` (`api.lisp`, рядом с `int-antiderivative-or-rubi*`): `int-order-risch` — `risch-only` под
-   `int-order-risch-work` = 3 работы (не на входах с тригонометрией/гиперболикой от x — `int-order-trig?`, пилот r252), затем `int-order-nested` — `int-nested-fallback` под `int-order-nested-work` = 6 работы, только
+   `int-order-risch-work` = 3 работы, на входе без свободных параметров (числовое поле констант) — 6 (`int-order-risch-budget`: профиль r254 — 51 из 111 TIMEOUT hebisch Риш берёт за 3–14 с, а в 3 с он обрывался и считался заново в предпроверке и стратегии; 5615: 27 → 9,5 с) (не на входах с тригонометрией/гиперболикой от x — `int-order-trig?`, пилот r252), затем `int-order-nested` — `int-nested-fallback` под `int-order-nested-work` = 6 работы, только
    если `nb-tower-shape?`; потолок часов ×`int-order-wall-factor` = 2; затем (SPEED.CASCADE) `int-order-blake` — `int-blake-fallback` под
    `int-order-blake-work` = 8 работы и 6 с по часам, только если `bk-applicable?` (разбор формы без поиска). Принимается только проверенный ответ (`int-order-accept`);
    «неэлементарно» и частичные проход не засчитывает. Есть — `(rubi R)`, как у прохода Rubi.
