@@ -260,6 +260,7 @@ let private evalLast (p: int64) (f: Flat) (v: int64) : Flat =
     let nv = f.NV
     let m = nv - 1
     let n = f.Cf.Length
+    Cancel.chargeOps (int64 n * int64 (nv + 2))        // FS.WORK: проход по термам (prefixEq сравнивает до nv экспонент)
     let mutable maxe = 0
     for t in 0 .. n - 1 do
         if f.Ex.[t * nv + m] > maxe then maxe <- f.Ex.[t * nv + m]
@@ -285,6 +286,7 @@ let private evalLast (p: int64) (f: Flat) (v: int64) : Flat =
 let private evalToVar (p: int64) (f: Flat) (keep: int) (alphas: int64[]) : int64[] =
     let nv = f.NV
     let n = f.Cf.Length
+    Cancel.chargeOps (int64 n * int64 nv * 2L + 8L)    // FS.WORK
     let maxe = Array.zeroCreate<int> nv
     for t in 0 .. n - 1 do
         for i in 0 .. nv - 1 do
@@ -316,6 +318,7 @@ type private GeomEval(p: int64, f: Flat, beta: int64[]) =
     let ratio = Array.zeroCreate<int64> n
     let run = Array.copy f.Cf
     do
+        Cancel.chargeOps (int64 n * int64 nv * 2L + 8L)    // FS.WORK
         let maxe = Array.zeroCreate<int> nv
         for t in 0 .. n - 1 do
             for i in 1 .. nv - 1 do
@@ -335,6 +338,7 @@ type private GeomEval(p: int64, f: Flat, beta: int64[]) =
             ratio.[t] <- r
     // образ в очередной точке: многочлен от x1 (длина deg+1)
     member _.Next () : int64[] =
+        Cancel.chargeOps (int64 n * 3L + 8L)               // FS.WORK
         let out = Array.zeroCreate<int64> (deg + 1)
         for t in 0 .. n - 1 do
             let v = run.[t] * ratio.[t] % p
@@ -349,6 +353,7 @@ let private runsLast (f: Flat) : ResizeArray<int * int64[]> =
     let nv = f.NV
     let m = nv - 1
     let n = f.Cf.Length
+    Cancel.chargeOps (int64 n * int64 (nv + 2))        // FS.WORK
     let res = ResizeArray<int * int64[]>()
     let mutable i = 0
     while i < n do
@@ -411,6 +416,7 @@ type private Form =
 let private formOfFlat (f: Flat) : Form =
     let nv = f.NV
     let nt = f.Cf.Length
+    Cancel.chargeOps (int64 nt * 2L + 8L)              // FS.WORK
     let bs = ResizeArray<int>()
     let be = ResizeArray<int>()
     for t in 0 .. nt - 1 do
@@ -442,6 +448,7 @@ let private solveForm (p: int64) (form: Form) (vals: int64[]) (rows: ResizeArray
     let ni = rows.Count
     let nb = form.BlkE.Length
     let nt = form.FNT
+    Cancel.chargeOps (int64 ni * int64 ni * int64 (nb + 1) + int64 nt * int64 ni * 4L + 8L)   // FS.WORK: Гаусс/Вандермонд по блокам
     let m = Array.zeroCreate<int64> ni
     let mutable res : SolveRes option = None
     if form.Scale >= 0 then
@@ -552,6 +559,7 @@ let private sparseImageCore (p: int64) (a: Flat) (b: Flat) (form: Form) (dx1: in
         if attempts > 25 then outcome <- Some SBad
         else
             let beta = Array.init k (fun _ -> rng.Range (1L, p - 1L))
+            Cancel.chargeOps (int64 nt * int64 nv * 2L + 8L)       // FS.WORK
             // значения мономов формы в β
             let maxe = Array.zeroCreate<int> nv
             for t in 0 .. nt - 1 do
@@ -633,6 +641,7 @@ let private sparseImage (p: int64) (a: Flat) (b: Flat) (form: Form) (dx1: int) (
 // Результат — плоский многочлен от x1..x_n, термы в лекс. порядке.
 let private interpolateLast (p: int64) (form: Form) (imgs: ResizeArray<int64[]>) (vs: int64[]) : Flat =
     let n = imgs.Count
+    Cancel.chargeOps (int64 n * int64 n * int64 (form.FNT + n) + 8L)   // FS.WORK
     let mst = masterPoly p vs 0 n
     let basis =
         Array.init n (fun i ->
@@ -659,6 +668,7 @@ let private interpolateLast (p: int64) (form: Form) (imgs: ResizeArray<int64[]>)
 
 // Шаг 6 (конец): снять содержание по x_n
 let private removeContentLast (p: int64) (f: Flat) : Flat =
+    Cancel.chargeOps (int64 f.Cf.Length * int64 (f.NV + 2))   // FS.WORK
     let runs = runsLast f
     let c = contentOfRuns p runs
     if c.Length <= 1 then f
@@ -822,12 +832,14 @@ let private polyOfTerms (vs: int[]) (ex: int[]) (cf: BigInteger[]) : MPoly =
 // Термы многочлена с целыми коэффициентами (лекс. порядок по переменным vs)
 let private flatZ (vs: int[]) (m: MPoly) : int[] * BigInteger[] =
     let nv = vs.Length
+    Cancel.chargeOps 64L                                      // FS.WORK: обход рекурсивной записи (по термам ниже, в go)
     let ex = ResizeArray<int>()
     let cf = ResizeArray<BigInteger>()
     let cur = Array.zeroCreate<int> nv
     let rec go (m: MPoly) =
         match m with
         | Const (n, _) ->
+            Cancel.chargeOps (int64 nv + 8L)
             if not n.IsZero then
                 ex.AddRange cur
                 cf.Add n
@@ -843,6 +855,7 @@ let private flatZ (vs: int[]) (m: MPoly) : int[] * BigInteger[] =
 
 let private reduceFlat (p: int64) (nv: int) (ex: int[]) (cf: BigInteger[]) : Flat =
     let bp = BigInteger p
+    Cancel.chargeOps (int64 cf.Length * (int64 nv + 24L))     // FS.WORK: остаток BigInteger ≈ 20 операций
     let ox = ResizeArray<int>(ex.Length)
     let oc = ResizeArray<int64>(cf.Length)
     for t in 0 .. cf.Length - 1 do
@@ -856,6 +869,7 @@ let private reduceFlat (p: int64) (nv: int) (ex: int[]) (cf: BigInteger[]) : Fla
 // Шаг 5.7 LINZIP M: КТО по массиву коэффициентов (симметричные вычеты); true — ни один коэффициент не изменился
 let private crtStep (p: int64) (m: BigInteger) (gm: BigInteger[]) (img: int64[]) : bool =
     let bp = BigInteger p
+    Cancel.chargeOps (int64 gm.Length * 64L + 64L)            // FS.WORK
     let minv = invModL (int64 (m % bp)) p
     let mp = m * bp
     let half = mp / 2I

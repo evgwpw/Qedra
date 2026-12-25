@@ -103,6 +103,10 @@ let workNow () : int64 = stepsNow () + algWork * algWeight + mulWork
 // Учёт работы алгебры: единицы по 45 шагов (UniFactor, Expand) и умножение коэффициентов MPoly по длине операндов (в битах)
 let chargeAlgN (n: int64) : unit = algWork <- algWork + n
 let chargeMulBits (bits: int64) : unit = mulWork <- mulWork + 1L + (bits >>> 4)
+// FS.WORK: сложение рациональных (ratAdd = умножения + НОД, по длине квадратично): w — суммарная длина в 64-битных словах, цена w²/32
+let chargeAddBits (bits: int64) : unit =
+    let w = bits >>> 6
+    if w > 5L then mulWork <- mulWork + ((w * w) >>> 5)
 
 let pushWorkLimit (n: int64) : int64 * string * int64 =
     let prev = workLimit
@@ -166,9 +170,37 @@ let inline check () : unit =
     if requested then throwCancelled ()
     elif deadlineTicks <> 0L || stepLimit <> System.Int64.MaxValue || workLimit <> System.Int64.MaxValue then checkDeadline ()
 
+// FS.WORK: немедленная проверка (без счётчика «раз в 64») — для операций над длинными числами: одно сложение/умножение
+// дробей в тысячи бит длится миллисекунды, а check() в мономиальных циклах попадает на сверку бюджета раз в 64 вызова —
+// бюджет проскакивался в десятки раз (rat-integrate-log, blake/1308: лимит 24 млн, остановка на 245 млн)
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let checkNow () : unit =
+    if requested then throwCancelled ()
+    if deadlineTicks <> 0L && System.Diagnostics.Stopwatch.GetTimestamp() >= deadlineTicks then
+        request deadlineReason
+        throwCancelled ()
+    if stepLimit <> System.Int64.MaxValue && stepsNow () >= stepLimit then
+        request stepLimitReason
+        throwCancelled ()
+    if workLimit <> System.Int64.MaxValue && workNow () >= workLimit then
+        request workLimitReason
+        throwCancelled ()
+
+// bits — суммарная длина операндов: от 1024 бит проверка немедленная
+let inline checkBits (bits: int64) : unit =
+    if bits >= 1024L then checkNow ()
+
 // Проверка из F#-алгебры: то же + вес работы в счёт бюджета шагов (учитывается только при активном бюджете шагов)
 let inline checkWork () : unit =
     if stepLimit <> System.Int64.MaxValue then workSteps <- workSteps + workWeight
+    check ()
+
+// FS.WORK: учёт работы модулярных циклов (НОД Зиппеля/Брауна над Z_p, ModGcd/Zippel/ModArith) — они не проходят через
+// умножения коэффициентов MPoly (mulWork), и вызов в 585 переменных считал 21 с при 0,6 млн работы без единой проверки
+// бюджета. n — число элементарных операций над Z_p (умножение с взятием остатка ≈ 3–5 нс); 8 операций = 1 шаг работы
+// (≈ 0,04 мкс в единицах int-work-per-second — ≈ 24 млн/с), плюс проверка отмены/бюджета на каждом вызове.
+let inline chargeOps (n: int64) : unit =
+    mulWork <- mulWork + 1L + (n >>> 4)
     check ()
 
 // Выполнить f с временно опущенным флагом (очистка после прерывания: unwind-protect, конец перехвата print);

@@ -31,7 +31,13 @@ let isZero (p: MPolyM) = match p with MC c -> c.IsZero | _ -> false
 let mainVar (p: MPolyM) : int = match p with MC _ -> -1 | MP (v, _) -> v
 
 // Конструктор с нормализацией (отбрасывает старшие нули)
+// FS.WORK: арифметика ModPoly (Хензель mod p^l) раньше нигде не учитывалась и не проверяла прерывание: подъём в 6 переменных
+// (rat-integrate-log, 3.2.1/242) шёл 9,3 с при 0,5 млн работы. Единицы — Cancel.chargeOps: узел (mk) — длина массива + 8,
+// операция с BigInteger по модулю M ≈ 8–32 (≈ 1–4 шага работы, ≈ 40–150 нс)
+let inline private chg (n: int) : unit = Cancel.chargeOps (int64 n)
+
 let mk (v: int) (cs: MPolyM[]) : MPolyM =
+    chg (cs.Length + 8)
     let mutable n = cs.Length
     while n > 0 && isZero cs.[n - 1] do n <- n - 1
     if n = 0 then zero
@@ -68,6 +74,7 @@ let rec ofMPoly (m: Mod) (p: MPoly.MPoly) : MPolyM =
     match p with
     | MPoly.Const (n, d) ->
         if not d.IsOne then failwith "ModPoly.ofMPoly: нецелый коэффициент"
+        chg 32
         MC (red m n)
     | MPoly.Poly (v, cs) -> mk v (Array.map (ofMPoly m) cs)
 
@@ -82,7 +89,7 @@ let rec toMPoly (m: Mod) (p: MPolyM) : MPoly.MPoly =
 
 let rec add (m: Mod) (a: MPolyM) (b: MPolyM) : MPolyM =
     match a, b with
-    | MC x, MC y -> let s = x + y in MC (if s >= m.M then s - m.M else s)
+    | MC x, MC y -> chg 8; let s = x + y in MC (if s >= m.M then s - m.M else s)
     | MP (v, ca), MP (w, cb) when v = w ->
         let n = max ca.Length cb.Length
         mk v (Array.init n (fun i ->
@@ -101,8 +108,8 @@ let rec add (m: Mod) (a: MPolyM) (b: MPolyM) : MPolyM =
 
 let rec neg (m: Mod) (p: MPolyM) : MPolyM =
     match p with
-    | MC c -> MC (if c.IsZero then c else m.M - c)
-    | MP (v, cs) -> MP (v, Array.map (neg m) cs)
+    | MC c -> chg 8; MC (if c.IsZero then c else m.M - c)
+    | MP (v, cs) -> chg (cs.Length + 8); MP (v, Array.map (neg m) cs)
 
 let sub (m: Mod) (a: MPolyM) (b: MPolyM) : MPolyM = add m a (neg m b)
 
@@ -111,7 +118,7 @@ let mulConst (m: Mod) (c: BigInteger) (p: MPolyM) : MPolyM =
     let c = red m c
     let rec go (p: MPolyM) : MPolyM =
         match p with
-        | MC x -> MC (red m (x * c))
+        | MC x -> chg 32; MC (red m (x * c))
         | MP (v, cs) -> mk v (Array.map go cs)
     if c.IsZero then zero else go p
 
@@ -120,9 +127,10 @@ let private cval (p: MPolyM) = match p with MC c -> c | _ -> 0I
 
 let rec mul (m: Mod) (a: MPolyM) (b: MPolyM) : MPolyM =
     match a, b with
-    | MC x, MC y -> MC (red m (x * y))
+    | MC x, MC y -> chg 32; MC (red m (x * y))
     | MP (v, ca), MP (w, cb) when v = w ->
         if allConst ca && allConst cb then
+            chg (ca.Length * cb.Length * 24 + (ca.Length + cb.Length) * 32)
             // лист: свёртка целых с одной редукцией на коэффициент
             let r = Array.create (ca.Length + cb.Length - 1) 0I
             for i in 0 .. ca.Length - 1 do
@@ -271,6 +279,7 @@ let private ofUni (x: int) (a: BigInteger[]) : MPolyM = mk x (a |> Array.map MC)
 let private mulArr (m: Mod) (a: BigInteger[]) (b: BigInteger[]) : BigInteger[] =
     if a.Length = 0 || b.Length = 0 then [||]
     else
+        chg (a.Length * b.Length * 24 + (a.Length + b.Length) * 32)
         let r = Array.create (a.Length + b.Length - 1) 0I
         for i in 0 .. a.Length - 1 do
             if not a.[i].IsZero then
@@ -328,6 +337,7 @@ let solveUni (pr: UniPrep) (c: MPolyM) : MPolyM[] =
         // все коэффициенты res обязаны делиться на p^k
         let pkv = pk
         let resv = res
+        chg (resv.Length * 48 + r * 256)                  // FS.WORK: DivRem по p^k, остатки, свёртки с p-адическими поправками
         let ck =
             resv |> Array.map (fun v ->
                 let (q, rem) = BigInteger.DivRem (v, pkv)

@@ -33,6 +33,7 @@ let gcdArr (p: int64) (a0: int64[]) (b0: int64[]) : int64[] =
                     let t = (r.[k - db + j] - f * b.[j]) % p
                     r.[k - db + j] <- if t < 0L then t + p else t
         trim (Array.sub r 0 (min db r.Length))
+    Cancel.chargeOps (int64 a0.Length * int64 b0.Length + 8L)     // FS.WORK: Евклид ≈ deg a · deg b умножений по модулю p
     let mutable a = trim a0
     let mutable b = trim b0
     while b.Length > 0 do

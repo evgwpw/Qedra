@@ -24,6 +24,7 @@ let zpVar (z: ZP) = match z with ZC _ -> -1 | ZPoly (v, _) -> v
 let zpIsZero (z: ZP) = match z with ZC 0L -> true | _ -> false
 
 let zpMk (v: int) (cs: ZP[]) : ZP =
+    Cancel.chargeOps (int64 cs.Length + 4L)           // FS.WORK: узел образа над Z_p (выделение массива, сдвиги) ≈ 1 шаг
     let mutable n = cs.Length
     while n > 0 && zpIsZero cs.[n - 1] do n <- n - 1
     if n = 0 then ZC 0L
@@ -85,7 +86,7 @@ let rec zpEval (p: int64) (w: int) (alpha: int64) (z: ZP) : ZP =
 
 let rec zpOfPoly (p: int64) (m: MPoly) : ZP =
     match m with
-    | Const (n, _) -> ZC (int64 (((n % BigInteger p) + BigInteger p) % BigInteger p))
+    | Const (n, _) -> Cancel.chargeOps 24L; ZC (int64 (((n % BigInteger p) + BigInteger p) % BigInteger p))   // FS.WORK: остаток BigInteger
     | Poly (v, cs) -> zpMk v (Array.map (zpOfPoly p) cs)
 
 let degX (x: int) (z: ZP) : int =

@@ -713,6 +713,11 @@
                                    "D(F) = f — проверено дифференцированием и упрощением")
                                F e))
                   F))))
+        ; RISCH.FALSE.NE: «неэлементарно» (целиком и остатком) — только при независимых константах-атомах
+        ((rs-cnorm-dependent?)
+         (set! rs-cnorm-untrusted #t)
+         (set! rs-zero-unknown #t)
+         #f)
         ((equal? (simplify F) 0)
          (set! rs-ne-proved e)
          (rs-ne-add! e x)
@@ -761,12 +766,21 @@
                     (or (rs-run-atoms e1 x)
                         ; RISCH.BH.HU: exp-константы входа — в канонической форме (E = exp(1), %ceN = exp(w));
                         ; ответ и условия возвращаются в exp-форме (rs-out), наружу символы не выходят
-                        (let ((res #f))
-                          (unwind-protect
-                              (begin (set! rs-cnorm-active #t)
-                                     (set! res (rs-run-core (rs-cnorm e1) x))
-                                     (if res (set! res (rs-out res))))
-                            (rs-cnorm-reset!))
+                        (let* ((res #f) (zu0 rs-zero-unknown)
+                               (once (lambda ()
+                                       (set! res #f)
+                                       (unwind-protect
+                                           (begin (set! rs-cnorm-active #t)
+                                                  (set! res (rs-run-core (rs-cnorm e1) x))
+                                                  (if res (set! res (rs-out res))))
+                                         (rs-cnorm-reset!)))))
+                          (set! rs-cnorm-untrusted #f)
+                          (once)
+                          ; RISCH.FALSE.NE: сертификат отклонён из-за атомов-степеней E (зависимых от E) — повтор со степенями E без атомов
+                          (if (and (not res) rs-cnorm-untrusted)
+                              (begin (set! rs-zero-unknown zu0)
+                                     (set! rs-cnorm-limit 1000000000)
+                                     (unwind-protect (once) (set! rs-cnorm-limit 32))))
                           res))))))
       (let ((unk rs-zero-unknown) (ne rs-ne-proved))
         (set! rs-zero-unknown saved)
@@ -776,9 +790,30 @@
         (and r (not unk)
              (begin (set! rs-cur-input saved-in) (set! rs-prep-log-used saved-pl) r))))))
 
+; RISCH.FALSE.NE: константы ветви %bcN (log(x²) − 2 log x, log(e1·(…)ⁿ) − …) при x > 0 равны нулю, а в поле Риша — независимые параметры:
+; «остаток R ≠ 0» при произвольном %bcN не доказывает неэлементарность (hebisch/3866: коэффициент log(x²) при exp(log²(x²)) —
+; при %bc = 0 первообразная есть). Поэтому остаток R ≠ 0 при непустых %bc подтверждается повторным разбором с %bc = 0 (log-ядра
+; раскладываются точно): f₀ = f при x > 0, и R₀ ≠ 0 значит, что у f₀, а значит и у f, нет элементарной первообразной (элементарная F
+; на всей оси сузилась бы на x > 0). Ответ повтора не используется — только вердикт «R₀ ≠ 0».
+(define (rs-branch-confirm e x)
+  (let ((sv-defs rs-branch-defs) (sv-inex rs-inexact-logs) (sv-dir rs-direct-logs) (sv-tab rs-cur-table)
+        (sv-pl rs-prep-log-used) (sv-in rs-cur-input) (sv-fc rs-field-cert) (sv-zu rs-zero-unknown))
+    (let ((res (unwind-protect
+                   (begin (set! rs-branch-zero #t)
+                          (try (car (capture-conditions (lambda () (rs-solve e x)))) (lambda (err) #f)))
+                 (set! rs-branch-zero #f)
+                 (set! rs-branch-defs sv-defs) (set! rs-inexact-logs sv-inex) (set! rs-direct-logs sv-dir)
+                 (set! rs-cur-table sv-tab) (set! rs-prep-log-used sv-pl) (set! rs-cur-input sv-in)
+                 (set! rs-field-cert sv-fc) (set! rs-zero-unknown sv-zu))))
+      (and res (not (rs-zero? (cadr res)))))))
 (define (rs-run-core e x)
   (let* ((cc (capture-conditions (lambda () (rs-solve e x)))) (r (car cc)))
-    (and r (begin (rs-replay (cadr cc)) (rs-conclude e x (car r) (cadr r))))))
+    (and r
+         (begin
+           (rs-replay (cadr cc))
+           (if (and (pair? rs-branch-defs) (not (rs-zero? (cadr r))) (not (rs-branch-confirm e x)))
+               (begin (set! rs-zero-unknown #t) #f)
+               (rs-conclude e x (car r) (cadr r)))))))
 
 ; ---------- RISCH.TOWER: константы-экспоненты как независимые параметры ----------
 ; Постоянные коэффициенты вида exp(−4), exp(5 + 512·exp(−4)) арифметика K[θ] не приводит к общей форме: exp(768c) и exp(256c)³ —

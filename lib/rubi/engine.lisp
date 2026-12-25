@@ -2517,13 +2517,36 @@
 (define (rubi-hyp2-fallback f e x)
   (and (or (rubi-has-head? f 'appell-f1) (rubi-has-head? f 'hypergeometric-2f1))
        (try (rubi-hyp2-check f e x) (lambda (err) #f))))
+; RUBI-40: ответ с эллиптическими функциями проверяется ещё и при параметрах, подставленных в порядке
+; символов ПОДЫНТЕГРАЛЬНОГО (int-symbols e). int-numeric-scan назначает int-test-params символам в
+; порядке первого вхождения в (F′ − f) — а первым идёт производная ответа (её порядок символов свой);
+; у эллиптических ответов от знаков параметров зависят ветви коэффициентов √(b g − a h), √(f g − e₁ h),
+; и при чужом порядке верный ответ численно расходится: 1.1.1.7/9, ответ правила 1.1.1.7 #18 после
+; rubi-ell-convert даёт |F′ − f| = 3,8e-14 при порядке подынтегрального (A B a b c d e1 f g h) и 1,18
+; при порядке производной (b a d c f e1 h g A B) (|f| = 0,062). Формальная проверка отвечает 'bad,
+; int-cb-status / int-ell-status хороших точек не находит ('skip), правило отвергается, и поиск
+; уходит перебирать остальные (1.1.1.7/9: 92 748 попыток, 67 с вместо 6 с).
+; Критерий тот же, что у численной сверки (int-numeric-status-at): невязка производной ≤ 1e-7·(1 + |f|)
+; в ≥ 2 вычислимых точках и ни одной точки с расхождением — знак ветви ответ не оправдывает.
+(define (rubi-ell-order-ok? f e x)
+  (and (rubi-has-ell? f)
+       (let* ((e1 (simplify e))
+              (ps (integrate::int-symbols e1 x))
+              (vals (map2 list ps integrate::int-test-params))
+              (sub (lambda (u) (foldl (lambda (acc pr) (replace-expr acc (car pr) (cadr pr))) u vals)))
+              (dfe (list '- (integrate::int-diff x f) e1))
+              (st (try (integrate::int-numeric-status-at (sub dfe) (sub e1) x 0.0000001 integrate::int-test-points)
+                       (lambda (err) 'skip))))
+         (equal? st 'ok))))
 ; RUBI.CASE.2.5: финальная приёмка ответа Rubi. Поиск уже принимает ₂F₁/F₁
 ; запасной численной проверкой rubi-hyp2-fallback; здесь она повторяется,
 ; иначе верный ответ с аргументом ₂F₁ вне единичного круга отвергается
 ; стандартными параметрами int-check-F-final-ok?.
 (define (rubi-final-check-ok? f e x)
   (or (integrate::int-check-F-final-ok? f e x)
-      (try (rubi-hyp2-fallback f e x) (lambda (err) #f))))
+      (try (rubi-hyp2-fallback f e x) (lambda (err) #f))
+      ; RUBI-40: то же для эллиптического ответа с «чужим» порядком параметров в численной сверке
+      (try (rubi-ell-order-ok? f e x) (lambda (err) #f))))
 ; RUBI.INERT.HEADS: проверка ответа идёт в активной записи (у инертной головы нет производной).
 (define (rubi-int-check f e x)
   (if (or (rubi-inert-head-present? f) (rubi-inert-head-present? e))
@@ -2579,6 +2602,12 @@
              (let ((f2 (rubi-restore-e f)) (e2 (rubi-restore-e e)))
                (and (not (equal? e2 e)) (rubi-int-check-search-1 f2 e2 x))))))))))
 (define (rubi-int-check-search-1 f e x)
+  (if (and (rubi-has-ell? f) (try (rubi-ell-order-ok? f e x) (lambda (err) #f)))
+      ; RUBI-40: эллиптический ответ сверен численно с параметрами в порядке подынтегрального (см.
+      ; rubi-ell-order-ok?); формальная проверка с её порядком параметров дала бы 'bad и увела бы
+      ; поиск в перебор, а её численная часть (int-cb-status) стоит секунды
+      (begin (if *rubi-prof* (hash-set! *rubi-chk-how* 'order (+ 1 (hash-ref *rubi-chk-how* 'order 0))))
+             #t)
   (let ((how (try (integrate::int-check-rubi-formal f e x) (lambda (err) 'err))))
     (if *rubi-prof* (hash-set! *rubi-chk-how* how (+ 1 (hash-ref *rubi-chk-how* how 0))))
     (or (equal? how 'simplify) (equal? how 'together) (equal? how 'numeric)
@@ -2595,7 +2624,7 @@
         ; нет; принимаем то же, что примет финальная приёмка.
         (and (equal? how 'skip) (rubi-has-ell? f)
              (try (rubi-final-check-ok? f e x) (lambda (err) #f)))
-        (rubi-expand-args-check f e x))))
+        (rubi-expand-args-check f e x)))))
 
 ; CONVEYOR.6.7.1: Simplify исходника (IUF.m:7459 и т. п.) приводит аргументы функций к одной форме:
 ; sinh(a c + b c x) и sinh(c (a + b x)) — одно и то же. Порт simplify этого не делает, и верный ответ
@@ -2857,9 +2886,15 @@
          (_skip (set! match::ac-id-skip #t))
          ; RUBI.NF: единая форма — ac-norm не переписывает csc/cot/sec в степени sin/tan/cos
          (_ (rubi-form-sync))
-         (rr (call-with-time-limit
-              budget
-              (lambda ()
+         ; RUBI-41: Simplify/Together с мемоизацией на вызов (utils.lisp, rubi-simplify-memo/rubi-together-memo)
+         (saved-simp simplify)
+         (saved-tog together)
+         (_ (set! simplify rubi::rubi-simplify-memo))
+         (_ (set! together rubi::rubi-together-memo))
+         (rr (unwind-protect
+              (call-with-time-limit
+               budget
+               (lambda ()
                 (set! *rubi-depth* 0)
                 (set! *rubi-stack* '())
                 (set! *rubi-stack-ids* (make-hash))
@@ -2872,6 +2907,8 @@
                 (set! rubi::*rubi-zero-cache* (make-hash))
                 (set! rubi::*rubi-posq-cache* (make-hash))
                 (set! rubi::*rubi-deact-cache* (make-hash))
+                (set! rubi::*rubi-simplify-cache* (make-hash))
+                (set! rubi::*rubi-together-cache* (make-hash))
                 (set! *rubi-gw-seen* (make-hash))
                 (set! *rubi-gw-inert* #f)
                 (set! *rubi-memo* (make-hash))
@@ -2882,7 +2919,8 @@
                 ; счётчик попыток — на задачу, а не на процесс (воркер стенда долгоживущий)
                 (set! *rubi-tries* 0)
                 (rubi-bt-reset)
-                (rubi-int ee ee xx)))))
+                (rubi-int ee ee xx)))
+              (begin (set! simplify saved-simp) (set! together saved-tog)))))
     (set! match::ac-id-skip #f)
     (if (not (and (pair? rr) (equal? (car rr) 'ok)))
         (begin

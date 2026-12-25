@@ -17,6 +17,35 @@
 ; (и в teстовом стенде — rubi-poly-q делает так же).
 (define *rubi-zero-cache* (make-hash))
 (define *rubi-posq-cache* (make-hash))
+; RUBI-41: Simplify и Together зовутся с одним и тем же выражением десятки раз — в условиях кандидатов rubi-int
+; (PolyQ/Expon/ZeroQ и т. п.) и в промежуточных суммах правых частей. Замер 1.1.1.7/24 (бюджет 2 млрд шагов):
+; simplify 9517 вызовов при 346 различных аргументах, together 3886 при 224; вес шагов этих двух builtin-ов —
+; 40,1 и 22,6 млн из 73,1 млн. На время вызова rubi-integrate* оба имени подменяются мемоизирующей обёрткой
+; (ключ — equal? аргумента, кэш сбрасывается там же, где *rubi-expand-cache*), после вызова привязки
+; восстанавливаются. Обе функции чистые, маршрут и ответы не меняются.
+; Исходный builtin обёртки держат в замыкании: тесты перезагружают utils.lisp, а define переменной со
+; значением-builtin запрещён (проверка «имя занято встроенной функцией»).
+(define *rubi-simplify-cache* (make-hash))
+(define *rubi-together-cache* (make-hash))
+(define *rubi-memo-miss* (gensym "miss"))
+(define rubi-simplify-memo
+  (let ((raw simplify))
+    (lambda (e)
+      (let ((hit (hash-ref *rubi-simplify-cache* e *rubi-memo-miss*)))
+        (if (not (equal? hit *rubi-memo-miss*))
+            hit
+            (let ((v (raw e)))
+              (hash-set! *rubi-simplify-cache* e v)
+              v))))))
+(define rubi-together-memo
+  (let ((raw together))
+    (lambda (e)
+      (let ((hit (hash-ref *rubi-together-cache* e *rubi-memo-miss*)))
+        (if (not (equal? hit *rubi-memo-miss*))
+            hit
+            (let ((v (raw e)))
+              (hash-set! *rubi-together-cache* e v)
+              v))))))
 ; SYMU.1: EqQ = PossibleZeroQ (IUF.m:365): кроме Simplify/Together — численный нуль константного выражения
 ; (вложенный радикал, log 8 - 3 log 2). symbolica-integrate src/lib.rs:19348 (zero_test), MIT. Только выражения без
 ; свободных символов; сравнение относительно суммы модулей слагаемых (разность близких величин не «нуль»).
@@ -540,13 +569,94 @@
   (if (and (pair? rest) (symbol? (car rest)))
       (rubi-simp-help u (car rest))
       (rubi-simp-guard u (simplify u))))
-; RUBI.C1: Simp[u,x] = NormalizeSumFactors[SimpHelp[u,x]] (IUF.m:2265-2300): x-свободные части упрощаются
-; отдельно (Together), x-зависимые обходятся по структуре. Раньше Simp[u,x] = Simplify[u] целиком: коэффициенты
+; RUBI.C1: Simp[u,x] = NormalizeSumFactors[SimpHelp[u,x]] (IUF.m:2265-2317): x-свободные части упрощаются
+; отдельно, x-зависимые обходятся по структуре. Раньше Simp[u,x] = Simplify[u] целиком: коэффициенты
 ; b c/(b c - a d) после повторного применения правила 1.1.1.2 #39 не сокращались (b c1 - a d1 = b), форма росла
 ; на каждом шаге (205 попыток и 20 с на ∫(a+bx)^m (c+dx)^n), и защита «правило + выражение» не срабатывала.
-; Together даёт каноническую форму (-1 b c (a d - b c)^-1) - неподвижную точку повторного шага.
-(define (rubi-simp-free v)
-  (if (pair? v) (try (together v) (lambda (err) v)) v))
+; Тогда x-свободную часть упрощал Together (-1 b c (a d - b c)^-1 — неподвижная точка повторного шага).
+; RUBI-42: FreeQ-ветвь SimpHelp (IUF.m:2275-2279) и SmartSimplify (IUF.m:2186-2195): v = Simplify[u], w = Factor[v],
+; если w короче — w; затем v принимается, если LeafCount[v] <= LeafCount[u]. Шагов FactorNumericGcd и FixSimplify
+; источника в порте нет. Ветвь суммы (IUF.m:2295-2306) собирает x-свободные слагаемые в один коэффициент
+; (SmartSimplify) и обходит x-зависимые по структуре — без неё коэффициент произведения раскрывался Together
+; обратно в слагаемые, и квадрат правой части 1.1.1.7 #16 не совпадал с образцом 1.1.1.7 #19.
+; RUBI.C1 (Together в x-свободной части) заменён текстом источника: у Together сумма c + pi/2 становилась
+; 1/2 (2 c + pi) — форма аргумента csc менялась, и правила 4.5.4.x переставали узнавать (4.5.4.2/969).
+(define (rubi-smart-simplify u)
+  (let* ((v (try (simplify u) (lambda (err) u)))
+         (w (if (pair? v) (try (factor v) (lambda (err) v)) v)))
+    (if (< (rubi-leaf-count w) (rubi-leaf-count v)) w v)))
+(define (rubi-simp-free u)
+  (if (pair? u)
+      (let ((v (rubi-smart-simplify u)))
+        (if (<= (rubi-leaf-count v) (rubi-leaf-count u)) v u))
+      u))
+; слагаемые суммы (Plus источника плоский — вложенные суммы раскрываются)
+(define (rubi-simp-sum-terms u acc)
+  (if (and (pair? u) (equal? (car u) '+))
+      (if (null? (cdr u))
+          acc
+          (rubi-simp-sum-terms (cadr u) (rubi-simp-sum-terms-list (cddr u) acc)))
+      (cons u acc)))
+(define (rubi-simp-sum-terms-list ts acc)
+  (if (null? ts) acc (rubi-simp-sum-terms-list (cdr ts) (rubi-simp-sum-terms (car ts) acc))))
+; MatchQ[u, a_.+n_*Pi+b_.*x /; FreeQ[{a,b},x] && EqQ[n^2,1/16]] (IUF.m:2296): три слагаемых — свободное от x,
+; кратное pi с коэффициентом ±1/4 и кратное x со свободным от x коэффициентом.
+(define (rubi-simp-pi-quartic-q t)
+  (and (pair? t) (equal? (car t) '*) (= (length t) 3)
+       (let ((k (cond ((equal? (cadr t) 'pi) (caddr t))
+                      ((equal? (caddr t) 'pi) (cadr t))
+                      (else #f))))
+         (and k (number? k) (rubi-eqq (list '* k k) (list '/ 1 16))))))
+(define (rubi-simp-bx-term-q t x)
+  (let ((fs (if (and (pair? t) (equal? (car t) '*)) (rubi-flatten-prod t) (list t))))
+    (and (member? x fs)
+         (let ((rest (filter (lambda (f) (not (equal? f x))) fs)))
+           (cond ((null? rest) (equal? (length fs) 1))
+                 ((null? (cdr rest)) (not (contains-sym? (car rest) x)))
+                 (else #f))))))
+(define (rubi-simp-pi-shift-q u x)
+  (if (not (rubi-sumq u))
+      #f
+      (let ((ts (rubi-simp-sum-terms u '())))
+        (if (not (= (length ts) 3))
+            #f
+            (let loop ((l ts) (pi-n #f) (bx #f) (fr #f))
+              (if (null? l)
+                  (and pi-n bx fr)
+                  (let ((t (car l)))
+                    (cond ((rubi-simp-pi-quartic-q t)
+                           (and (not pi-n) (loop (cdr l) #t bx fr)))
+                          ((rubi-simp-bx-term-q t x)
+                           (and (not bx) (loop (cdr l) pi-n #t fr)))
+                          ((not (contains-sym? t x))
+                           (and (not fr) (loop (cdr l) pi-n bx #t)))
+                          (else #f)))))))))
+; v + w ветви суммы: Plus источника плоский (вложенные суммы раскрываются) и отбрасывает нули.
+(define (rubi-simp-sum-join v w)
+  (cond ((equal? v 0) w)
+        ((equal? w 0) v)
+        (else (cons '+ (append (if (rubi-sumq v) (cdr v) (list v))
+                               (if (rubi-sumq w) (cdr w) (list w)))))))
+; RUBI-42: ветвь суммы SimpHelp (IUF.m:2295-2306).
+(define (rubi-simp-help-sum u x)
+  (cond ((rubi-simp-pi-shift-q u x) u)
+        ((and (rubi-polynomialq u x) (<= (rubi-exponent u x) 0))
+         (rubi-simp-help (rubi-coefficient u x 0) x))
+        ((and (rubi-polynomialq u x) (equal? (rubi-exponent u x) 1)
+              (equal? (rubi-coefficient u x 0) 0))
+         (let ((c (rubi-simp-help (rubi-coefficient u x 1) x)))
+           (if (equal? c 1) x (list '* c x))))
+        (else
+         (let* ((ts (reverse (rubi-simp-sum-terms u '())))
+                (fr (filter (lambda (t) (not (contains-sym? t x))) ts))
+                (dp (filter (lambda (t) (contains-sym? t x)) ts))
+                (v (cond ((null? fr) 0)
+                         ((null? (cdr fr)) (rubi-smart-simplify (car fr)))
+                         (else (rubi-smart-simplify (cons '+ fr)))))
+                (w (cond ((null? dp) 0)
+                         ((null? (cdr dp)) (rubi-simp-help (car dp) x))
+                         (else (cons '+ (map (lambda (t) (rubi-simp-help t x)) dp))))))
+           (rubi-simp-sum-join v w)))))
 (define (rubi-simp-help u x)
   (cond ((not (pair? u)) u)
         ((not (contains-sym? u x)) (rubi-simp-free u))
@@ -555,6 +665,7 @@
                (dep (filter (lambda (f) (contains-sym? f x)) (cdr u))))
            (cons '* (append (if (null? free) '() (list (rubi-simp-free (if (null? (cdr free)) (car free) (cons '* free)))))
                             (map (lambda (f) (rubi-simp-help f x)) dep)))))
+        ((equal? (car u) '+) (rubi-simp-help-sum u x))
         (else (cons (car u) (map (lambda (a) (rubi-simp-help a x)) (cdr u))))))
 ; --- RUBI.NF.3: политика упрощений внутри Rubi (IUF.m: SimplifyIntegrand берёт результат не БОЛЬШЕ исходного,
 ; а Simplify исходника Rubi не возвращает раздутое; наши ответы и условия сравниваются с формой входа, поэтому

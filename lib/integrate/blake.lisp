@@ -15,6 +15,11 @@
 ;   рациональных точках (nullspace над ℚ); степень R̃ известна заранее: deg g / deg u.
 ;   BLAKE.3: после шаблонов lin/quad кандидаты `moeb` (инволюция ветвных точек σ, u = x + σ(x)) и `shift` (u = r/(x − x₀)ᴷ, x₀ — корень r,
 ;   K кратно m, K ≤ 2N) — см. раздел «BLAKE.3» ниже; общий решатель R̃ и проверка int-check те же.
+;   BLAKE.POINTS: u = r/D(x)ᴷ с D любой степени (bk-pole-run: D из числителя дифференциала или произведение множителей r над
+;   ℚ(параметры)), одночленные u = Πfᵢ^aᵢ (bk-mono-run), сокращение общего делителя показателей и m (gcdred), поправка ветви корня
+;   при нечётном m (bk-branch-fix) — см. research/integration-suites/blake-points.md.
+;   BLAKE.RATIO: радиканд-дробь z = P/Q — u = z/D₀ᵐ = r/(Q·D₀)ᵐ (bk-pole-run-e: цели T·E, E | r), ветвь ρ = f/g у кратных множителей при
+;   нечётном m (bk-run-reduced), точки проверки знака — только там, где f вещественна (bk-sign-pts) — см. research/integration-suites/blake-ratio.md.
 ; Внутренние имена: bk-.
 (module integrate
   (export int-blake int-blake-stats without-blake))
@@ -113,12 +118,21 @@
         ((and (equal? (car e) 'sqrt) (= (length e) 2)) (list '^ (bk-unsqrt (nth e 1)) 1/2))
         (else (cons (car e) (map bk-unsqrt (cdr e))))))
 
+; BLAKE.POINTS: причина отказа «parameters» для вложенных радикалов (корень под корнем) была ложной — это не параметры, а башня радикалов
+(define (bk-radical? e)
+  (and (pair? e) (or (equal? (car e) 'sqrt) (and (equal? (car e) '^) (= (length e) 3) (not (integer? (nth e 2)))))))
+(define (bk-has-rad? e) (and (pair? e) (or (bk-radical? e) (any? bk-has-rad? (cdr e)))))
+(define (bk-nested-rad? e)
+  (and (pair? e) (or (and (bk-radical? e) (bk-has-rad? (nth e 1))) (any? bk-nested-rad? (cdr e)))))
+
 (define (bk-parse f0 x) (bk-parse* f0 x #f))
 ; ok-sign: #t — радиканд с нечётным выносимым множителем при чётном m разбирается с пометкой signed (знак множителя вернёт bk-run-signed)
 (define (bk-parse* f0 x ok-sign)
   (let* ((f (if (bk-has-sqrt? f0) (simplify (bk-unsqrt f0)) f0))
          (p (begin (set! bk-pq-sfs '()) (bk-flatten f x))))
-    (cond ((not p) (bk-fail! (if (pair? (int-symbols f x)) 'parameters 'not-single-radical)))
+    (cond ((not p) (bk-fail! (cond ((bk-nested-rad? f) 'nested-radical)
+                                   ((pair? (int-symbols f x)) 'parameters)
+                                   (else 'not-single-radical))))
           ((null? (cdr p)) (bk-fail! 'no-radical))
           (else
            (let* ((base (car (car (cdr p)))) (bexp (expand base)))
@@ -153,15 +167,24 @@
          (nn (bk-deg (bk-coefs r x)))
          (j (modulo n m))
          (fl2 (floor (/ n m)))
-         (rat (simplify (list '* rat0 rest (list '^ r fl2)))))
-    (cond ; знак: при чётном m вынос fᵢ^(n·(kᵢ−cᵢ)/m) из-под корня верен только если этот показатель чётен — иначе теряется |fᵢ|
+         (rat (simplify (list '* rat0 rest (list '^ r fl2))))
+         ; BLAKE.POINTS: общий делитель g показателей множителей и m (r = B^g, B = Πfᵢ^(kᵢ/g)): r^(n/m) = B^(n/(m/g)) с точностью до
+         ; кусочно-постоянного множителя; ответ — ρ·F̂ (ρ = r^q/B^q′, как в эталонах), F̂ — интеграл упрощённого радикала
+         (gg (foldl gcd m (map cadr fs)))
+         (bred (and (> gg 1) (> (quotient m gg) 1) (equal? c 1)
+                    (cons '* (map (lambda (fk) (list '^ (car fk) (quotient (cadr fk) gg))) fs)))))
+    (cond ((and ok-sign bred)
+           (let ((q2 (/ n (quotient m gg))))
+             (list 'gcdred (list '* (list '^ bexp q) (list '^ bred (- q2)))
+                   (list '* rat0 (list '^ bred q2)))))
+          ; знак: при чётном m вынос fᵢ^(n·(kᵢ−cᵢ)/m) из-под корня верен только если этот показатель чётен — иначе теряется |fᵢ|
           ; (пилот c1b8d62: ∫√((5x+3)²) давал 5x²/2 + 3x — неверно при x < −3/5); множитель x — отдельный путь (x/|x|)·F̂ с численной проверкой
           ((and (not ok-sign) (pair? (bk-all-sfs fs rr n m x)))
            (bk-fail! 'sign))
           ((<= nn 2)
            ; радикал после сокращения кратных множителей — квадратный (1/√(x⁴+4x+3) = 1/((x+1)·√(x²−2x+3))): интеграл упрощённой формы
            (if (or (not (= fl2 0)) (any? (lambda (d) (not (= d 0))) (map2 (lambda (fk cc) (- (cadr fk) cc)) fs rr)))
-               (bk-signed (bk-all-sfs fs rr n m x) (list 'reduced (list '* rat (list '^ r (/ j m)))))
+               (bk-signed (bk-all-sfs fs rr n m x) (list 'reduced (list '* rat (list '^ r (/ j m))) m))
                (bk-fail! 'degree-le-2)))
           (else (bk-signed (bk-all-sfs fs rr n m x) (list rat r m j nn))))))
 
@@ -325,10 +348,17 @@
 
 ; BLAKE.SQUAREFREE: точки проверки по обе стороны корней знаковых множителей sfs — сетка k/4 + 1/17 (k = −40…40, не корни), группы по
 ; набору знаков (sfs при первом наборе параметров), от каждого набора — до 3 точек; до 14 наборов
-(define (bk-sign-pts sfs x)
+; BLAKE.RATIO: узкая область подынтегрального (радиканд-дробь (1−2x²)/(1+2x²) вещественна лишь при |x| < 0,71) — сетка сперва сужается до
+; точек, где f вещественна (иначе три точки каждой группы знаков лежат вне области и проверка получает одни 'skip)
+(define (bk-sign-pts sfs x &rest fo)
   (let* ((ps (int-symbols (cons '+ sfs) x))
          (rules (map2 list ps (take (append (car bk-par-sets) (car bk-par-sets) (car bk-par-sets)) (length ps))))
-         (grid (map (lambda (k) (+ (/ (- k 40) 4) 1/17)) (range 81)))
+         (grid0 (map (lambda (k) (+ (/ (- k 40) 4) 1/17)) (range 81)))
+         (rg (if (null? fo) '()
+                 (let ((fps (int-symbols (car fo) x)))
+                   (try (int-real-points-p (list (car fo)) x grid0 (take (append (car bk-par-sets) (car bk-par-sets) (car bk-par-sets)) (length fps)))
+                        (lambda (e) '())))))
+         (grid (if (>= (length rg) 6) rg grid0))
          (sg (lambda (p) (map (lambda (fk) (let ((v (try (bk-n (subst (cons (list x p) rules) fk)) (lambda (e) 0)))) (if (number? v) (if (< v 0) -1 1) 0))) sfs)))
          (groups '()))
     (for-each (lambda (p)
@@ -636,7 +666,16 @@
                                   (G (try (simplify G0) (lambda (e) G0))))
                              (bk-log 'signed G)
                              (if (bk-numeric-ok? G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))
-                          (else (bk-fail! 'check-fails))))))))))
+                          (else (bk-branch-fix f x rat r m j F))))))))))
+
+; BLAKE.POINTS: нечётное m — формальная форма f₀ = R·r^(j/m) (вынос Πfᵢ^kᵢ из-под корня) отличается от f на постоянный на промежутках
+; множитель ρ = f/f₀ (корень из единицы: ((x²−1)⁻³·u)^(1/3) ≠ (x²−1)⁻¹·u^(1/3) там, где основание отрицательно); F′ = f₀, поэтому ответ ρ·F, итог —
+; тот же int-check по исходному f (ложного ответа это не добавляет: производная ρ·F сверяется с f)
+(define (bk-branch-fix f x rat r m j F)
+  (if (odd? m)
+      (let ((G (list '* (list '/ f (list '* rat (list '^ r (/ j m)))) F)))
+        (if (int-check G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails)))
+      (bk-fail! 'check-fails)))
 
 (define (bk-moeb-run f x rat r m j nn us)
   (let* ((rc (bk-coefs r x))
@@ -652,7 +691,223 @@
                           (let ((ux (together (list '/ (bk-poly-expr (nth bd 2) x) (bk-poly-expr (nth bd 3) x)))))
                             (bk-try-moeb f x rat r m j us ux (car bd) (cadr bd) (list 'moeb (car l))))))
                    (sloop (cdr l)))))
-        (bk-shift-run f x rat r m j nn us fl))))
+        (bk-shift-run f x rat r m j nn us fl)
+        (bk-mono-run f x rat r m j nn us fl))))
+
+; ---------- BLAKE.POINTS: u = r/D(x)ᴷ с многочленом D любой степени (ветвные точки и полюса — корни D) ----------
+; Обобщение сдвига (D = x − x₀): r = D^K·u, w = D^(K/m), K кратно m; решатель R̃(u), u-интеграл и int-check — как у bk-try-moeb. D ищется
+;  (а) как произведение степеней неприводимых множителей r (над ℚ(параметры) множители не обязаны быть линейными: r = P³·Q,
+;      u = P³/Q³ при D = Q; корни множителей — символьные функции параметров, численных корней не нужно);
+;  (б) из числителя T подынтегральной рациональной части (с точностью до множителя E, делящего числитель): у u = r/Dᴷ
+;      u′ = (r′D − K·D′·r)/D^(K+1), и числитель дифференциала — r′D − K·D′·r, поэтому D — решение ЛИНЕЙНОЙ однородной системы
+;      r′D − K·D′·r − λT = 0 (неизвестные: коэффициенты D степени deg T − N + 1 и λ); nullspace над ℚ(параметры). Так берутся
+;      знаменатели вида c·Dᴷ + d·r (ответ atan(√d·r^(1/m)/(√c·D^(K/m)))), где D не делит r и не есть множитель знаменателя.
+; Ничего из этого не доказательство: кандидат только предлагается, ответ принимает int-check.
+; одночленные u = Πfᵢ^aᵢ по неприводимым множителям r = Πfᵢ^kᵢ (0 < kᵢ < m): r = w^m·u^e, e взаимно просто с m, aᵢ ≡ e⁻¹·kᵢ (mod m) в симметричных
+; вычетах, w = Πfᵢ^((kᵢ − e·aᵢ)/m); радикал u-интеграла — u^(e·j/m), обратная подстановка — просто u → u(x) (int-check судит ветвь)
+; (пример: r = P³·Q, m = 4: e = 3, u = P/Q, радикал u³ → u^(3/4) = (P/Q)^(3/4))
+(define (bk-sym-res v m) (let ((s (modulo v m))) (if (> (* 2 s) m) (- s m) s)))
+(define (bk-try-mono f x rat r m j us ux wx ee info)
+  (let* ((up (diff x ux))
+         (g (together (list '* rat (list '^ wx j) (list '^ up -1))))
+         (uf (bk-ratf ux x))
+         (gf (bk-ratf g x))
+         (sol (begin (bk-log 'try info) (bk-log 'w-u (list wx ux)) (bk-moeb-solve uf gf))))
+    (bk-log 'solved sol)
+    (and sol
+         (let* ((a (car sol)) (b (cadr sol))
+                (ru (together (list '/ (bk-poly-expr a us) (bk-poly-expr b us))))
+                (integrand (list '* ru (list '^ us (/ (* ee j) m))))
+                (iu (try (int-blake-recurse integrand us) (lambda (e) #f))))
+           (bk-log 'u-integral iu)
+           (cond ((not iu) (bk-fail! 'u-integral-fails))
+                 (else
+                  (let* ((F0 (subst (list (list us ux)) iu))
+                         (F (try (simplify F0) (lambda (e) F0))))
+                    (bk-log 'back F)
+                    (set! bk-info (append info (list 'rho bk-moeb-rho)))
+                    (cond ((int-check F f x) (bk-note-conds! F x) F)
+                          ; нечётное m: F′ = f₀·(r·w^(−m))^(−j/m)·u^(e·j/m) — ещё один постоянный на промежутках множитель (ветви корня)
+                          ((odd? m)
+                           (let ((G (list '* (list '/ f (list '* rat (list '^ r (/ j m))))
+                                          (list '/ (list '^ (list '* r (list '^ wx (- m))) (/ j m)) (list '^ ux (/ (* ee j) m)))
+                                          F)))
+                             (if (int-check G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))
+                          (else (bk-fail! 'check-fails))))))))))
+
+(define (bk-mono-run f x rat r m j nn us fl)
+  (let eloop ((ee 2))
+    (and (< ee m)
+         (not (bk-moeb-over?))
+         (or (and (= (gcd ee m) 1)
+                  (let* ((ie (let il ((i 1)) (if (= (modulo (* ee i) m) 1) i (il (+ i 1)))))
+                         (as (map (lambda (fe) (bk-sym-res (* ie (cdr fe)) m)) fl)))
+                    (and (any? (lambda (a) (not (= a 0))) as)
+                         (every? (lambda (a) (<= (abs a) 2)) as)
+                         (let* ((fx (map (lambda (fe) (bk-poly-expr (car fe) x)) fl))
+                                (ux (together (cons '* (map2 (lambda (fp a) (list '^ fp a)) fx as))))
+                                (wx (cons '* (map2 (lambda (fp fa) (list '^ fp (/ (- (cdr (car fa)) (* ee (cdr fa))) m)))
+                                                   fx (map2 cons fl as)))))
+                           (bk-try-mono f x rat r m j us ux wx ee (list 'mono ee as))))))
+             (eloop (+ ee 1))))))
+
+(define (bk-try-D f x rat r m j us dc kk info)
+  (let* ((dx (bk-poly-expr dc x))
+         (ux (together (list '* r (list '^ dx (- kk)))))
+         (wx (list '^ dx (/ kk m))))
+    (bk-try-moeb f x rat r m j us ux wx us info)))
+
+; все Π fᵢ^eᵢ (0 ≤ eᵢ ≤ кратности), не степень одного множителя и не весь r: списки коэффициентов
+(define (bk-pole-ds-factors fl)
+  (let loop ((l fl) (cur '(1)) (used 0) (nl 0) (full 0))
+    (if (null? l)
+        (if (and (or (> used 1) (> nl 0)) (< full (length fl))) (list cur) '())
+        (let ((fp (car (car l))) (mu (cdr (car l))))
+          (let mult ((i 0) (c cur) (acc '()))
+            (if (> i mu) acc
+                (mult (+ i 1) (bk-pmul c fp)
+                      (append acc (loop (cdr l) c (if (> i 0) (+ used 1) used)
+                                        (if (and (> i 0) (> (bk-deg fp) 1)) (+ nl 1) nl)
+                                        (if (= i mu) (+ full 1) full))))))))))
+
+; числители-цели T: n = c·Πgᵢ^eᵢ без части множителей (все 0 ≤ e′ᵢ ≤ eᵢ); ≤ 12 штук, не менее степени r
+(define (bk-pole-targets rat x nrdeg)
+  (let* ((nt (numer (together rat)))
+         (fl (factor-list nt))
+         (gs (map (lambda (fk) (cons (bk-coefs (car fk) x) (cadr fk)))
+                  (filter (lambda (fk) (> (bk-deg (bk-coefs (car fk) x)) 0)) (cdr fl))))
+         (all (let loop ((l gs) (cur '(1)))
+                (if (null? l) (list cur)
+                    (let ((g (car (car l))) (e (cdr (car l))))
+                      (let mult ((i 0) (c cur) (acc '()))
+                        (if (> i e) acc
+                            (mult (+ i 1) (bk-pmul c g) (append acc (loop (cdr l) c))))))))))
+    (let ((ok (filter (lambda (t) (>= (bk-deg t) (- nrdeg 1))) (sort all (lambda (a b) (> (bk-deg a) (bk-deg b)))))))
+      (if (> (length ok) 12) (take ok 12) ok))))
+
+; BLAKE.RATIO: радиканд-дробь z = P/Q = r/Qᵐ (r = P·Qᵐ⁻¹): ответы эталонов — функции v = D₀/z^(1/m), т. е. u = z/D₀ᵐ = r/(Q·D₀)ᵐ с D₀ вне r
+; (610: atanh((x−1)/√z), D₀ = x − 1; 2063: ∛z/(x−1)). Это u = r/Dᴷ с K = m, D = E·D₀, E — делитель r (степень Q): числитель дифференциала
+; r′D − K·D′·r делится на Q^(m−1) = E, а множитель числителя подынтегрального, не делящий du, в цель не входит. Поэтому цели
+; T·E: T — произведения любых множителей числителя подынтегрального (в том числе малой степени) и знаменателя (115: du ∝ (2x−1)·T, полюс
+; R̃ — прообраз нуля du), E — произведения неприводимых множителей r в полной кратности (степень ≤ N, до 15 штук, меньшей степени первыми);
+; D₀ — из той же линейной системы (bk-pole-solve); K = m и 2m, K·deg D ≤ 3N. С параметрами сперва та же система при числовых значениях
+; (нет решения при общих значениях — нет и над ℚ(параметры)): иначе невзятые параметрические задачи платили бы секунды за пустой перебор.
+; Только предлагает D: ответ принимает int-check (bk-try-D → bk-try-moeb).
+(define (bk-divisors-all fl)
+  (let loop ((l fl) (cur '(1)))
+    (if (null? l) (list cur)
+        (let ((g (car (car l))) (mu (cdr (car l))))
+          (let mult ((i 0) (c cur) (acc '()))
+            (if (> i mu) acc
+                (mult (+ i 1) (bk-pmul c g) (append acc (loop (cdr l) c)))))))))
+; степени D для цели степени dg: dg − N + 1, либо N/K при сокращении старших членов r′D и K·D′·r (dg = N + N/K − 2); K·deg D ≤ 3N
+(define (bk-pole-dds dg nn kk)
+  (filter (lambda (dd) (and (>= dd 1) (<= (* kk dd) (* 3 nn))))
+          (append (list (+ 1 (- dg nn)))
+                  (if (and (= (modulo nn kk) 0) (= dg (- (+ nn (quotient nn kk)) 2)) (not (= (+ 1 (- dg nn)) (quotient nn kk))))
+                      (list (quotient nn kk)) '()))))
+(define (bk-pole-run-e f x rat r m j nn us fl rc rpd)
+  (let* ((tg (together rat))
+         (rdeg (map (lambda (fk) (car fk)) fl))
+         ; множители числителя (с кратностями) и знаменателя подынтегрального (кроме множителей r, кратность 1): полюса R̃ — прообразы
+         ; нулей du, поэтому в числитель du могут входить и знаменательные множители (115: du ∝ (2x − 1)·T)
+         (gn (map (lambda (fk) (cons (bk-coefs (car fk) x) (cadr fk)))
+                  (filter (lambda (fk) (> (bk-deg (bk-coefs (car fk) x)) 0)) (cdr (factor-list (numer tg))))))
+         (gd (map (lambda (fk) (cons (bk-coefs (car fk) x) 1))
+                  (filter (lambda (fk) (and (> (bk-deg (bk-coefs (car fk) x)) 0)
+                                            (not (member? (bk-monic (bk-coefs (car fk) x)) rdeg))))
+                          (cdr (factor-list (denom tg))))))
+         (tsa (if (> (length (append gn gd)) 8) (bk-divisors-all gn) (bk-divisors-all (append gn gd))))
+         ; E — произведения неприводимых множителей r в полной кратности (знаменатель Q дроби-радиканда: r = P·Qᵐ⁻¹), степень ≤ N
+         (es (let ((s (sort (filter (lambda (e) (and (> (bk-deg e) 0) (<= (bk-deg e) nn)))
+                                    (let loop ((l fl) (cur '(1)))
+                                      (if (null? l) (list cur)
+                                          (append (loop (cdr l) cur)
+                                                  (loop (cdr l) (let pw ((i 0) (c cur)) (if (= i (cdr (car l))) c (pw (+ i 1) (bk-pmul c (car (car l)))))))))))
+                            (lambda (a b) (< (bk-deg a) (bk-deg b))))))
+               (if (> (length s) 15) (take s 15) s)))
+         (ps (int-symbols (cons '+ (filter (lambda (c) (not (number? c))) (append rc (apply append tsa) (apply append es)))) 'x))
+         (rules (map2 list ps (take (append (car bk-par-sets) (car bk-par-sets) (car bk-par-sets)) (length ps))))
+         (spec (lambda (p) (bk-spec-cs p rules))))
+    (let kloop ((kk m))
+      (and (<= kk (* 2 m))
+           (or (let eloop ((el es))
+                 (and (pair? el)
+                      (not (bk-moeb-over?))
+                      (or (let tloop ((tl (filter (lambda (t) (pair? (bk-pole-dds (+ (bk-deg t) (bk-deg (car el))) nn kk))) tsa)))
+                            (and (pair? tl)
+                                 (not (bk-moeb-over?))
+                                 (or (let ()
+                                       (let dloop ((dds (bk-pole-dds (+ (bk-deg (car tl)) (bk-deg (car el))) nn kk)))
+                                         (and (pair? dds)
+                                              (or (and
+                                                   ; с параметрами: сперва та же система при числовых значениях (дёшево); нет решения при общих
+                                                   ; значениях — нет и над ℚ(параметры) (как bk-solve-rational)
+                                                   (or (null? ps)
+                                                       (try (bk-pole-solve (spec rc) (spec rpd) (bk-pmul (spec (car tl)) (spec (car el))) kk (car dds))
+                                                            (lambda (e) #f)))
+                                                   (let ((dc (try (bk-pole-solve rc rpd (bk-pmul (car tl) (car el)) kk (car dds)) (lambda (e) #f))))
+                                                     (bk-log 'pole-e (list kk (car dds) dc))
+                                                     (and dc (bk-try-D f x rat r m j us dc kk (list 'pole-e kk dc)))))
+                                                  (dloop (cdr dds))))))
+                                     (tloop (cdr tl)))))
+                          (eloop (cdr el)))))
+               (kloop (+ kk m)))))))
+
+; D степени dd из r′D − K·D′·r = λT; #f, если ядро не одномерно или D вырожден
+(define (bk-pole-solve rc rpd T kk dd)
+  (let* ((cols (map (lambda (i)
+                      (let ((mono (append (map (lambda (k) 0) (range i)) (list 1)))
+                            (dmono (if (= i 0) '() (append (map (lambda (k) 0) (range (- i 1))) (list i)))))
+                        (bk-padd (bk-pmul rpd mono) (bk-pscale (- kk) (bk-pmul dmono rc)))))
+                    (range (+ dd 1))))
+         (nr (+ 1 (max (bk-deg T) (apply max (map bk-deg cols)))))
+         (rows (map (lambda (p)
+                      (append (map (lambda (cl) (if (< p (length cl)) (nth cl p) 0)) cols)
+                              (list (if (< p (length T)) (bk-n (* -1 (nth T p))) 0))))
+                    (range nr)))
+         (ns (nullspace rows)))
+    (and (pair? ns) (null? (cdr ns))
+         (let* ((v (car ns)) (dc (map bk-n (take v (+ dd 1)))))
+           (and (= (bk-deg dc) dd) (not (bk-zero? (nth v (+ dd 1))))
+                (let ((lc (bk-lc dc))) (map (lambda (c) (bk-n (/ c lc))) dc)))))))
+
+(define (bk-pole-run f x rat r m j nn us)
+  (let* ((fl (map (lambda (fk) (cons (bk-monic (bk-coefs (car fk) x)) (cadr fk)))
+                  (filter (lambda (fk) (> (bk-deg (bk-coefs (car fk) x)) 0)) (cdr (factor-list r)))))
+         (t0 (set! bk-moeb-t0 (clock-us)))
+         (rc (bk-coefs r x)) (rpd (bk-pder rc))
+         (ds (bk-pole-ds-factors fl))
+         (ts (try (bk-pole-targets rat x nn) (lambda (e) '()))))
+    (or
+     (let kloop ((kk m))
+      (and (<= kk (* 3 nn))
+           (not (bk-moeb-over?))
+           (or (let tloop ((l ts))
+                 (and (pair? l)
+                      (not (bk-moeb-over?))
+                      ; степень D: общая (deg T − N + 1) либо при N = K·deg D старшие члены r′D и K·D′·r сокращаются (deg T = N − 1)
+                      (or (let dloop2 ((dds (let ((d1 (+ 1 (- (bk-deg (car l)) nn))))
+                                              (append (if (>= d1 1) (list d1) '())
+                                                      (if (and (= (bk-deg (car l)) (- nn 1)) (= (modulo nn kk) 0)
+                                                               (not (= d1 (quotient nn kk))))
+                                                          (list (quotient nn kk)) '())))))
+                            (and (pair? dds)
+                                 (or (let ((dd (car dds)))
+                                       (and (>= dd 1) (<= (* kk dd) (* 2 nn))
+                                            (let ((dc (try (bk-pole-solve rc rpd (car l) kk dd) (lambda (e) #f))))
+                                              (bk-log 'pole-num (list kk dd dc))
+                                              (and dc (bk-try-D f x rat r m j us dc kk (list 'pole-num kk dc))))))
+                                     (dloop2 (cdr dds)))))
+                          (tloop (cdr l)))))
+               (let dloop ((l ds))
+                 (and (pair? l)
+                      (not (bk-moeb-over?))
+                      (or (and (<= (* kk (bk-deg (car l))) (* 2 nn)) (<= (bk-deg (car l)) 4)
+                               (bk-try-D f x rat r m j us (car l) kk (list 'pole-fac kk (car l))))
+                          (dloop (cdr l)))))
+               (kloop (+ kk m)))))
+     (and (not (bk-moeb-over?)) (bk-pole-run-e f x rat r m j nn us fl rc rpd)))))
 
 ; u = r/(x − x₀)^K с x₀ — рациональный корень r либо 0 (BLAKE.LOGPART.2: x₀ = 0, не корень r, при K > N: эталон 2807 — y⁴ = x³ + 1,
 ; ответ — функции от y/x, u = r/x⁴, K = 4 > N = 3) и K кратным m, K ≤ 3N (шаблон Блейка u = r/xᴷ сдвинут в ветвную точку и не ограничен
@@ -993,14 +1248,23 @@
      ; BLAKE.3: инволюции ветвных точек (после прежних дешёвых кандидатов)
      (list (list 'moeb))
      ; BLAKE.AUTO: автоморфизмы любого порядка (численный поиск, точная проверка)
-     (list (list 'auto)))))
+     (list (list 'auto))
+     ; BLAKE.POINTS: u = r/D^K с произвольным D (после дешёвых и численных путей: не меняет прежние отказы и порядок ответов)
+     (list (list 'pole)))))
 
-(define (bk-run-reduced f x g)
+; BLAKE.RATIO: нечётное m — формальная форма g (вынос Πfᵢ^kᵢ из-под корня) отличается от f на постоянный на промежутках множитель ρ = f/g
+; (корень из единицы: ((3x−2)³(3x+1))^(−1/3) ≠ (3x−2)⁻¹(3x+1)^(−1/3) там, где основания отрицательны; эталоны 561, 2490, 2350 пишут ρ),
+; ответ ρ·F, итог — тот же int-check по исходному f (как bk-branch-fix)
+(define (bk-run-reduced f x g m)
   (set! bk-why 'reduced-fails)
   (let ((iu (try (int-blake-recurse g x) (lambda (e) #f))))
     (and iu (let ((F (try (simplify iu) (lambda (e) iu))))
               (set! bk-info '(reduced))
-              (if (int-check F f x) F (bk-fail! 'check-fails))))))
+              (cond ((int-check F f x) F)
+                    ((and (odd? m) (not (equal? f g)))
+                     (let ((G (list '* (list '/ f g) F)))
+                       (if (int-check G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))
+                    (else (bk-fail! 'check-fails)))))))
 
 ; BLAKE.SQUAREFREE: радиканд с кратными множителями при чётном m. p = (signed sfs inner): ядро решает формальную f′ (множители
 ; без |·|), ответ s·F, s = Π fᵢ/|fᵢ| (квадратный множитель без вещественных корней — константа ±1); итог проверяется численно по
@@ -1017,21 +1281,34 @@
          (let* ((G0 (list '* (cons '* (map (lambda (fk) (bk-sign-expr fk x)) sfs)) F))
                 (G (try (simplify G0) (lambda (e) G0))))
            (bk-log 'signed-sq G)
-           (if (and (bk-numeric-ok-at? G f x (bk-sign-pts sfs x))
+           (if (and (bk-numeric-ok-at? G f x (bk-sign-pts sfs x f))
                     (or (null? bk-pq-sfs) (int-check G f x)))          ; BLAKE.PQ.SIGN: см. bk-numeric-ok?
                (begin (bk-note-conds! G x) G)
                (bk-fail! 'check-fails))))))
 
 (define (bk-run f x)
   (let ((p (bk-parse* f x #t)))
-    (if (and p (equal? (car p) 'signed))
-        (bk-run-signed f x (cadr p) (caddr p))
-        (bk-run-parsed f x p))))
+    (cond ((and p (equal? (car p) 'signed))
+           (bk-run-signed f x (cadr p) (caddr p)))
+          ((and p (equal? (car p) 'gcdred)) (bk-run-gcdred f x (cadr p) (caddr p)))
+          (else (bk-run-parsed f x p)))))
+
+; BLAKE.POINTS: общий делитель показателей — интеграл упрощённого радикала fp, ответ ρ·F̂; ρ постоянна на промежутках, итог — int-check по f
+(define (bk-run-gcdred f x rho fp)
+  (let ((F (or (bk-run fp x)
+               ; упрощённый радикал квадратный — не область Блейка, берёт каскад
+               (and (equal? bk-why 'degree-le-2)
+                    (let ((iu (try (int-blake-recurse fp x) (lambda (e) #f))))
+                      (and iu (try (simplify iu) (lambda (e) iu))))))))
+    (and F
+         (let ((G (list '* rho F)))
+           (bk-log 'gcdred G)
+           (if (int-check G f x) (begin (bk-note-conds! G x) G) (bk-fail! 'check-fails))))))
 
 (define (bk-run-parsed f x p)
   (begin
     (if (and p (equal? (car p) 'reduced))
-        (bk-run-reduced f x (cadr p))
+        (bk-run-reduced f x (cadr p) (caddr p))
     (and p
          (let* ((rat (car p)) (r (cadr p)) (m (nth p 2)) (j (nth p 3)) (nn (nth p 4))
                 (rc (bk-coefs r x)) (us 'bk-u)
@@ -1057,6 +1334,11 @@
                                          (sloop (cdr sets)))))))
                            ((equal? (car c) 'moeb) (bk-moeb-run f x rat r m j nn us))
                            ((equal? (car c) 'auto) (bk-auto-run f x rat r m j nn us))
+                           ; отказ pole-кандидатов причину прежних путей не затирает (int-blake-stats — «почему не взяли»)
+                           ((equal? (car c) 'pole)
+                            (let ((w bk-why))
+                              (or (bk-pole-run f x rat r m j nn us)
+                                  (begin (set! bk-why w) #f))))
                            (else
                             ; k = N/2: обращённый многочлен
                             (let* ((rev (reverse rc)) (sets (bk-sq-sets rev 0)))

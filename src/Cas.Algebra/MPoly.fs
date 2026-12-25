@@ -51,7 +51,16 @@ let var (v: int) : MPoly = Poly (v, [| zero; one |])
 
 let rec add (a: MPoly) (b: MPoly) : MPoly =
     match a, b with
-    | Const x, Const y -> Const (ratAdd x y)
+    | Const x, Const y ->
+        // FS.WORK: сложение дробей — НОД длинных чисел (квадратичен по длине), раньше не учитывалось: проверка rat-integrate-log
+        // на степени 16 с 15-значными коэффициентами (blake/1308) считала 107 с при 25 млн работы. Малые числа (< ≈ 4 слов
+        // суммарно) не облагаются — типичные задачи не сдвигаются
+        let (xn: BigInteger), (xd: BigInteger) = x
+        let (yn: BigInteger), (yd: BigInteger) = y
+        let bits = xn.GetBitLength() + xd.GetBitLength() + yn.GetBitLength() + yd.GetBitLength()
+        Cancel.chargeAddBits bits
+        Cancel.checkBits bits
+        Const (ratAdd x y)
     | Poly (v, ca), Poly (w, cb) when v = w ->
         let n = max ca.Length cb.Length
         mk v (Array.init n (fun i ->
@@ -86,7 +95,10 @@ let rec mul (a: MPoly) (b: MPoly) : MPoly =
         // STEPS.LIMIT.3/4: работа алгебры — в бюджет работы каскада (не в шаги Rubi), по длине операндов (Cancel.chargeMulBits)
         let (xn: BigInteger), (xd: BigInteger) = x
         let (yn: BigInteger), (yd: BigInteger) = y
-        Cancel.chargeMulBits (xn.GetBitLength() + xd.GetBitLength() + yn.GetBitLength() + yd.GetBitLength())
+        let bits = xn.GetBitLength() + xd.GetBitLength() + yn.GetBitLength() + yd.GetBitLength()
+        Cancel.chargeMulBits bits
+        Cancel.chargeAddBits bits      // FS.WORK: сокращение дроби после умножения — НОД длинных чисел (квадратично)
+        Cancel.checkBits bits
         Const (ratMul x y)
     | Poly (v, ca), Poly (w, cb) when v = w ->
         let res = Array.create (ca.Length + cb.Length - 1) zero

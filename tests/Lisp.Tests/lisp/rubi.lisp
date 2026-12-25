@@ -851,11 +851,15 @@
   (assert-equal '(+ 1 (* a (^ b -1))) (rubi::rubi-polynomial-remainder '(+ 1 x) '(+ 1 (* (* -1 (^ a -1) b) x)) 'x))
   (assert-equal 0 (rubi::rubi-polynomial-remainder '(+ (* (^ a -1) (^ x 2)) (* -1 (^ a -1) (^ b 2))) '(+ x (* -1 b)) 'x))
   (assert-equal '(0 5) (list (rubi::rubi-polynomial-quotient 5 '(+ a (* b x)) 'x) (rubi::rubi-polynomial-remainder 5 '(+ a (* b x)) 'x)))
-  ; Simp[u,x]: x-свободные коэффициенты в канонической форме - повторное применение 1.1.1.2 #39 даёт то же выражение
-  (let* ((c1 (rubi::rubi-simp '(/ (* b c) (- (* b c) (* a d))) 'x))
-         (d1 (rubi::rubi-simp '(/ (* b d) (- (* b c) (* a d))) 'x))
-         (c2 (rubi::rubi-simp (list '/ (list '* 'b c1) (list '- (list '* 'b c1) (list '* 'a d1))) 'x)))
-    (assert-equal c1 c2))
+  ; Simp[u,x]: x-свободная часть — SmartSimplify источника (IUF.m:2275-2279, 2186-2195: Simplify → Factor, если
+  ; короче; RUBI-42; раньше здесь был Together, RUBI.C1). Повторное применение 1.1.1.2 #39 даёт то же выражение:
+  ; c1 (форма Simplify порта) и c2 (канонический Together-вид того же коэффициента) — обе неподвижны, и равны.
+  (let* ((c1 (rubi::rubi-simp (rubi-nf '(/ (* b c) (- (* b c) (* a d)))) 'x))
+         (d1 (rubi::rubi-simp (rubi-nf '(/ (* b d) (- (* b c) (* a d)))) 'x))
+         (c2 (rubi::rubi-simp (rubi-nf (list '/ (list '* 'b c1) (list '- (list '* 'b c1) (list '* 'a d1)))) 'x)))
+    (assert-equal c1 (rubi::rubi-simp c1 'x))
+    (assert-equal c2 (rubi::rubi-simp c2 'x))
+    (assert-true (rubi::rubi-eqq c1 c2)))
   ; одноаргументный Simp - по-прежнему simplify
   (assert-equal 3 (rubi::rubi-simp '(+ 1 2))))
 

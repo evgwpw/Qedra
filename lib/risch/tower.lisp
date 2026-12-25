@@ -90,10 +90,16 @@
           (set! rs-cnorm-table (cons (cons w s) rs-cnorm-table))
           (set! constzero::cz-sym-env (cons (cons s (list 'exp w)) constzero::cz-sym-env))
           s))))
+(define rs-cnorm-limit 32)                                            ; больше — степень E заменяется атомом (скорость); см. rs-cnorm-dependent?
+(define rs-cnorm-untrusted #f)                                        ; сертификат отклонён из-за зависимых атомов (rs-run повторит без атомов-степеней E)
 (define (rs-cnorm-big-q? q)                                           ; большая степень символа E в together/НОД медленна
-  (cond ((integer? q) (> (abs q) 32))
-        ((equal? (type-of q) 'rational) (or (> (abs (numer q)) 32) (> (denom q) 32)))
+  (cond ((integer? q) (> (abs q) rs-cnorm-limit))
+        ((equal? (type-of q) 'rational) (or (> (abs (numer q)) rs-cnorm-limit) (> (denom q) rs-cnorm-limit)))
         (else #f)))
+; RISCH.FALSE.NE: атом exp(q) с числовым q = E^q — зависим от E и от других степеней E (E^40 = (E^20)²: 7647); вывод «неэлементарно»
+; в поле с независимыми E, %ceN недоказуем — сертификат не выдаётся
+(define (rs-cnorm-dependent?)
+  (and rs-cnorm-active (any? (lambda (p) (rs-cnorm-num? (car p))) rs-cnorm-table)))
 (define (rs-cnorm-epow q)
   (cond ((equal? q 0) 1)
         ((rs-cnorm-big-q? q) (rs-cnorm-atom q))
@@ -111,7 +117,30 @@
                (cons (foldl * 1 ns) (if (= (length os) 1) (car os) (cons '* os))))))
         (else (cons 1 t))))
 ; exp(u): u — упрощённая замкнутая константа (без рационального слагаемого — вынесено выше)
+; RISCH.FALSE.NE: слагаемое n·log v (n целое) → (v . n) или #f; exp(n·log v) = vⁿ — не новый атом (иначе exp(log K) = K,
+; где K = e⁴·log(5/3), становился независимым от E символом: связь %ce = E⁴·log(5/3) терялась, и Риш доказывал
+; «неэлементарность» в чужом поле — hebisch/6121)
+(define (rs-cnorm-log-term t)
+  (cond ((and (pair? t) (equal? (car t) 'log) (= (length t) 2)) (cons (cadr t) 1))
+        ((and (pair? t) (equal? (car t) '*) (= (length t) 3) (integer? (cadr t))
+              (pair? (caddr t)) (equal? (car (caddr t)) 'log) (= (length (caddr t)) 2))
+         (cons (cadr (caddr t)) (cadr t)))
+        (else #f)))
+; exp(u): сначала раскрыть u (3·(−4 + 2 log K) — произведение, а не сумма: рациональная часть и log-слагаемые не видны),
+; затем log-слагаемые → степени, остальное — прежний разбор
 (define (rs-cnorm-exp-split u)
+  (let* ((x (expand u))
+         (ts0 (if (and (pair? x) (equal? (car x) '+)) (cdr x) (list x)))
+         (lts (filter rs-cnorm-log-term ts0))
+         (others (filter (lambda (t) (not (rs-cnorm-log-term t))) ts0)))
+    (if (null? lts)
+        (rs-cnorm-exp-split0 x)
+        (let* ((base (if (null? others) 1
+                         (rs-cnorm-exp-split0 (simplify (if (null? (cdr others)) (car others) (cons '+ others))))))
+               (facs (map (lambda (p) (list '^ (rs-cnorm (car p)) (cdr p))) (map rs-cnorm-log-term lts)))
+               (all (if (equal? base 1) facs (cons base facs))))
+          (if (null? (cdr all)) (car all) (cons '* all))))))
+(define (rs-cnorm-exp-split0 u)
   (let* ((ts (if (and (pair? u) (equal? (car u) '+)) (cdr u) (list u)))
          (ns (filter rs-cnorm-num? ts))
          (os (filter (lambda (t) (not (rs-cnorm-num? t))) ts))
@@ -386,7 +415,8 @@
           ; и подставляем выражение в ответе. Постоянные слагаемые разложения поглощаются %bcN,
           ; чтобы не добавлять лишних символов в поле констант.
           ; В аргументе exp разность ветвей учитывает rs-exp-kernel-exact (множитель ветви степени).
-          (if (and (member? k rs-direct-logs) (not exp-factor))
+          ; RISCH.FALSE.NE: rs-branch-zero — повтор для проверки сертификата: log u = Σ mᵢ·log pᵢ точно (ветвь x > 0, %bc = 0)
+          (if (and (member? k rs-direct-logs) (not exp-factor) (not rs-branch-zero))
               (let* ((bc (string->symbol (string-append "%bc" (to-string (+ 1 (length rs-branch-defs))))))
                      (val (cadr r))
                      (tw (car (car r)))
@@ -407,6 +437,7 @@
 (define rs-inexact-logs '())                                         ; ядра log, разбитые не тождественно (в текущем построении)
 (define rs-branch-defs '())                                          ; константы ветви ((%bcN . выражение-в-x) …) для обратной подстановки
 (define rs-direct-logs '())                                          ; log-ядра вне аргументов exp (их разность ветвей входит в f)
+(define rs-branch-zero #f)                                           ; rs-branch-confirm (driver.lisp): константы ветви log-ядер = 0
 (define (rs-log-split-exact? st fs c)
   (and (= (length fs) 1) (equal? (cadr (car fs)) 1) (rational-number? c) (> c 0)
        (let* ((tw (car st)) (p (car (car fs))) (lv (and (symbol? p) (rs-level-of tw p))))
