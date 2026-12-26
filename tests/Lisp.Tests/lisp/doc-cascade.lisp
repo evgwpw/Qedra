@@ -16,6 +16,7 @@
     int-check int-check-how int-check-F-final-ok? int-sf-real-final int-ansatz-ne
     int-call-with-budget int-call-with-budget-f int-budgeted int-guard int-strategy int-try-strategies
     int-table-try int-go-exp-consts int-two-rad-odd int-rubi-nested int-together-pre int-mixed int-go-conj
+    int-pow-log-merge int-pre-algebraic int-trig-sumexp int-poly-usub-early int-prod-fallback int-prod-guess
     rubi-integrate rubi-integrate* rubi-integrate-within-steps
     int-definite int-definite-nofloor int-definite-raw int-definite-raw1 int-definite-classic int-definite-core
     int-definite-new int-definite-special int-definite-residues int-definite-param-stage int-scan
@@ -25,6 +26,7 @@
 ; стратегии int-strategies — в порядке схемы (раздел 6)
 (define doc-cascade-strategies
   '(int-polylog int-linear int-rational int-rational-lrt int-usub
+    int-trig-multi int-poly-usub
     int-trig int-sqrt-quad int-prodsum int-prodsum-sq int-tan-pow int-trig-lin
     int-chebyshev int-elliptic int-genus0
     alg-int-strategy int-trigexp-atan int-atan-exp

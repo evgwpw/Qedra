@@ -424,6 +424,11 @@
                      (vdep (simplify (cons '+ (filter (lambda (t) (any? (lambda (v) (contains-sym? t v)) vars))
                                                       (rs-sum-terms val)))))
                      (def (simplify (list '- k (rs-back-subst vdep (caddr (car r)))))))
+                ; RISCH.BRANCH: rs-branch-vals — главное значение %bc = x-свободная часть разложения (log c, log 2, 0), см. rs-branch-generic?
+                (set! rs-branch-vals
+                      (cons (list bc (simplify (cons '+ (filter (lambda (t) (not (any? (lambda (v) (contains-sym? t v)) vars)))
+                                                                (rs-sum-terms val)))))
+                            rs-branch-vals))
                 (set! rs-branch-defs (cons (list bc def) rs-branch-defs))
                 (rs-st-map (car r) k (simplify (list '+ vdep bc))))
               (rs-st-map (car r) k (cadr r))))
@@ -436,7 +441,8 @@
 ; множитель — не θ экспоненты и не совпадает со старым логарифмом с точностью до непостоянной/отрицательной константы.
 (define rs-inexact-logs '())                                         ; ядра log, разбитые не тождественно (в текущем построении)
 (define rs-branch-defs '())                                          ; константы ветви ((%bcN . выражение-в-x) …) для обратной подстановки
-(define rs-direct-logs '())                                          ; log-ядра вне аргументов exp (их разность ветвей входит в f)
+(define rs-branch-vals '())                                          ; ((%bcN K) …): главное значение константы ветви log-ядра (rs-branch-generic?)
+(define rs-direct-logs '())                                      ; log-ядра вне аргументов exp (их разность ветвей входит в f)
 (define rs-branch-zero #f)                                           ; rs-branch-confirm (driver.lisp): константы ветви log-ядер = 0
 (define (rs-log-split-exact? st fs c)
   (and (= (length fs) 1) (equal? (cadr (car fs)) 1) (rational-number? c) (> c 0)
@@ -700,7 +706,10 @@
                 (rs-st (car st2) (cadr st2)
                        (cons (list (car en) (simplify (list '* (rs-tidy (cadr en)) kx (list '^ vx -1)))) (cdr tb2))))
               (let ((ratio (simplify (list '* kx (list '^ vx -1)))))
-                (if (equal? ratio 1)
+                ; RISCH.BRANCH: в повторе rs-branch-confirm (%bc = 0, x > 0, параметры положительны) частное ветви равно 1 точно:
+                ; множитель-константа %bc здесь был бы независимым символом и давал ложное «R ≠ 0» (exp(log²(c·x)): ratio — exp-выражение,
+                ; которое упрощатель не сводит к 1)
+                (if (or (equal? ratio 1) rs-branch-zero)
                     st2
                     ; RISCH.BRANCH.CONST: частное — локально постоянный множитель ветви (D ratio = 0 на интервалах
                     ; постоянной ветви); выносим его константой %bcN и подставляем выражение при обратной подстановке.
@@ -735,6 +744,7 @@
   (set! rs-prep-log-used #f)
   (set! rs-inexact-logs '())
   (set! rs-branch-defs '())
+  (set! rs-branch-vals '())
   (let* ((p (rs-prep (rs-trig-rewrite e x) x))
          (gk (map (lambda (g) (rs-prep g x)) gens))
          (ks (rs-unique (apply append (map (lambda (z) (rs-kernels z x)) (cons p gk)))))

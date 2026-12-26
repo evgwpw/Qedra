@@ -1226,7 +1226,9 @@
        (or (int-quick (lambda () (int-subst-fallback f x)))
            (int-quick (lambda () (int-ansatz-fallback f x)))
            (int-quick (lambda () (int-blake-fallback f x)))
-           (int-quick (lambda () (int-nested-fallback f x))))))
+           (int-quick (lambda () (int-nested-fallback f x)))
+           ; MIT.FAST: сумма произведений как полная производная V·B (prodguess.lisp); последней — дёшево и только при отказе остальных
+           (int-quick (lambda () (int-prod-fallback f x))))))
 
 ; TIMEOUT.CASCADE: доводка ответа стратегии (упрощение, проверки) — свой бюджет: на больших рациональных ответах с параметрами
 ; (rubi/14: ответ стратегии на 2,4 с, доводка > 39 с) она съедала всю задачу, и Rubi, берущий ту же задачу за 2 с, не запускался.

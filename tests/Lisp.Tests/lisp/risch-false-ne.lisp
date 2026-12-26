@@ -74,6 +74,23 @@
     (assert-true (not (contains-sym? r 'integrate)))
     (assert-true (int-check r (math s) 'x))))
 
+(deftest "risch-false-ne/9: RISCH.BRANCH — подделки с log(c·u) (главное значение %bc — параметр): сертификата нет, в повторе %bc = 0 и частное ветви = 1"
+  (for-each (lambda (gs) (assert-true (not (car (fne-run (fne-f gs))))))
+            (list "log(c*x^2)/(exp(log(c*x^2)^2) + 1)" "x*log(c*x^2)/(exp(log(c*x^2)^2) + x)"
+                  "(log(c*x^2) + 1)/(x + exp(log(c*x^2)^2))" "log(c*x)/(exp(log(c*x)^2) + 1)"
+                  "log(c*(a + x))/(exp(log(c*(a + x))^2) + 1)" "x^2/(log(c*x) - 1)" "exp(x)/(x + log(c*x^2))"
+                  "(log(e1*(a + b*x)/(c + d*x)) + 1)/(f + exp(log(e1*(a + b*x)/(c + d*x))^2))")))
+
+(deftest "risch-false-ne/10: RISCH.BRANCH — константа ветви с параметром общая (сертификат без повтора), числовая (0, log 2) — нет"
+  ; 1/log(c x²): %bc = log c — параметр; 1/log(x²): %bc = 0 — нужен повтор
+  (let ((e1 (integrate::int-norm (math-read "1/log(c*x^2)"))) (e2 (integrate::int-norm (math-read "1/log(x^2)"))))
+    (risch::rs-solve e1 'x)
+    (assert-true (pair? risch::rs-branch-defs))
+    (assert-true (risch::rs-branch-generic? e1 'x))
+    (risch::rs-solve e2 'x)
+    (assert-true (pair? risch::rs-branch-defs))
+    (assert-true (not (risch::rs-branch-generic? e2 'x)))))
+
 (deftest "risch-false-ne/8: настоящие неэлементарные с exp-константой и log(x²) сохраняют сертификат"
   (assert-equal (risch-nonelementary? (math-read "1/log(x^2)") 'x) #t)
   (assert-equal (risch-nonelementary? (math-read "exp(x^2)*exp(20)") 'x) #t)

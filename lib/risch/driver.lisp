@@ -718,6 +718,10 @@
          (set! rs-cnorm-untrusted #t)
          (set! rs-zero-unknown #t)
          #f)
+        ; RISCH.BRANCH: R ≠ 0 при числовой константе ветви не подтверждён повтором (rs-run-core) — целиком «неэлементарно» не выдаётся
+        ((and rs-ne-unconfirmed (equal? (simplify F) 0))
+         (set! rs-zero-unknown #t)
+         #f)
         ((equal? (simplify F) 0)
          (set! rs-ne-proved e)
          (rs-ne-add! e x)
@@ -730,18 +734,23 @@
          (let* ((Rs (simplify R)) (cs (rs-const-split Rs x)) (c (car cs)) (Rr (cadr cs)))
            (and (int-check F (simplify (list '+ ec (list '* -1 Rs))) x)
                 (begin
-                  (rs-ne-add! Rs x)
-                  (rs-ne-add! Rr x)
-                  (rs-ne-add! e x)
-                  (record-condition (list 'risch-nonelementary (list 'integrate (rs-out Rr) x))
-                                    (string-append rs-ne-reason (rs-special-hint (rs-out Rr) x)))
+                  ; RISCH.BRANCH: частичный ответ F + ∫R верен всегда (F′ + R = f при любом %bc); утверждение «R неэлементарен» —
+                  ; только если оно подтверждено (rs-ne-unconfirmed = #f)
+                  (if (not rs-ne-unconfirmed)
+                      (begin
+                        (rs-ne-add! Rs x)
+                        (rs-ne-add! Rr x)
+                        (rs-ne-add! e x)
+                        (record-condition (list 'risch-nonelementary (list 'integrate (rs-out Rr) x))
+                                          (string-append rs-ne-reason (rs-special-hint (rs-out Rr) x)))))
                   (if rs-log?
                       (begin
                         (rs-note 'risch-check "Алгоритм Риша: проверка первообразной"
                                  "D(F) = f − R — проверено дифференцированием и упрощением"
                                  F (simplify (list '- ec Rs)))
-                        (rs-note 'risch-nonelementary "Алгоритм Риша: остаток неэлементарен" rs-ne-reason
-                                 (integrate::int-form Rs x) 'неэлементарно))
+                        (if (not rs-ne-unconfirmed)
+                            (rs-note 'risch-nonelementary "Алгоритм Риша: остаток неэлементарен" rs-ne-reason
+                                     (integrate::int-form Rs x) 'неэлементарно)))
                       #f)
                   (simplify (list '+ F (list '* c (list 'integrate Rr x)))))))))))
 
@@ -796,24 +805,73 @@
 ; раскладываются точно): f₀ = f при x > 0, и R₀ ≠ 0 значит, что у f₀, а значит и у f, нет элементарной первообразной (элементарная F
 ; на всей оси сузилась бы на x > 0). Ответ повтора не используется — только вердикт «R₀ ≠ 0».
 (define (rs-branch-confirm e x)
-  (let ((sv-defs rs-branch-defs) (sv-inex rs-inexact-logs) (sv-dir rs-direct-logs) (sv-tab rs-cur-table)
+  (let ((sv-defs rs-branch-defs) (sv-vals rs-branch-vals) (sv-inex rs-inexact-logs) (sv-dir rs-direct-logs) (sv-tab rs-cur-table)
         (sv-pl rs-prep-log-used) (sv-in rs-cur-input) (sv-fc rs-field-cert) (sv-zu rs-zero-unknown))
     (let ((res (unwind-protect
                    (begin (set! rs-branch-zero #t)
                           (try (car (capture-conditions (lambda () (rs-solve e x)))) (lambda (err) #f)))
                  (set! rs-branch-zero #f)
-                 (set! rs-branch-defs sv-defs) (set! rs-inexact-logs sv-inex) (set! rs-direct-logs sv-dir)
+                 (set! rs-branch-defs sv-defs) (set! rs-branch-vals sv-vals) (set! rs-inexact-logs sv-inex) (set! rs-direct-logs sv-dir)
                  (set! rs-cur-table sv-tab) (set! rs-prep-log-used sv-pl) (set! rs-cur-input sv-in)
                  (set! rs-field-cert sv-fc) (set! rs-zero-unknown sv-zu))))
       (and res (not (rs-zero? (cadr res)))))))
+
+; RISCH.BRANCH: главное значение %bc (x > 0, ветви логарифма главные) — x-свободная часть разложения log u = K + Σ mᵢ log pᵢ + %bc′:
+; для log(x²) − 2 log x это 0, для log(2x) − log x — log 2, для log(c·x^n) — log c. Если K — число (или нуль), специализация %bc
+; независимым символом не общая (при x > 0 %bc = K: hebisch/3866), и вывод «R неэлементарен» нужно подтверждать повтором с %bc = 0
+; (rs-branch-confirm). Если K — нелинейно зависящая от свободных параметров входа функция (log c, log e1 + log 2), то K — логарифм
+; нетривиальной рациональной функции параметров и потому трансцендентна над ℚ(параметры, x, θ…) (структурная теорема Рише–Рисха,
+; Bronstein, «Symbolic Integration I», §9.1–9.2: log-расширение K(t) с Dt = Du/u трансцендентно, если u не степень элемента с
+; точностью до константы); специализация %bc новым символом ничего не меняет в выводе Риша — сертификат верен без повтора.
+; Условия независимости: (1) K непостоянна по параметрам (численно в двух точках — отсекает log(c²) − 2 log c = 0); (2) параметры K
+; не входят в x-свободные трансцендентные подвыражения входа (log c, c^n, exp(c): они могут быть зависимы от %bc);
+; (3) параметры разных %bc не пересекаются (иначе между ними возможны линейные соотношения).
+(define (rs-bc-syms e)                                              ; символы выражения (без голов)
+  (cond ((symbol? e) (list e))
+        ((pair? e) (apply append (map rs-bc-syms (cdr e))))
+        (else '())))
+(define (rs-bc-xfree-trans-syms e x)
+  (cond ((not (pair? e)) '())
+        ((x-free? e x)
+         (if (or (member? (car e) '(+ * - /)) (and (equal? (car e) '^) (integer? (caddr e))))
+             (apply append (map (lambda (a) (rs-bc-xfree-trans-syms a x)) (cdr e)))
+             (rs-bc-syms e)))
+        (else (apply append (map (lambda (a) (rs-bc-xfree-trans-syms a x)) (cdr e))))))
+(define (rs-bc-point syms k)
+  (let loop ((l syms) (i 0) (acc '()))
+    (if (null? l) acc
+        (loop (cdr l) (+ i 1) (cons (list (car l) (+ 1.7 (* 0.9 i) (* 1.3 k) (/ (* i k) 7.0))) acc)))))
+(define (rs-bc-nonconst? K syms)
+  (let ((v0 (try (eval-num (subst (rs-bc-point syms 0) K)) (lambda (err) #f)))
+        (v1 (try (eval-num (subst (rs-bc-point syms 1) K)) (lambda (err) #f))))
+    (and v0 v1 (number? v0) (number? v1) (> (abs (- v1 v0)) 0.000000001))))
+; все константы ветви общие? (rs-branch-defs: (%bc определение); главные значения K — rs-branch-vals; у констант частного ветви
+; exp-ядра (rs-exp-kernel-exact) значения нет — они не общие)
+(define (rs-branch-generic? e x)
+  (let ((tr (rs-bc-xfree-trans-syms e x)))
+    (let loop ((ds rs-branch-defs) (seen '()))
+      (or (null? ds)
+          (let* ((d (car ds)) (kv (assoc (car d) rs-branch-vals)) (K (and kv (cadr kv)))
+                 (syms (and K (rs-unique (filter (lambda (s) (not (equal? s x))) (rs-bc-syms K))))))
+            (and K (pair? syms)
+                 (every? (lambda (s) (and (symbol? s) (not (equal? (substring (symbol->string s) 0 1) "%"))
+                                          (not (member? s '(pi e)))
+                                          (not (member? s tr)) (not (member? s seen))))
+                         syms)
+                 (rs-bc-nonconst? K syms)
+                 (loop (cdr ds) (append syms seen))))))))
+
+(define rs-ne-unconfirmed #f)                                        ; R ≠ 0 при числовом %bc не подтверждён: частичный ответ без «неэлементарно»
 (define (rs-run-core e x)
   (let* ((cc (capture-conditions (lambda () (rs-solve e x)))) (r (car cc)))
     (and r
          (begin
            (rs-replay (cadr cc))
-           (if (and (pair? rs-branch-defs) (not (rs-zero? (cadr r))) (not (rs-branch-confirm e x)))
-               (begin (set! rs-zero-unknown #t) #f)
-               (rs-conclude e x (car r) (cadr r)))))))
+           (let ((unconf (and (pair? rs-branch-defs) (not (rs-zero? (cadr r)))
+                              (not (rs-branch-generic? e x)) (not (rs-branch-confirm e x)))))
+             (set! rs-ne-unconfirmed unconf)
+             (unwind-protect (rs-conclude e x (car r) (cadr r))
+               (set! rs-ne-unconfirmed #f)))))))
 
 ; ---------- RISCH.TOWER: константы-экспоненты как независимые параметры ----------
 ; Постоянные коэффициенты вида exp(−4), exp(5 + 512·exp(−4)) арифметика K[θ] не приводит к общей форме: exp(768c) и exp(256c)³ —

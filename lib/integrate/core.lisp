@@ -149,7 +149,56 @@
         prod
         (cons '* (cons (list 'exp (cons '+ (map cadr es))) rest)))))
 
+; MIT.FAST: степень с логарифмом в показателе — a^(b·log c) = exp(b·log a·log c) — и экспоненты в произведении собираются в одну
+; exp(Σ v·log u); принимается, только если показатель упростился (стал короче) и логарифмов от нечисла в нём не осталось:
+; x^(1/log x) = e, (x−1)^log(x+1)/(x+1)^log(x−1) = 1. Тождество u^v = exp(v·Log u) верно везде, где определена левая часть.
+(define (int-log-pow? f)
+  (and (op-expr? f) (equal? (car f) '^) (= (length f) 3) (not (number? (cadr f))) (not (number? (caddr f)))
+       (contains-sym? (caddr f) 'log)))
+(define (int-nonnum-log? e)
+  (and (op-expr? e)
+       (or (and (equal? (car e) 'log) (= (length e) 2) (not (number? (cadr e))))
+           (any? int-nonnum-log? (cdr e)))))
+(define (int-pow-log-exponent f)   ; множитель → слагаемое показателя exp или #f
+  (cond ((int-log-pow? f) (list '* (caddr f) (list 'log (cadr f))))
+        ((int-exp? f) (cadr f))
+        (else #f)))
+(define (int-pow-log-merge e)
+  (let* ((fs (if (and (op-expr? e) (equal? (car e) '*)) (cdr e) (list e))))
+    (if (not (any? int-log-pow? fs))
+        e
+        (let* ((ex (filter (lambda (f) (int-pow-log-exponent f)) fs))
+               (rest (filter (lambda (f) (not (int-pow-log-exponent f))) fs))
+               (sum (cons '+ (map int-pow-log-exponent ex)))
+               (s (simplify sum)))
+          (if (and (< (int-size s) (int-size sum)) (not (int-nonnum-log? s)))
+              (cons '* (cons (list 'exp s) rest))
+              e)))))
+
+; MIT.FAST: sin/cos от обратной тригонометрической функции — алгебраическая форма (тождества верны на всей области определения):
+; cos(asin w) = sin(acos w) = √(1−w²), sin(atan w) = w/√(1+w²), cos(atan w) = 1/√(1+w²), acsc u = asin(1/u), asec u = acos(1/u).
+(define (int-invtrig-algebraic h a)
+  (if (and (op-expr? a) (= (length a) 2))
+      (let* ((g (car a)) (w (cadr a))
+             (rt1m (list '^ (list '+ 1 (list '* -1 (list '^ w 2))) 1/2))
+             (rt1p (list '^ (list '+ 1 (list '^ w 2)) -1/2)))
+        (cond ((equal? g 'asin) (if (equal? h 'sin) w rt1m))
+              ((equal? g 'acos) (if (equal? h 'cos) w rt1m))
+              ((equal? g 'atan) (if (equal? h 'sin) (list '* w rt1p) rt1p))
+              ((equal? g 'acsc) (int-invtrig-algebraic h (list 'asin (list '^ w -1))))
+              ((equal? g 'asec) (int-invtrig-algebraic h (list 'acos (list '^ w -1))))
+              (else #f)))
+      #f))
+; MIT.FAST: binomial(n, k) с целым k ≥ 0 и нечисловым n — многочлен n(n−1)…(n−k+1)/k! (определение для любого n)
+(define (int-binomial-poly n k)
+  (cons '* (cons (/ 1 (foldl * 1 (map (lambda (i) (+ i 1)) (range k))))
+                 (map (lambda (j) (list '+ n (- j))) (range k)))))
+
 (define (int-norm1 e)
+  (let ((r (int-norm1a e)))
+    (if (and (op-expr? r) (member? (car r) '(^ *))) (int-pow-log-merge r) r)))
+
+(define (int-norm1a e)
   (if (op-expr? e)
       (let ((args (map int-norm1 (cdr e))) (h (car e)))
         (cond ((and (equal? h 'sqrt) (= (length args) 1)) (list '^ (car args) 1/2))
@@ -726,6 +775,8 @@
                        (int-guard (lambda () (int-rubi-nested e x))))
                   ; TOGETHER.PRE: сумма рациональных дробей, сократимая при приведении к общему знаменателю, — одной дробью
                   (and (= d 0) (int-guard (lambda () (int-together-pre e x d))))
+                  ; MIT.FAST: N dx = dg для g = ∫N, знаменатель — многочлен от g (polyusub.lisp) — до разложения на простые дроби
+                  (and (= d 0) (int-guard (lambda () (int-poly-usub-early e x d))))
                   ; R3 (mixed.lisp): радикал над exp/log — смешанный случай до каскада; доказанный отказ
                   ; верхней формы (int-none-proved) каскад не гоняет — ответ всё равно невычисленная форма
                   (and (= d 0) (int-guard (lambda () (int-mixed e x d))))
@@ -774,7 +825,52 @@
 (define (int-pre-trig e)
   (let* ((p (int-guard (lambda () (int-trig-pair e))))
          (e1 (if p (expand p) e)))
-    (int-exp-ahyp e1)))
+    (int-exp-ahyp (int-pre-algebraic (int-trig-sumexp e1)))))
+; MIT.FAST: sin/cos от суммы (≥ 2 нечисловых слагаемых) раскрываются по формулам сложения, если после упрощения выражение короче:
+; sin(x + sin x) − sin(x − sin x) = 2·cos x·sin(sin x). Тождества точные; при выигрыше в размере — иначе выражение не меняется.
+(define (int-trig-sumexp-term t) (and (op-expr? t) (member? (car t) '(sin cos)) (= (length t) 2)
+                                      (op-expr? (cadr t)) (equal? (car (cadr t)) '+)
+                                      (>= (length (filter (lambda (s) (not (number? s))) (cdr (cadr t)))) 2)))
+(define (int-trig-sumexp-has? e)
+  (and (op-expr? e) (or (int-trig-sumexp-term e) (any? int-trig-sumexp-has? (cdr e)))))
+; sin/cos с учётом чётности: sin(−u) = −sin u, cos(−u) = cos u (простое упрощение этого не делает для составного u)
+(define (int-sc h a)
+  (if (and (op-expr? a) (equal? (car a) '*) (> (length a) 2) (number? (cadr a)) (< (cadr a) 0))
+      (let ((pos (if (= (cadr a) -1)
+                     (if (= (length a) 3) (caddr a) (cons '* (cddr a)))
+                     (cons '* (cons (- (cadr a)) (cddr a))))))
+        (if (equal? h 'sin) (list '* -1 (list 'sin pos)) (list 'cos pos)))
+      (list h a)))
+(define (int-trig-sumexp-1 h terms)   ; h ∈ sin|cos, terms — слагаемые аргумента
+  (if (null? (cdr terms))
+      (int-sc h (car terms))
+      (let* ((a (car terms)) (b (if (null? (cddr terms)) (cadr terms) (cons '+ (cdr terms)))))
+        (if (equal? h 'sin)
+            (list '+ (list '* (int-sc 'sin a) (int-trig-sumexp-1 'cos (list b)))
+                  (list '* (int-sc 'cos a) (int-trig-sumexp-1 'sin (list b))))
+            (list '+ (list '* (int-sc 'cos a) (int-trig-sumexp-1 'cos (list b)))
+                  (list '* -1 (int-sc 'sin a) (int-trig-sumexp-1 'sin (list b))))))))
+(define (int-trig-sumexp-tree e)
+  (cond ((not (op-expr? e)) e)
+        ((int-trig-sumexp-term e)
+         (int-trig-sumexp-tree (int-trig-sumexp-1 (car e) (cdr (cadr e)))))
+        (else (cons (car e) (map int-trig-sumexp-tree (cdr e))))))
+(define (int-trig-sumexp e)
+  (if (not (int-trig-sumexp-has? e))
+      e
+      (let ((s (int-guard (lambda () (simplify (int-trig-sumexp-tree e))))))
+        (if (and s (< (int-size s) (int-size e))) s e))))
+; MIT.FAST: sin/cos от обратной тригонометрической и binomial(n, k) — алгебраические формы (см. int-invtrig-algebraic); стоит в
+; int-pre-trig, потому что запасной Rubi получает именно (int-pre-trig f), а не int-norm
+(define (int-pre-algebraic e)
+  (if (op-expr? e)
+      (let* ((h (car e)) (args (map int-pre-algebraic (cdr e))))
+        (cond ((and (member? h '(sin cos)) (= (length args) 1) (int-invtrig-algebraic h (car args)))
+               (int-invtrig-algebraic h (car args)))
+              ((and (equal? h 'binomial) (= (length args) 2) (integer? (cadr args)) (<= 0 (cadr args) 40) (not (number? (car args))))
+               (int-binomial-poly (car args) (cadr args)))
+              (else (cons h args))))
+      e))
 ; INT.GAPS.2: e^(n·acoth u) = ((u+1)/(u−1))^(n/2), e^(n·atanh u) = ((1+u)/(1−u))^(n/2) при чётном целом n — рациональная
 ; функция (верно на области определения: |u| > 1 для acoth, |u| < 1 для atanh); нечётные n каскад уже берёт — не трогаем
 (define (int-exp-ahyp e)

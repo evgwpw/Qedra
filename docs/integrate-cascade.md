@@ -78,7 +78,9 @@
    - `G`, если он **не частичный** (`int-partial-open?`, `api.lisp:1398`);
    - `G` частичный: по целой `f` — `int-blake-fallback`, `int-subst-fallback`, `int-nested-fallback`, `int-heur-fallback`;
      все отказали — вернуть частичный `G`;
-   - **каскад отказал** (`F` = `#f`): `int-quick-fallbacks` (подстановка, анзац, Блейк, вложенный радикал — каждая ≤ 2,5 с,
+   - **каскад отказал** (`F` = `#f`): `int-quick-fallbacks` (подстановка, анзац, Блейк, вложенный радикал и — MIT.FAST — последняя
+     `int-prod-fallback` (`prodguess.lisp`: сумма f = t₁ + t₂ + …, слагаемое tᵢ = A·B, V = ∫A коротким каскадом, F = V·B принимается,
+     если `int-check` признал F первообразной всей суммы; `sin(sin x)·cos(cos x)` для `(…)′`) — каждая ≤ 2,5 с,
      не после доказанной неэлементарности; `api.lisp:1059`), `int-rubi-fallback` от `(int-pre-trig f)` (`api.lisp:909`,
      `core.lisp:756`), `int-hz-fallback` (`hurwitz.lisp:79`), `int-pg-fallback` (`hurwitz.lisp:226`), `int-blake-fallback`
      (`api.lisp:968`), `int-subst-fallback` (`api.lisp:980`), `int-nested-fallback` (`api.lisp:992`), `int-heur-fallback`
@@ -124,7 +126,12 @@
 
 Рамка шагов `integration` (S.3) вокруг `int-guard`. Порядок:
 
-1. `int-norm` (`core.lisp:166`: `simplify` + `int-pre-trig`: `acos u → π/2 − asin u`, `exp(n·acoth/atanh)`).
+1. `int-norm` (`core.lisp`: `simplify` + `int-pre-trig`: `acos u → π/2 − asin u`, `exp(n·acoth/atanh)`). MIT.FAST добавил: в
+   `int-norm1` — `int-pow-log-merge` (степени с `log` в показателе и экспоненты произведения сводятся к одной `exp(Σ v·log u)`, если
+   показатель стал короче и логарифмов от нечисла в нём не осталось: `x^(1/log x) = e`, `(x−1)^log(x+1)/(x+1)^log(x−1) = 1`); в
+   `int-pre-trig` (его же получает запасной Rubi) — `int-trig-sumexp` (sin/cos от суммы ≥ 2 нечисловых слагаемых раскрываются по формулам
+   сложения, если выражение после `simplify` короче: `sin(x+sin x) − sin(x−sin x) = 2 cos x sin(sin x)`) и `int-pre-algebraic`
+   (sin/cos от `asin/acos/atan/acsc/asec` → алгебраика, `binomial(n, k)` с целым 0 ≤ k ≤ 40 → многочлен).
 2. **Предпроверка**: `int-polylog-first` (`polylog.lisp:377`, формы с Li_s/W до Риша), иначе `int-precheck` (`api.lisp:168`) →
    `risch::rs-precheck-ne` (`risch/driver.lisp:899`; без частичных решений RDE; ≤ 2,5 с). Исходы: `#t` — **доказана
    неэлементарность**, каскад не идёт; частичный ответ — возвращается сразу; `#f` — идём дальше (полный ответ Риша может быть
@@ -170,16 +177,18 @@
 |---|---|---|
 | 1 | `int-polylog` | `polylog.lisp:360` |
 | 2-5 | `int-linear`, `int-rational`, `int-rational-lrt`, `int-usub` | `core.lisp:393`, `rational.lisp:146`, `:796`, `core.lisp:490` |
-| 6-11 | `int-trig`, `int-sqrt-quad`, `int-prodsum`, `int-prodsum-sq`, `int-tan-pow`, `int-trig-lin` | `trig.lisp:104`, `:169`, `:191`, `:214`, `:308`, `:360` |
-| 12 | `int-chebyshev` | `chebyshev.lisp:299` |
-| 13 | `int-elliptic` | `elliptic.lisp:358` |
-| 14 | `int-genus0` | `genus0.lisp:219` |
-| 15-17 | `alg-int-strategy`, `int-trigexp-atan`, `int-atan-exp` | `algebraic.lisp:1091`, `:1281`, `:1313` |
-| 18-19 | `int-genus0-conic`, `int-mixed-strategy` | `genus0.lisp:224`, `mixed.lisp:531` |
-| 20-23 | `int-powsub`, `int-sqrtsub`, `int-parts`, `int-expand` | `parts.lisp:233`, `:298`, `:142`, `:328` |
-| 24 | `int-risch` (только d = 0, есть ядро exp/log/степень с x в показателе) | `risch/driver.lisp:838` |
+| 6 | `int-trig-multi` (MIT.FAST, только d = 0: кратные углы — лорановы многочлены от w = exp(i·x/L), точные гауссовы рациональные; частное сокращается НОДом Евклида, показатели делятся на НОД; знаменатель-одночлен — первообразная почленно, иначе N/D в вещественной записи интегрируется на d = 1; берётся при ≥ 2 разных кратностях, сокращении или делении показателей) | `trigmulti.lisp` |
+| 7 | `int-poly-usub` (MIT.FAST, d < 2: дробь N/D с многочленами, g = ∫N степени ≥ 2, D = G(g) — разложение по степеням g делением с остатком; ∫ du/G(u), u = g; при степени D ≥ `pu-early-degree` = 30 вызывается ещё и раньше списка — из `int-go`, после `int-together-pre`) | `polyusub.lisp` |
+| 8-13 | `int-trig`, `int-sqrt-quad`, `int-prodsum`, `int-prodsum-sq`, `int-tan-pow`, `int-trig-lin` | `trig.lisp:104`, `:169`, `:191`, `:214`, `:308`, `:360` |
+| 14 | `int-chebyshev` | `chebyshev.lisp:299` |
+| 15 | `int-elliptic` | `elliptic.lisp:358` |
+| 16 | `int-genus0` | `genus0.lisp:219` |
+| 17-19 | `alg-int-strategy`, `int-trigexp-atan`, `int-atan-exp` | `algebraic.lisp:1091`, `:1281`, `:1313` |
+| 20-21 | `int-genus0-conic`, `int-mixed-strategy` | `genus0.lisp:224`, `mixed.lisp:531` |
+| 22-25 | `int-powsub`, `int-sqrtsub`, `int-parts`, `int-expand` | `parts.lisp:233`, `:298`, `:142`, `:328` |
+| 26 | `int-risch` (только d = 0, есть ядро exp/log/степень с x в показателе) | `risch/driver.lisp:838` |
 
-Порядок регистрации определён порядком `(load …)` в `prelude.lisp`; проверен на сборке Release выводом `integrate::int-strategies` (24 элемента, как в таблице).
+Порядок регистрации определён порядком `(load …)` в `prelude.lisp`; проверен на сборке Release выводом `integrate::int-strategies` (26 элементов, как в таблице; номера строк — до MIT.FAST).
 
 ## 7. Проверка ответа
 
